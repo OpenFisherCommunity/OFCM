@@ -1,0 +1,231 @@
+using System.Text.Json;
+
+namespace Rf4.Ofcm.Core;
+
+public sealed class OfcmShopPresentation
+{
+    public OfcmShopPresentation(string id, string title, IReadOnlyList<OfcmShopItemPresentation> items)
+    {
+        Id = id;
+        Title = title;
+        Items = items;
+    }
+
+    public string Id { get; }
+    public string Title { get; }
+    public IReadOnlyList<OfcmShopItemPresentation> Items { get; }
+}
+
+public sealed class OfcmShopItemPresentation
+{
+    public OfcmShopItemPresentation(string id, string title, string detail)
+    {
+        Id = id;
+        Title = title;
+        Detail = detail;
+    }
+
+    public string Id { get; }
+    public string Title { get; }
+    public string Detail { get; }
+}
+
+public sealed class OfcmInteractionPresentation
+{
+    public OfcmInteractionPresentation(string title, string detail, double durationSeconds)
+    {
+        Title = title;
+        Detail = detail;
+        DurationSeconds = durationSeconds;
+    }
+
+    public string Title { get; }
+    public string Detail { get; }
+    public double DurationSeconds { get; }
+}
+
+public sealed class OfcmNotificationPresentation
+{
+    public OfcmNotificationPresentation(string message, double durationSeconds)
+    {
+        Message = message;
+        DurationSeconds = durationSeconds;
+    }
+
+    public string Message { get; }
+    public double DurationSeconds { get; }
+}
+
+public static class OfcmUiPresentationParser
+{
+    public static OfcmShopPresentation? ParseShop(string payloadJson)
+    {
+        if (!TryParseObject(payloadJson, out var root))
+        {
+            return null;
+        }
+        var id = ReadString(root, "shopId");
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            return null;
+        }
+        var title = ReadString(root, "displayName");
+        if (string.IsNullOrWhiteSpace(title))
+        {
+            title = id;
+        }
+
+        var items = new List<OfcmShopItemPresentation>();
+        if (root.TryGetProperty("data", out var data) &&
+            data.ValueKind == JsonValueKind.Object &&
+            data.TryGetProperty("items", out var itemArray) &&
+            itemArray.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in itemArray.EnumerateArray())
+            {
+                if (items.Count >= 50)
+                {
+                    break;
+                }
+                if (item.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+                var itemId = ReadString(item, "id");
+                var itemName = ReadString(item, "displayName");
+                if (string.IsNullOrWhiteSpace(itemName))
+                {
+                    itemName = string.IsNullOrWhiteSpace(itemId) ? "Item" : itemId;
+                }
+                var description = ReadString(item, "description");
+                var price = ReadScalar(item, "price");
+                var currency = ReadString(item, "currency");
+                var detail = string.IsNullOrWhiteSpace(price)
+                    ? description
+                    : string.IsNullOrWhiteSpace(currency) ? $"Price: {price}" : $"Price: {price} {currency}";
+                if (!string.IsNullOrWhiteSpace(description) && detail != description)
+                {
+                    detail += $"\n{description}";
+                }
+                items.Add(new OfcmShopItemPresentation(
+                    Truncate(string.IsNullOrWhiteSpace(itemId) ? itemName : itemId, 128),
+                    Truncate(itemName, 96),
+                    Truncate(string.IsNullOrWhiteSpace(detail) ? "No description." : detail, 512)));
+            }
+        }
+        return new OfcmShopPresentation(id, title, items);
+    }
+
+    public static OfcmInteractionPresentation? ParseInteraction(string payloadJson)
+    {
+        if (!TryParseObject(payloadJson, out var root))
+        {
+            return null;
+        }
+        var mapId = ReadString(root, "mapId");
+        var poiId = ReadString(root, "poiId");
+        if (string.IsNullOrWhiteSpace(mapId) || string.IsNullOrWhiteSpace(poiId))
+        {
+            return null;
+        }
+
+        var title = string.Empty;
+        var detail = string.Empty;
+        if (root.TryGetProperty("properties", out var properties) && properties.ValueKind == JsonValueKind.Object)
+        {
+            title = ReadString(properties, "displayName");
+            detail = ReadString(properties, "prompt");
+        }
+        if (string.IsNullOrWhiteSpace(title))
+        {
+            title = ReadString(root, "kind");
+        }
+        if (string.IsNullOrWhiteSpace(title))
+        {
+            title = poiId;
+        }
+        var interaction = ReadString(root, "interaction");
+        var parts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(detail))
+        {
+            parts.Add(detail);
+        }
+        if (!string.IsNullOrWhiteSpace(interaction))
+        {
+            parts.Add($"Interaction: {interaction}");
+        }
+        parts.Add($"{mapId}/{poiId}");
+        return new OfcmInteractionPresentation(
+            Truncate(title, 160),
+            Truncate(string.Join("\n", parts), 512),
+            10);
+    }
+
+    public static OfcmNotificationPresentation? ParseNotification(string payloadJson)
+    {
+        if (!TryParseObject(payloadJson, out var root))
+        {
+            return null;
+        }
+        var message = ReadString(root, "message");
+        if (string.IsNullOrWhiteSpace(message))
+        {
+            return null;
+        }
+        return new OfcmNotificationPresentation(
+            Truncate(message, 512),
+            Math.Clamp(ReadDouble(root, "durationSeconds", 5), 1, 30));
+    }
+
+    private static bool TryParseObject(string payloadJson, out JsonElement root)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(
+                string.IsNullOrWhiteSpace(payloadJson) ? "{}" : payloadJson);
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                root = default;
+                return false;
+            }
+            root = document.RootElement.Clone();
+            return true;
+        }
+        catch (JsonException)
+        {
+            root = default;
+            return false;
+        }
+    }
+
+    private static string ReadString(JsonElement element, string name) =>
+        element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString()?.Trim() ?? string.Empty
+            : string.Empty;
+
+    private static double ReadDouble(JsonElement element, string name, double fallback) =>
+        element.TryGetProperty(name, out var value) &&
+        value.ValueKind == JsonValueKind.Number &&
+        value.TryGetDouble(out var number)
+            ? number
+            : fallback;
+
+    private static string ReadScalar(JsonElement element, string name)
+    {
+        if (!element.TryGetProperty(name, out var value))
+        {
+            return string.Empty;
+        }
+        return value.ValueKind switch
+        {
+            JsonValueKind.String => value.GetString()?.Trim() ?? string.Empty,
+            JsonValueKind.Number => value.GetRawText(),
+            JsonValueKind.True => "true",
+            JsonValueKind.False => "false",
+            _ => string.Empty
+        };
+    }
+
+    private static string Truncate(string value, int maxLength) =>
+        value.Length <= maxLength ? value : value[..maxLength] + "...";
+}

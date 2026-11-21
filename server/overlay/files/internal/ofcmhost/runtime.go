@@ -1,0 +1,299 @@
+package ofcmhost
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"strings"
+	"time"
+
+	"rf4server/internal/gameserver"
+	"rf4server/internal/ofcmplugin"
+	"rf4server/internal/tunnel"
+)
+
+type Runtime struct {
+	server   *gameserver.Server
+	sidecars []Sidecar
+	log      *slog.Logger
+}
+
+type ofcmRequestPayload struct {
+	UserID     int64  `json:"userId"`
+	Command    string `json:"command"`
+	BodyBase64 string `json:"bodyBase64"`
+}
+
+type publishEventPayload struct {
+	UserID  int64           `json:"userId"`
+	Event   string          `json:"event"`
+	Payload json.RawMessage `json:"payload,omitempty"`
+}
+
+type timerPayload struct {
+	DelayMS int64           `json:"delayMs"`
+	Event   string          `json:"event"`
+	Payload json.RawMessage `json:"payload,omitempty"`
+}
+
+func NewRuntime(server *gameserver.Server, sidecars []Sidecar, log *slog.Logger) *Runtime {
+	return &Runtime{server: server, sidecars: sidecars, log: log}
+}
+
+func (r *Runtime) OnSessionOpened(userID int64, sessionID uint64, contentHash string) {
+	r.dispatch("session.opened", map[string]any{
+		"userId": userID, "sessionId": sessionID, "contentHash": contentHash,
+	})
+}
+
+func (r *Runtime) OnSessionClosed(userID int64, sessionID uint64) {
+	r.dispatch("session.closed", map[string]any{"userId": userID, "sessionId": sessionID})
+}
+
+func (r *Runtime) OnRequest(userID int64, cmd string, body []byte) {
+	r.dispatch("request", ofcmRequestPayload{
+		UserID: userID, Command: cmd, BodyBase64: base64.StdEncoding.EncodeToString(body),
+	})
+}
+
+func (r *Runtime) BeforeRequest(userID int64, cmd string, body []byte) gameserver.OfcmPreflightDecision {
+	decision := gameserver.OfcmPreflightDecision{Allow: true}
+	if r == nil || len(r.sidecars) == 0 {
+		return decision
+	}
+	payload, _ := json.Marshal(ofcmRequestPayload{
+		UserID: userID, Command: cmd, BodyBase64: base64.StdEncoding.EncodeToString(body),
+	})
+	for _, sidecar := range r.sidecars {
+		if !sidecar.HasCapability("map.preflight") {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+		result, err := sidecar.Host.Dispatch(ctx, ofcmplugin.Event{Name: "request.preflight", Payload: payload})
+		cancel()
+		if err != nil {
+			return gameserver.OfcmPreflightDecision{Allow: false, Reason: "OFCM sidecar preflight unavailable"}
+		}
+		for _, action := range result.Actions {
+			switch strings.ToLower(strings.TrimSpace(action.Type)) {
+			case "denyrequest":
+				var deny struct {
+					Reason string `json:"reason"`
+				}
+				_ = json.Unmarshal(action.Payload, &deny)
+				reason := strings.TrimSpace(deny.Reason)
+				if reason == "" {
+					reason = "OFCM Mod 拒绝该地图请求"
+				}
+				return gameserver.OfcmPreflightDecision{Allow: false, Reason: reason}
+			case "overriderequest":
+				var override struct {
+					BodyBase64 string `json:"bodyBase64"`
+				}
+				if json.Unmarshal(action.Payload, &override) == nil {
+					replacement, err := base64.StdEncoding.DecodeString(override.BodyBase64)
+					if err == nil && len(replacement) > 0 {
+						decision.Body = replacement
+					}
+				}
+			}
+		}
+	}
+	return decision
+}
+
+func (r *Runtime) ExecuteServerRPC(ctx context.Context, request tunnel.RPCRequest) (json.RawMessage, error) {
+	if r != nil && r.server != nil && strings.EqualFold(strings.TrimSpace(request.Method), "ofcm.shop.buy") {
+		var value struct {
+			ShopID   string `json:"shopId"`
+			ItemID   string `json:"itemId"`
+			Quantity int64  `json:"quantity"`
+		}
+		if err := json.Unmarshal(request.Payload, &value); err != nil {
+			return nil, fmt.Errorf("invalid shop purchase payload")
+		}
+		if value.Quantity == 0 {
+			value.Quantity = 1
+		}
+		result, err := r.server.PurchaseOfcmShopItem(
+			ctx, request.UserID, request.ModID, value.ShopID, value.ItemID, value.Quantity)
+		if err != nil {
+			return nil, err
+		}
+		encoded, err := json.Marshal(result)
+		return encoded, err
+	}
+	if r == nil || len(r.sidecars) == 0 {
+		return nil, fmt.Errorf("no OFCM sidecar available")
+	}
+	for _, sidecar := range r.sidecars {
+		if !strings.EqualFold(sidecar.ModID, request.ModID) {
+			continue
+		}
+		if !sidecar.HasCapability("rpc.handle") {
+			return nil, fmt.Errorf("sidecar lacks rpc.handle capability")
+		}
+		payload, err := json.Marshal(request)
+		if err != nil {
+			return nil, err
+		}
+		result, err := sidecar.Host.Dispatch(ctx, ofcmplugin.Event{Name: "rpc", Payload: payload})
+		if err != nil {
+			return nil, err
+		}
+		r.executeActions(sidecar, "rpc", result.Actions)
+		if len(result.Result) == 0 {
+			return json.RawMessage("{}"), nil
+		}
+		return result.Result, nil
+	}
+	return nil, fmt.Errorf("sidecar not found: %s", request.ModID)
+}
+
+func (r *Runtime) dispatch(name string, payload any) {
+	if r == nil || r.server == nil || len(r.sidecars) == 0 {
+		return
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	for _, sidecar := range r.sidecars {
+		sidecar := sidecar
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			result, err := sidecar.Host.Dispatch(ctx, ofcmplugin.Event{Name: name, Payload: raw})
+			if err != nil {
+				if r.log != nil {
+					r.log.Warn("OFCM sidecar event 失败", "mod", sidecar.ModID, "event", name, "err", err)
+				}
+				return
+			}
+			r.executeActions(sidecar, name, result.Actions)
+		}()
+	}
+}
+
+func (r *Runtime) executeActions(sidecar Sidecar, eventName string, actions []ofcmplugin.Action) {
+	for _, action := range actions {
+		actionType := strings.ToLower(strings.TrimSpace(action.Type))
+		if actionType == "publishevent" {
+			r.publishEvent(sidecar, action)
+			continue
+		}
+		if actionType == "scheduletimer" {
+			r.scheduleTimer(sidecar, action)
+			continue
+		}
+		required := actionCapability(actionType)
+		if required == "" || !sidecar.HasCapability(required) {
+			if r.log != nil {
+				r.log.Warn("OFCM sidecar action 无能力授权", "mod", sidecar.ModID, "event", eventName,
+					"action", action.Type, "capability", required)
+			}
+			continue
+		}
+		actionCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		err := r.server.ExecuteServerAction(actionCtx, sidecar.ModID, action.Type, action.Payload)
+		cancel()
+		if err != nil && r.log != nil {
+			r.log.Warn("OFCM sidecar action 失败", "mod", sidecar.ModID, "event", eventName,
+				"action", action.Type, "err", err)
+		}
+	}
+}
+
+func (r *Runtime) scheduleTimer(sidecar Sidecar, action ofcmplugin.Action) {
+	if !sidecar.HasCapability("timer.schedule") {
+		return
+	}
+	var payload timerPayload
+	if err := json.Unmarshal(action.Payload, &payload); err != nil {
+		return
+	}
+	if payload.DelayMS < 100 || payload.DelayMS > int64(24*time.Hour/time.Millisecond) ||
+		strings.TrimSpace(payload.Event) == "" {
+		return
+	}
+	delay := time.Duration(payload.DelayMS) * time.Millisecond
+	go func() {
+		time.Sleep(delay)
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		result, err := sidecar.Host.Dispatch(ctx, ofcmplugin.Event{
+			Name: payload.Event, Payload: payload.Payload,
+		})
+		if err != nil {
+			if r.log != nil {
+				r.log.Warn("OFCM sidecar timer 失败", "mod", sidecar.ModID, "event", payload.Event, "err", err)
+			}
+			return
+		}
+		r.executeActions(sidecar, payload.Event, result.Actions)
+	}()
+}
+
+func (r *Runtime) publishEvent(sidecar Sidecar, action ofcmplugin.Action) {
+	if !sidecar.HasCapability("events.publish") {
+		if r.log != nil {
+			r.log.Warn("OFCM sidecar event 无发布能力", "mod", sidecar.ModID)
+		}
+		return
+	}
+	var payload publishEventPayload
+	if err := json.Unmarshal(action.Payload, &payload); err != nil || payload.UserID <= 0 || strings.TrimSpace(payload.Event) == "" {
+		if r.log != nil {
+			r.log.Warn("OFCM sidecar publishEvent 参数无效", "mod", sidecar.ModID)
+		}
+		return
+	}
+	if required := eventPublishCapability(payload.Event); required != "" && !sidecar.HasCapability(required) {
+		if r.log != nil {
+			r.log.Warn("OFCM sidecar event capability 不足", "mod", sidecar.ModID, "event", payload.Event, "capability", required)
+		}
+		return
+	}
+	err := r.server.PublishOfcmEvent(payload.UserID, sidecar.ModID, payload.Event, payload.Payload)
+	if err != nil {
+		if r.log != nil {
+			r.log.Warn("OFCM sidecar publishEvent 失败", "mod", sidecar.ModID, "user", payload.UserID, "event", payload.Event, "err", err)
+		}
+		return
+	}
+	if r.log != nil {
+		r.log.Info("OFCM sidecar publishEvent", "mod", sidecar.ModID, "user", payload.UserID, "event", payload.Event)
+	}
+}
+
+func eventPublishCapability(eventName string) string {
+	switch strings.ToLower(strings.TrimSpace(eventName)) {
+	case "ofcm.map.teleport", "ofcm.interaction.prompt":
+		return "content.maps"
+	case "ofcm.shop.open":
+		return "content.items"
+	default:
+		return ""
+	}
+}
+
+func actionCapability(actionType string) string {
+	switch strings.ToLower(strings.TrimSpace(actionType)) {
+	case "grantitem":
+		return "items.grant"
+	case "consumeitem":
+		return "items.consume"
+	case "sendchat", "sendnotification":
+		return "chat.send"
+	case "publishevent":
+		return "events.publish"
+	case "setmodstate":
+		return "state.write"
+	case "denyrequest", "overriderequest":
+		return "map.preflight"
+	default:
+		return ""
+	}
+}

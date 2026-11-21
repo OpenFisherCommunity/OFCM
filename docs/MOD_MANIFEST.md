@@ -1,0 +1,107 @@
+# Mod 清单规范
+
+清单文件固定为包根目录下的 `mod.json`。OFCM 0.8 使用 `apiVersion: 0.8.0`。
+
+## 顶层字段
+
+| 字段 | 必填 | 说明 |
+|---|---|---|
+| `id` | 是 | 小写命名空间，建议反向域名；只能包含小写字母、数字、点、下划线和连字符 |
+| `name` | 是 | 显示名称 |
+| `version` | 是 | Mod 版本 |
+| `apiVersion` | 是 | OFCM API 版本 |
+| `gameVersion` | 建议 | 目标 RF4 版本或 `*` |
+| `scope` | 是 | `player` 或 `global` |
+| `enabled` | 否 | 默认 `true` |
+| `dependencies` | 否 | 必须存在的 Mod ID |
+| `loadAfter` | 否 | 仅影响排序，不要求依赖存在 |
+| `client` | 否 | 客户端部分 |
+| `server` | 否 | 服务端部分 |
+| `shared` | 否 | 双端共享契约 |
+| `settings` | 否 | 字符串键值设置 |
+
+## 客户端部分
+
+```json
+{
+  "client": {
+    "enabled": true,
+    "runtime": "managed",
+    "entry": "Example.Lake.dll",
+    "entryType": "Example.LakeMod",
+    "contentFiles": ["client/content/items.json"],
+    "capabilities": ["state.read", "content.items", "rpc.handle"],
+    "hooks": []
+  }
+}
+```
+
+Native：
+
+```json
+{
+  "client": {
+    "enabled": true,
+    "runtime": "native",
+    "nativeEntry": "ofcm_native_sample.dll",
+    "capabilities": ["hook.install", "module.lookup"],
+    "hooks": [
+      {
+        "id": "lake.update",
+        "module": "GameAssembly.dll",
+        "pattern": "48 8B ?? ?? ?? ?? ?? 48 85 C0",
+        "prologue": "48 8B",
+        "mode": "inline"
+      }
+    ]
+  }
+}
+```
+
+Hook 必须提供 `export`、`rva` 或 `pattern` 之一。Pattern 必须唯一，声明了 `prologue` 时宿主会校验原始字节。
+
+## 服务端部分
+
+```json
+{
+  "server": {
+    "enabled": true,
+    "required": true,
+    "protocol": "ofcm.mod.v1",
+    "runtime": "sidecar",
+    "entry": "server/lake-sidecar.exe",
+    "contentFiles": ["server/content/items.json"],
+    "capabilities": ["content.items", "items.grant", "chat.send"],
+    "expectedClientContentHash": "",
+    "stateSchemaVersion": 1
+  }
+}
+```
+
+- `required=true` 表示客户端没有匹配契约时拒绝进入。
+- `entry` 是 sidecar 可执行文件，使用 `ofcm.mod.v1` stdio JSON。
+- 服务端不能直接链接上游 Go 内部包。
+- 服务端内容文件由 OFCM 扫描、校验、持久化和玩家隔离解析。
+
+## 共享契约
+
+```json
+{
+  "shared": {
+    "contractFile": "shared/contract.json",
+    "contractVersion": 1,
+    "files": ["shared/items.json", "shared/maps.json"]
+  }
+}
+```
+
+共享契约中的 ID、DTO、能力名和内容版本必须两端一致；纯服务端平衡参数不应进入共享契约哈希。
+
+## 校验规则
+
+- Mod ID 必须唯一。
+- 依赖必须存在；循环依赖整组拒绝。
+- 路径必须位于包内，拒绝符号链接逃逸和 ZIP Slip。
+- 内容 ID 必须以 `mod.id + "."` 开头。
+- numeric ID 由服务端按玩家绑定，多个玩家可以使用相同数字。
+- 声明 `hook.install` 才能提交 Hook 状态和安装 Hook。

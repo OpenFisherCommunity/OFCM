@@ -1,0 +1,80 @@
+# 服务端 Overlay
+
+OFCM 不包含、不打包，也不修改维护 `rf4_server_simulator` 本体。服务端能力由一个固定提交上的 patch 和一组独立 Go 源文件组成。
+
+## 版本锁定
+
+`server/overlay/upstream.lock.json`：
+
+```json
+{
+  "repository": "https://github.com/OpenFisherCommunity/rf4_server_simulator",
+  "ref": "main",
+  "commit": "998ae18d4b50dc69befb7e3aaec3242858afbec5",
+  "stableRelease": "v0.1.9",
+  "gameClientVersion": "4.0.25034",
+  "goVersion": "1.27.3"
+}
+```
+
+锁定的是**通过完整测试的提交**，不是“当前 main 的别称”。
+
+## 应用流程
+
+```powershell
+git clone https://github.com/OpenFisherCommunity/rf4_server_simulator.git D:\Code\rf4_server_simulator
+git -C D:\Code\rf4_server_simulator checkout 998ae18d4b50dc69befb7e3aaec3242858afbec5
+.\server\overlay\apply.ps1 -Target D:\Code\rf4_server_simulator
+```
+
+脚本会：
+
+1. 检查目标存在 `.git`。
+2. 检查 HEAD 等于锁文件提交。
+3. 拒绝有 tracked change 的工作区。
+4. 先执行 `git apply --check`。
+5. 用 `git apply --3way` 应用 `patches/core.patch`。
+6. 将 `files/` 下的独立模块复制到上游根目录。
+
+不会自动覆盖冲突，也不会在版本不匹配时强行应用。
+
+只检查：
+
+```powershell
+.\server\overlay\apply.ps1 -Target D:\Code\rf4_server_simulator -CheckOnly
+```
+
+## 独立验证
+
+```powershell
+.\server\overlay\verify.ps1
+```
+
+脚本会克隆锁定提交到临时目录，应用 Overlay，执行：
+
+```powershell
+go test -count=1 ./...
+```
+
+保留临时目录：
+
+```powershell
+.\server\overlay\verify.ps1 -Keep
+```
+
+## 主要改动
+
+- `config.example.yaml` 和 `internal/config` 增加 OFCM 配置。
+- gateway 构建 OFCM handler、realtime admission、RPC forwarder 和 SSE 事件转发。
+- tunnel 增加 sidecar/RPC 元数据和事件通道。
+- gameserver 增加玩家级内容解析、物品、商店、地图和动作执行接入点。
+- store/admin 增加 `ofcm_` 迁移、内容、绑定和 Web Manager。
+- 独立模块位于 `files/internal/ofcm*`、`files/cmd/ofcm-*`。
+
+## 升级上游
+
+1. 更新自己的工作区到目标提交。
+2. 重新生成 `patches/core.patch`，不要手改锁文件逃避测试。
+3. 解决上游行为变化，保留上游新逻辑。
+4. 在干净 checkout 中运行 `verify.ps1`。
+5. 更新 `upstream.lock.json`、文档兼容表和发布说明。

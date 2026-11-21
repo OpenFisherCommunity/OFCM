@@ -1,0 +1,892 @@
+using BepInEx;
+using BepInEx.Logging;
+using BepInEx.Unity.IL2CPP;
+using HarmonyLib;
+using Rf4.Ofcm.Api;
+using Rf4.Ofcm.Core;
+
+namespace Rf4.Ofcm.BepInEx;
+
+[BepInPlugin(PluginGuid, PluginName, OfcmApi.CurrentVersion)]
+public sealed class OfcmBepInExPlugin : BasePlugin
+{
+    public const string PluginGuid = "community.ofcm.loader";
+    public const string PluginName = "OFCM";
+    public const string PrivateServerAcknowledgementVariable = "RF4_OFCM_PRIVATE_SERVER_ONLY";
+
+    private readonly FishingEventDetector _fishingDetector = new();
+
+    private OfcmHost? _host;
+    private BepInExNativePanelService? _nativePanelService;
+    private BepInExOfcmUiService? _ofcmUiService;
+    private BepInExChatCommandBridge? _chatBridge;
+    private BepInExContentRuntime? _contentRuntime;
+    private BepInExAssetService? _assetService;
+    private OfcmAssetDownloader? _assetDownloader;
+    private BepInExOfcmNegotiationRunner? _negotiationRunner;
+    private OfcmRpcClient? _rpcClient;
+    private HttpClient? _rpcHttpClient;
+    private BepInExRpcEventBridge? _rpcEventBridge;
+    private OfcmOverlayUi? _ofcmOverlayUi;
+    private BepInExOfcmUiAdapter? _ofcmUiAdapter;
+    private Harmony? _tokenCaptureHarmony;
+    private Harmony? _catalogCaptureHarmony;
+    private bool _probeGameApi;
+    private DateTime _nextGeneralProbeUtc = DateTime.MinValue;
+    private DateTime _nextFishingProbeUtc = DateTime.MinValue;
+    private bool _gameReadySent;
+    private bool _gameplayScene;
+    private string? _lastRigType;
+    private string? _lastSceneKey;
+    private DateTime? _rigMissingSinceUtc;
+    private PlayerStateSnapshot? _lastPlayerState;
+    private PlayerProfileSnapshot? _lastPlayerProfile;
+    private bool _profileAvailable;
+    private DateTime? _profileMissingSinceUtc;
+    private DateTime _sceneStableSinceUtc = DateTime.MinValue;
+    private DateTime _nextPlayerStateLogUtc = DateTime.MinValue;
+    private ISessionContext? _activeSession;
+    private string _sessionEndpointLabel = "private-or-mock";
+    private int _probeFailureLogged;
+
+    public static OfcmBepInExPlugin? Instance { get; private set; }
+
+    public OfcmHost? Host => _host;
+
+    public override void Load()
+    {
+        Instance = this;
+
+        var enabled = Config.Bind(
+            "General",
+            "Enabled",
+            false,
+            "Loads community mods. Keep disabled unless this client only connects to rf4mock or a private server.");
+
+        var modsDirectory = Config.Bind(
+            "General",
+            "ModsDirectory",
+            Path.Combine("Mods", "OFCM"),
+            "Mods directory relative to the game root. Paths outside the game root are rejected.");
+
+
+        var enableDefaultUi = Config.Bind(
+            "Ui",
+            "EnableDefaultOverlay",
+            true,
+            "Show OFCM fallback panels for server-driven shops, interaction prompts, and notifications.");
+        var enableGameProbe = Config.Bind(
+            "Diagnostics",
+            "EnableGameProbe",
+            true,
+            "Reads read-only game state after GameReady. Disable to run only the mod loader.");
+
+        var gameVersion = Config.Bind(
+            "General",
+            "GameVersion",
+            "4.0.25034",
+            "Target RF4 client version used for manifest compatibility checks.");
+
+        var sessionEndpointLabel = Config.Bind(
+            "Diagnostics",
+            "SessionEndpointLabel",
+            "private-or-mock",
+            "Label exposed as ISessionContext.ServerEndpoint when the game does not expose a reliable endpoint.");
+
+        _sessionEndpointLabel = sessionEndpointLabel.Value;
+
+        var negotiateContent = Config.Bind(
+            "Negotiation",
+            "Enabled",
+            false,
+            "Submit the loaded OFCM content manifest to the configured private server after login.");
+        var negotiationUrl = Config.Bind(
+            "Negotiation",
+            "HandshakeUrl",
+            "",
+            "Private-server OFCM handshake URL. Set this explicitly when Negotiation.Enabled=true.");
+        var authToken = Config.Bind(
+            "Negotiation",
+            "AuthToken",
+            "",
+            "Optional manual login token for development. Leave empty to discover the game token automatically.");
+        var negotiationTimeoutSeconds = Config.Bind(
+            "Negotiation",
+            "TimeoutSeconds",
+            180,
+            "Fast-retry window for login and the private server. After this window OFCM keeps retrying in the background instead of stopping.");
+        var negotiationPollMilliseconds = Config.Bind(
+            "Negotiation",
+            "PollMilliseconds",
+            500,
+            "How often to look for the login token and retry the handshake.");
+        var logTokenCandidates = Config.Bind(
+            "Negotiation",
+            "LogTokenCandidates",
+            false,
+            "Log token source names, lengths and SHA-256 prefixes (never the full token).");
+        var serverCertificateSha256 = Config.Bind(
+            "Negotiation",
+            "ServerCertificateSha256",
+            "",
+            "Optional pinned SHA-256 fingerprint of the private server TLS certificate.");
+        var allowUntrustedServerCertificate = Config.Bind(
+            "Negotiation",
+            "AllowUntrustedServerCertificate",
+            false,
+            "Allow an untrusted certificate for remote private servers. Loopback endpoints are always allowed.");
+
+        var root = Path.GetFullPath(Paths.GameRootPath);
+        var safety = OfcmSafetyPolicy.Evaluate(
+            enabled.Value,
+            Environment.GetEnvironmentVariable(OfcmSafetyPolicy.PrivateServerAcknowledgementVariable),
+            root,
+            modsDirectory.Value);
+
+        if (!safety.Allowed)
+        {
+            if (safety.Failure == OfcmSafetyFailure.Disabled)
+            {
+                Log.LogWarning(safety.Message);
+            }
+            else
+            {
+                Log.LogError(safety.Message);
+            }
+
+            return;
+        }
+
+        var resolvedModsDirectory = safety.ModsDirectory!;
+        Directory.CreateDirectory(resolvedModsDirectory);
+        try
+        {
+            var gameApi = new BepInExGameReadOnlyApi(Log);
+            var gameInterop = new BepInExGameInteropApi(Log);
+            _nativePanelService = new BepInExNativePanelService(gameInterop, gameApi, new BepInExOfcmLogger(Log));
+            _ofcmUiService = new BepInExOfcmUiService(Log);
+            _assetService = new BepInExAssetService(Log);
+            if (Uri.TryCreate(negotiationUrl.Value, UriKind.Absolute, out var rpcEndpoint))
+            {
+                _rpcHttpClient = BepInExPrivateServerHttp.CreateClient(
+                    rpcEndpoint,
+                    serverCertificateSha256.Value,
+                    allowUntrustedServerCertificate.Value,
+                    TimeSpan.FromSeconds(15));
+                _rpcClient = new OfcmRpcClient(
+                    rpcEndpoint,
+                    () => _negotiationRunner?.AcceptedToken?.Value,
+                    _rpcHttpClient,
+                    onError: message => Log.LogWarning(message),
+                    onInfo: message => Log.LogInfo(message));
+                _assetDownloader = new OfcmAssetDownloader(
+                    rpcEndpoint,
+                    serverCertificateSha256.Value,
+                    allowUntrustedServerCertificate.Value,
+                    () => _negotiationRunner?.AcceptedToken?.Value,
+                    Log);
+                _assetService.AttachDownloader(_assetDownloader);
+            }
+            _host = new OfcmHost(
+                new OfcmHostOptions(resolvedModsDirectory)
+                {
+                    GameVersion = gameVersion.Value,
+                    GameApi = gameApi,
+                    GameInterop = gameInterop,
+                    Assets = _assetService,
+                    NativePanels = _nativePanelService,
+                    Ui = _ofcmUiService,
+                    RpcTransport = (IModRpcTransport?)_rpcClient ?? UnavailableModRpcTransport.Instance
+                },
+                new BepInExOfcmLogger(Log));
+
+            var result = _host.Load();
+            _assetService.Attach(_host);
+            _contentRuntime = new BepInExContentRuntime(_host, Log, _assetService);
+            _contentRuntime.PurchaseRequested = (shopId, itemId, quantity) =>
+                _rpcClient?.CallAsync(
+                    string.Empty,
+                    "ofcm.shop.buy",
+                    System.Text.Json.JsonSerializer.Serialize(new { shopId, itemId, quantity }),
+                    CancellationToken.None) ?? Task.FromResult(
+                    new ModRpcResult(false, "{}", "OFCM RPC client is unavailable."));
+            _contentRuntime.ChatSendRequested = message =>
+                _rpcClient?.CallAsync(
+                    string.Empty,
+                    "ofcm.chat.send",
+                    System.Text.Json.JsonSerializer.Serialize(new { channel = "global", message }),
+                    CancellationToken.None) ?? Task.FromResult(
+                    new ModRpcResult(false, "{}", "OFCM RPC client is unavailable."));
+            if (enableDefaultUi.Value)
+            {
+                _ofcmOverlayUi = AddComponent<OfcmOverlayUi>();
+                _ofcmUiAdapter = new BepInExOfcmUiAdapter(
+                    _ofcmOverlayUi,
+                    message => BepInExChatCommandBridge.TryShowLocalMessage(Log, message),
+                    (modId, shopId, itemId) => _rpcClient?.CallAsync(
+                        modId,
+                        "ofcm.shop.buy",
+                        System.Text.Json.JsonSerializer.Serialize(new { shopId, itemId, quantity = 1 }),
+                        CancellationToken.None) ?? Task.FromResult(
+                        new ModRpcResult(false, "{}", "OFCM RPC client is unavailable.")));
+                _contentRuntime.ShowUiDemo = () => _ofcmUiAdapter?.ShowDemo();
+            }
+            if (_rpcClient is not null)
+            {
+                _rpcEventBridge = new BepInExRpcEventBridge(
+                    _host,
+                    _rpcClient,
+                    _contentRuntime,
+                    _assetService,
+                    _nativePanelService,
+                    _ofcmUiAdapter,
+                    Log);
+            }
+            RegisterBuiltInChatCommands(_contentRuntime);
+            _chatBridge = new BepInExChatCommandBridge(_host, Log);
+            _chatBridge.Install();
+            InstallTokenCapture();
+            InstallCatalogCapture();
+            Log.LogInfo($"OFCM API {OfcmApi.CurrentVersion}, game {gameVersion.Value}.");
+            Log.LogInfo($"Load order ({result.LoadedMods.Count}): {string.Join(", ", result.LoadOrder)}");
+            var contentManifest = _host.CreateContentManifest();
+            Log.LogInfo(
+                $"Registered content: {_host.Content.All.Count}, mods={contentManifest.Mods.Count}, " +
+                $"capabilities={string.Join(",", contentManifest.Capabilities)}, sha256={contentManifest.Sha256}");
+            if (negotiateContent.Value)
+            {
+                try
+                {
+                    var manualToken = !string.IsNullOrWhiteSpace(authToken.Value)
+                        ? authToken.Value
+                        : Environment.GetEnvironmentVariable("RF4_OFCM_AUTH_TOKEN");
+                    _negotiationRunner = new BepInExOfcmNegotiationRunner(
+                        negotiationUrl.Value,
+                        manualToken,
+                        contentManifest,
+                        Log,
+                        negotiationTimeoutSeconds.Value,
+                        negotiationPollMilliseconds.Value,
+                        logTokenCandidates.Value,
+                        serverCertificateSha256.Value,
+                        allowUntrustedServerCertificate.Value);
+                    _negotiationRunner.Start();
+                    _contentRuntime.ItemBindingsReady = bindings =>
+                        _negotiationRunner?.SubmitItemBindings(bindings);
+                    Log.LogInfo($"OFCM negotiation started: {negotiationUrl.Value}");
+                }
+                catch (Exception exception)
+                {
+                    Log.LogError($"OFCM negotiation setup failed: {exception.Message}");
+                }
+            }
+            Log.LogInfo(
+                $"Read-only game API: state={gameApi.State}, capabilities={gameApi.Capabilities}. " +
+                gameApi.StatusMessage);
+            Log.LogInfo($"Raw game interop: {gameInterop.StatusMessage}");
+
+            foreach (var issue in result.Issues)
+            {
+                Log.LogWarning(issue.ToString());
+            }
+
+            if (result.LoadedMods.Count == 0)
+            {
+                Log.LogWarning("OFCM started, but no community mods were loaded.");
+            }
+
+            _probeGameApi = enableGameProbe.Value;
+            InstallGameProbe();
+            Log.LogInfo(_probeGameApi
+                ? "Main-thread OFCM tick enabled with game API probing."
+                : "Main-thread OFCM tick enabled; game API probing is disabled by configuration.");
+
+            AppDomain.CurrentDomain.ProcessExit += OnProcessExit;
+        }
+        catch (Exception exception)
+        {
+            Log.LogError($"OFCM failed to initialize: {exception}");
+            _host?.Dispose();
+            _host = null;
+        }
+    }
+
+    public override bool Unload()
+    {
+        AppDomain.CurrentDomain.ProcessExit -= OnProcessExit;
+        OfcmUpdateComponent.Tick = null;
+        EndCurrentSession();
+        _tokenCaptureHarmony?.UnpatchSelf();
+        _tokenCaptureHarmony = null;
+        _catalogCaptureHarmony?.UnpatchSelf();
+        _catalogCaptureHarmony = null;
+        if (_contentRuntime is not null)
+        {
+            _contentRuntime.ItemBindingsReady = null;
+            _contentRuntime.PurchaseRequested = null;
+            _contentRuntime.ChatSendRequested = null;
+            _contentRuntime.ShowUiDemo = null;
+        }
+        _rpcEventBridge?.Dispose();
+        _rpcEventBridge = null;
+        _nativePanelService?.Dispose();
+        _nativePanelService = null;
+        _ofcmUiService?.Dispose();
+        _ofcmUiService = null;
+        _ofcmUiAdapter?.Dispose();
+        _ofcmUiAdapter = null;
+        if (_ofcmOverlayUi is not null)
+        {
+            UnityEngine.Object.Destroy(_ofcmOverlayUi);
+            _ofcmOverlayUi = null;
+        }
+        _negotiationRunner?.Dispose();
+        _negotiationRunner = null;
+        _rpcClient?.Dispose();
+        _rpcClient = null;
+        _assetDownloader?.Dispose();
+        _assetDownloader = null;
+        _rpcHttpClient?.Dispose();
+        _rpcHttpClient = null;
+        _chatBridge?.Dispose();
+        _chatBridge = null;
+        _contentRuntime?.Dispose();
+        _contentRuntime = null;
+        _assetService = null;
+        _host?.Dispose();
+        _host = null;
+
+        if (ReferenceEquals(Instance, this))
+        {
+            Instance = null;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Called by a game adapter once the relevant Unity scene and game services are ready.
+    /// </summary>
+    public void NotifyGameReady() => _host?.NotifyGameReady();
+
+    /// <summary>
+    /// Called by a game adapter after a private-server or mock session is established.
+    /// </summary>
+    public void NotifySessionStarted(ISessionContext session)
+    {
+        _activeSession = session;
+        _host?.StartSession(session);
+    }
+
+    /// <summary>
+    /// Called by a game adapter when the current session is left or invalidated.
+    /// </summary>
+    public void NotifySessionEnded()
+    {
+        _host?.EndSession();
+        _activeSession = null;
+    }
+
+    private void InstallTokenCapture()
+    {
+        try
+        {
+            var rpcType = FindLoadedType("kdnajnloahj");
+            if (rpcType is null)
+            {
+                Log.LogWarning("OFCM token capture: kdnajnloahj type not found.");
+                return;
+            }
+
+            _tokenCaptureHarmony = new Harmony("community.ofcm.negotiation");
+            var prefix = new HarmonyMethod(
+                typeof(OfcmTokenCapturePatch).GetMethod(
+                    nameof(OfcmTokenCapturePatch.Prefix),
+                    System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!);
+            var patched = 0;
+            foreach (var method in rpcType.GetMethods(
+                         System.Reflection.BindingFlags.Public |
+                         System.Reflection.BindingFlags.NonPublic |
+                         System.Reflection.BindingFlags.Static))
+            {
+                if (!string.Equals(method.Name, "dcekhfpjehi", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                var parameters = method.GetParameters();
+                if (parameters.Length >= 3 &&
+                    parameters[2].ParameterType == typeof(string))
+                {
+                    _tokenCaptureHarmony.Patch(method, prefix: prefix);
+                    patched++;
+                }
+            }
+
+            Log.LogInfo($"OFCM token capture installed: target={rpcType.FullName}, patches={patched}.");
+        }
+        catch (Exception exception)
+        {
+            _tokenCaptureHarmony?.UnpatchSelf();
+            _tokenCaptureHarmony = null;
+            Log.LogWarning($"OFCM token capture installation failed: {exception.Message}");
+        }
+    }
+
+    private void InstallCatalogCapture()
+    {
+        try
+        {
+            var catalogType = FindLoadedType("ggpihadkneh");
+            if (catalogType is null)
+            {
+                Log.LogWarning("OFCM catalog capture: ggpihadkneh type not found.");
+                return;
+            }
+
+            var method = catalogType.GetMethods(
+                    System.Reflection.BindingFlags.Public |
+                    System.Reflection.BindingFlags.NonPublic |
+                    System.Reflection.BindingFlags.Static)
+                .FirstOrDefault(candidate =>
+                    candidate.Name == "nkjkfcopapo" &&
+                    candidate.GetParameters().Length == 1);
+            if (method is null)
+            {
+                Log.LogWarning("OFCM catalog capture: rebuild method not found.");
+                return;
+            }
+
+            _catalogCaptureHarmony = new Harmony("community.ofcm.catalog");
+            var prefix = new HarmonyMethod(
+                typeof(OfcmCatalogCapturePatch).GetMethod(
+                    nameof(OfcmCatalogCapturePatch.Prefix),
+                    System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!);
+            _catalogCaptureHarmony.Patch(method, prefix: prefix);
+            Log.LogInfo("OFCM item catalog capture installed.");
+        }
+        catch (Exception exception)
+        {
+            _catalogCaptureHarmony?.UnpatchSelf();
+            _catalogCaptureHarmony = null;
+            Log.LogWarning($"OFCM item catalog capture failed: {exception.Message}");
+        }
+    }
+
+    private static Type? FindLoadedType(string name)
+    {
+        foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+        {
+            try
+            {
+                var match = assembly.GetTypes().FirstOrDefault(type => type.Name == name);
+                if (match is not null)
+                {
+                    return match;
+                }
+            }
+            catch (System.Reflection.ReflectionTypeLoadException exception)
+            {
+                var match = exception.Types.FirstOrDefault(type => type?.Name == name);
+                if (match is not null)
+                {
+                    return match;
+                }
+            }
+            catch
+            {
+                // ignore unrelated dynamic assemblies
+            }
+        }
+
+        return null;
+    }
+
+    private void InstallGameProbe()
+    {
+        try
+        {
+            OfcmUpdateComponent.Tick = TickOfcm;
+            AddComponent<OfcmUpdateComponent>();
+            Log.LogInfo("OFCM main-thread tick installed as Unity MonoBehaviour component.");
+        }
+        catch (Exception exception)
+        {
+            OfcmUpdateComponent.Tick = null;
+            Log.LogWarning($"OFCM main-thread tick installation failed: {exception}");
+        }
+    }
+
+    private void TickOfcm()
+    {
+        _negotiationRunner?.RefreshTokenCache();
+        _rpcEventBridge?.DrainMainThread();
+        _nativePanelService?.DrainMainThread();
+        _ofcmUiService?.DrainMainThread();
+        _host?.Tick();
+        if (_probeGameApi)
+        {
+            ProbeGameApi();
+        }
+    }
+
+    private void ProbeGameApi()
+    {
+        if (_host is null)
+        {
+            return;
+        }
+
+        var now = DateTime.UtcNow;
+        if (!_gameReadySent)
+        {
+            _gameReadySent = true;
+            _host.NotifyGameReady();
+            Log.LogInfo("Game API probe fired: game ready.");
+        }
+
+        try
+        {
+            if (now >= _nextGeneralProbeUtc)
+            {
+                _nextGeneralProbeUtc = now.AddSeconds(1);
+                ProbeGeneralState(now);
+            }
+
+            if (_gameplayScene &&
+                (now - _sceneStableSinceUtc).TotalSeconds >= 2.0 &&
+                now >= _nextFishingProbeUtc)
+            {
+                _nextFishingProbeUtc = now.AddMilliseconds(250);
+                ProbeFishingState(now);
+            }
+        }
+        catch (Exception exception)
+        {
+            if (Interlocked.Exchange(ref _probeFailureLogged, 1) == 0)
+            {
+                Log.LogWarning($"Game API probe read failed: {exception}");
+            }
+        }
+    }
+
+    private void ProbeGeneralState(DateTime now)
+    {
+        var host = _host!;
+
+        if (host.GameApi.TryGetPlayerState(out var player) && player is not null)
+        {
+            var changed = _lastPlayerState is null || PlayerStateChanged(_lastPlayerState, player);
+            if (changed || now >= _nextPlayerStateLogUtc)
+            {
+                Log.LogInfo(
+                    $"Player state: energy={player.Energy:F4}, satiety={player.Satiety:F4}, " +
+                    $"comfort={player.Comfort:F4}, luck={player.Luck?.ToString("F4") ?? "n/a"}.");
+                _nextPlayerStateLogUtc = now.AddSeconds(30);
+            }
+
+            if (changed)
+            {
+                _lastPlayerState = player;
+                host.Publish(new PlayerStateChangedEvent(player));
+            }
+        }
+
+        if (host.GameApi.TryGetPlayerProfile(out var profile) && profile is not null)
+        {
+            _profileAvailable = true;
+            _profileMissingSinceUtc = null;
+            if (_lastPlayerProfile is null || ProfileChanged(_lastPlayerProfile, profile))
+            {
+                _lastPlayerProfile = profile;
+                Log.LogInfo(
+                    $"Player profile: guid={profile.PlayerGuid}, nickname={profile.Nickname ?? "n/a"}, " +
+                    $"map={profile.CurrentMapKey ?? "n/a"}.");
+                host.Publish(new PlayerProfileChangedEvent(profile));
+            }
+        }
+        else
+        {
+            _profileAvailable = false;
+            _profileMissingSinceUtc ??= now;
+        }
+
+        SceneSnapshot? scene = null;
+        if (host.GameApi.TryGetScene(out scene) && scene is not null)
+        {
+            var sceneKey = $"{scene.Name}|{scene.Path}|{scene.BuildIndex}";
+            if (!string.Equals(_lastSceneKey, sceneKey, StringComparison.Ordinal))
+            {
+                _lastSceneKey = sceneKey;
+                _sceneStableSinceUtc = now;
+                host.Publish(new SceneChangedEvent(scene));
+            }
+        }
+
+        _gameplayScene = scene is not null &&
+                         scene.Name.StartsWith("level_", StringComparison.OrdinalIgnoreCase);
+
+        UpdateSession(scene);
+        _contentRuntime?.Tick();
+        if (!_gameplayScene)
+        {
+            ResetFishingState();
+        }
+    }
+
+    private void ProbeFishingState(DateTime now)
+    {
+        var host = _host!;
+        if (host.GameApi.TryGetRigState(out var rig) && rig is not null)
+        {
+            _rigMissingSinceUtc = null;
+            if (!string.Equals(_lastRigType, rig.RigType, StringComparison.Ordinal))
+            {
+                _lastRigType = rig.RigType;
+                Log.LogInfo($"Current fishing set: {rig.RigType}.");
+                host.Publish(new RigChangedEvent(rig));
+            }
+
+            PublishFishingSignals(_fishingDetector.Observe(rig));
+            return;
+        }
+
+        _rigMissingSinceUtc ??= now;
+        if ((now - _rigMissingSinceUtc.Value).TotalSeconds < 1.0)
+        {
+            return;
+        }
+
+        if (_lastRigType is not null)
+        {
+            _lastRigType = null;
+            host.Publish(new RigChangedEvent(null));
+        }
+
+        PublishFishingSignals(_fishingDetector.Observe(null));
+    }
+
+    private void PublishFishingSignals(IReadOnlyList<FishingSignal> signals)
+    {
+        var host = _host!;
+        foreach (var signal in signals)
+        {
+            switch (signal.Kind)
+            {
+                case FishingSignalKind.PhaseChanged when signal.Rig is not null:
+                    Log.LogInfo(
+                        $"Fishing phase: {signal.PreviousPhase} -> {signal.Phase}, " +
+                        $"load={FormatLoad(signal.Rig)}.");
+                    host.Publish(new FishingStateChangedEvent(signal.PreviousPhase, signal.Rig));
+                    break;
+                case FishingSignalKind.Bite when signal.Rig is not null:
+                    Log.LogInfo($"Bite detected on {signal.Rig.RigType}, load={FormatLoad(signal.Rig)}.");
+                    host.Publish(new BiteEvent(signal.Rig));
+                    break;
+                case FishingSignalKind.FightStarted when signal.Rig is not null:
+                    Log.LogInfo(
+                        $"Fight started on {signal.Rig.RigType}, load={FormatLoad(signal.Rig)}.");
+                    host.Publish(new FightStartedEvent(signal.Rig));
+                    break;
+                case FishingSignalKind.RoundEnded:
+                    Log.LogInfo(
+                        $"Fishing round ended: peak={FormatLoad(signal.PeakLoad, signal.PeakLoadRatio)}, " +
+                        $"duration={signal.Duration.TotalSeconds:F1}s.");
+                    host.Publish(new FishingRoundEndedEvent(
+                        signal.Rig,
+                        signal.PeakLoad,
+                        signal.PeakLoadRatio,
+                        signal.Duration,
+                        signal.CapturedAt));
+                    break;
+            }
+        }
+    }
+
+    private void UpdateSession(SceneSnapshot? scene)
+    {
+        var host = _host!;
+        var profile = _profileAvailable ? _lastPlayerProfile : null;
+        var stable = (DateTime.UtcNow - _sceneStableSinceUtc).TotalSeconds >= 2.0;
+
+        if (!_gameplayScene)
+        {
+            EndCurrentSession();
+            return;
+        }
+
+        if (_activeSession is not null && profile is null &&
+            _profileMissingSinceUtc.HasValue &&
+            (DateTime.UtcNow - _profileMissingSinceUtc.Value).TotalSeconds >= 3.0)
+        {
+            EndCurrentSession();
+            return;
+        }
+
+        if (_activeSession is not null &&
+            profile is not null &&
+            !string.Equals(_activeSession.PlayerId, profile.PlayerGuid, StringComparison.Ordinal))
+        {
+            EndCurrentSession();
+        }
+
+        if (!stable || profile is null || !IsValidPlayerGuid(profile.PlayerGuid))
+        {
+            return;
+        }
+
+        if (_activeSession is not null)
+        {
+            return;
+        }
+
+        var session = new BepInExSessionContext(
+            profile.PlayerGuid,
+            profile.PlayerGuid,
+            _sessionEndpointLabel);
+        _activeSession = session;
+        host.StartSession(session);
+        Log.LogInfo(
+            $"Session started: player={session.PlayerId}, scene={scene?.Name ?? "n/a"}, " +
+            $"map={profile.CurrentMapKey ?? "n/a"}, endpoint={session.ServerEndpoint}.");
+    }
+
+    private void EndCurrentSession()
+    {
+        if (_activeSession is null)
+        {
+            return;
+        }
+
+        var session = _activeSession;
+        _activeSession = null;
+        _host?.EndSession();
+        Log.LogInfo($"Session ended: player={session.PlayerId}.");
+    }
+
+    private void ResetFishingState()
+    {
+        var host = _host;
+        if (host is null)
+        {
+            return;
+        }
+
+        if (_lastRigType is not null)
+        {
+            _lastRigType = null;
+            host.Publish(new RigChangedEvent(null));
+        }
+
+        _rigMissingSinceUtc = null;
+        PublishFishingSignals(_fishingDetector.Observe(null));
+    }
+
+    private static bool IsValidPlayerGuid(string playerGuid) =>
+        Guid.TryParse(playerGuid, out var parsed) && parsed != Guid.Empty;
+
+    private static string FormatLoad(RigStateSnapshot rig) =>
+        FormatLoad(rig.CurrentLoad, rig.LoadRatio);
+
+    private static string FormatLoad(float? load, float? ratio)
+    {
+        var loadText = load?.ToString("F4") ?? "n/a";
+        var ratioText = ratio.HasValue ? $"{ratio.Value:P0}" : "n/a";
+        return $"current={loadText}, ratio={ratioText}";
+    }
+
+    private static bool ProfileChanged(PlayerProfileSnapshot previous, PlayerProfileSnapshot current) =>
+        !string.Equals(previous.PlayerGuid, current.PlayerGuid, StringComparison.Ordinal) ||
+        !string.Equals(previous.Nickname, current.Nickname, StringComparison.Ordinal) ||
+        !string.Equals(previous.Avatar, current.Avatar, StringComparison.Ordinal) ||
+        !string.Equals(previous.CurrentMapKey, current.CurrentMapKey, StringComparison.Ordinal);
+
+    private static bool PlayerStateChanged(PlayerStateSnapshot previous, PlayerStateSnapshot current) =>
+        Math.Abs(previous.Energy - current.Energy) > 0.0001f ||
+        Math.Abs(previous.Satiety - current.Satiety) > 0.0001f ||
+        Math.Abs(previous.Comfort - current.Comfort) > 0.0001f ||
+        NullableFloatChanged(previous.Luck, current.Luck);
+
+    private static bool NullableFloatChanged(float? previous, float? current) =>
+        previous.HasValue != current.HasValue ||
+        (previous.HasValue && current.HasValue && Math.Abs(previous.Value - current.Value) > 0.0001f);
+
+    private void RegisterBuiltInChatCommands(BepInExContentRuntime contentRuntime)
+    {
+        _host!.Chat.Register(
+            "ofcm",
+            contentRuntime.ExecuteOfcmCommand,
+            "List OFCM content and commands.",
+            usage: "!ofcm [items|maps|commands]");
+        _host.Chat.Register(
+            "map",
+            contentRuntime.ExecuteMapCommand,
+            "Load a OFCM map by id or key.",
+            usage: "!map <map-id-or-key>");
+    }
+
+    private void OnProcessExit(object? sender, EventArgs eventArgs)
+    {
+        EndCurrentSession();
+        _chatBridge?.Dispose();
+        _chatBridge = null;
+        _contentRuntime?.Dispose();
+        _contentRuntime = null;
+        _host?.Dispose();
+        _host = null;
+    }
+}
+
+internal sealed class BepInExSessionContext : ISessionContext
+{
+    public BepInExSessionContext(string sessionId, string playerId, string serverEndpoint)
+    {
+        SessionId = sessionId;
+        PlayerId = playerId;
+        ServerEndpoint = serverEndpoint;
+    }
+
+    public string SessionId { get; }
+    public string PlayerId { get; }
+    public string ServerEndpoint { get; }
+    public bool IsPrivateServer => true;
+}
+
+internal sealed class BepInExOfcmLogger : IOfcmLogger
+{
+    private readonly ManualLogSource _log;
+
+    public BepInExOfcmLogger(ManualLogSource log)
+    {
+        _log = log;
+    }
+
+    public void Log(OfcmLogLevel level, string message, Exception? exception = null)
+    {
+        switch (level)
+        {
+            case OfcmLogLevel.Debug:
+                _log.LogDebug(message);
+                break;
+            case OfcmLogLevel.Information:
+                _log.LogInfo(message);
+                break;
+            case OfcmLogLevel.Warning:
+                _log.LogWarning(message);
+                break;
+            case OfcmLogLevel.Error:
+                _log.LogError(message);
+                break;
+            default:
+                _log.LogInfo(message);
+                break;
+        }
+
+        if (exception is not null)
+        {
+            _log.LogError(exception);
+        }
+    }
+}
+
+

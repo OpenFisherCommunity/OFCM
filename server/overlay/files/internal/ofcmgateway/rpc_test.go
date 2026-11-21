@@ -1,0 +1,673 @@
+package ofcmgateway
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"rf4server/internal/config"
+	"rf4server/internal/gateway"
+	"rf4server/internal/logging"
+	"rf4server/internal/ofcmcontent"
+	"rf4server/internal/ofcmschema"
+	"rf4server/internal/store"
+)
+
+type fakeTokenStore struct{ userID int64 }
+
+func (f fakeTokenStore) LookupToken(context.Context, string) (gateway.TokenInfo, bool, error) {
+	return gateway.TokenInfo{Userid: f.userID}, true, nil
+}
+
+func TestRPCAuthenticatesChecksCapabilityAndRateLimits(t *testing.T) {
+	db, err := store.Open(filepath.Join(t.TempDir(), "rpc.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := db.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := ofcmschema.Apply(context.Background(), db.SQL); err != nil {
+		t.Fatal(err)
+	}
+	persistence := NewPersistence(db)
+	if err := persistence.SaveOfcmBinding(context.Background(), ofcmcontent.Binding{
+		UserID: 1000001, APIVersion: ofcmcontent.APIVersion, ClientID: "test",
+		ContentHash: "rpc-pack", Accepted: true,
+		Mods:         []ofcmcontent.Mod{{ID: "community.example", Version: "1.0.0"}},
+		Capabilities: []string{"content.items"},
+	}, 1); err != nil {
+		t.Fatal(err)
+	}
+	handler, err := New(config.OFCM{
+		Enabled: true, MaxRequestBytes: 4096, RPCRequestsPerMinute: 1, RPCTimeoutSeconds: 1,
+	}, persistence, fakeTokenStore{userID: 1000001}, logging.Discard())
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler.RegisterRPC("example.echo", "content.items", func(_ context.Context, _ RPCContext, payload json.RawMessage) (json.RawMessage, error) {
+		return payload, nil
+	})
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !handler.HandleHTTP(w, r) {
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	body := `{"apiVersion":"ofcm.v1","requestId":"1","modId":"community.example","method":"example.echo","payload":{"value":7}}`
+	response := rpcRequest(t, server.Client(), server.URL, body)
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("status=%d", response.StatusCode)
+	}
+	var result ofcmcontent.RPCResponse
+	if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	if !result.OK || !bytes.Contains(result.Result, []byte("value")) {
+		t.Fatalf("result=%+v", result)
+	}
+
+	limited := rpcRequest(t, server.Client(), server.URL, `{"apiVersion":"ofcm.v1","method":"ofcm.ping"}`)
+	if limited.StatusCode != http.StatusTooManyRequests {
+		body, _ := io.ReadAll(limited.Body)
+		t.Fatalf("rate status=%d body=%s", limited.StatusCode, body)
+	}
+	limited.Body.Close()
+}
+
+func TestRPCForwarderReceivesAuthenticatedUser(t *testing.T) {
+	db, err := store.Open(filepath.Join(t.TempDir(), "rpc-forward.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := db.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := ofcmschema.Apply(context.Background(), db.SQL); err != nil {
+		t.Fatal(err)
+	}
+	persistence := NewPersistence(db)
+	if err := persistence.SaveOfcmBinding(context.Background(), ofcmcontent.Binding{
+		UserID: 1000001, APIVersion: ofcmcontent.APIVersion, ClientID: "test",
+		ContentHash: "rpc-pack", Accepted: true,
+		Mods:         []ofcmcontent.Mod{{ID: "community.example", Version: "1.0.0"}},
+		Capabilities: []string{"content.items"},
+	}, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	handler, err := New(config.OFCM{
+		Enabled: true, MaxRequestBytes: 4096, RPCRequestsPerMinute: 5, RPCTimeoutSeconds: 1,
+	}, persistence, fakeTokenStore{userID: 1000001}, logging.Discard())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var forwardedUser int64
+	var forwardedMethod string
+	handler.SetRPCForwarder(func(_ context.Context, userID int64, request ofcmcontent.RPCRequest) (ofcmcontent.RPCResponse, error) {
+		forwardedUser = userID
+		forwardedMethod = request.Method
+		return ofcmcontent.RPCResponse{
+			RequestID: request.RequestID, OK: true, Result: json.RawMessage(`{"forwarded":true}`),
+		}, nil
+	})
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !handler.HandleHTTP(w, r) {
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	response := rpcRequest(t, server.Client(), server.URL,
+		`{"apiVersion":"ofcm.v1","requestId":"forward-1","modId":"community.example","method":"ofcm.shop.buy","payload":{"value":7}}`)
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("status=%d", response.StatusCode)
+	}
+	var result ofcmcontent.RPCResponse
+	if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	if !result.OK || forwardedUser != 1000001 || forwardedMethod != "ofcm.shop.buy" {
+		t.Fatalf("result=%+v user=%d method=%q", result, forwardedUser, forwardedMethod)
+	}
+}
+
+func TestBuiltInRPCsPublishValidatedEvents(t *testing.T) {
+	db, err := store.Open(filepath.Join(t.TempDir(), "rpc-events.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := db.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := ofcmschema.Apply(context.Background(), db.SQL); err != nil {
+		t.Fatal(err)
+	}
+	now := float64(time.Now().Unix())
+	if _, err := db.SQL.ExecContext(context.Background(), `
+		INSERT INTO ofcm_content_definition(content_hash, content_id, mod_id, kind, display_name, properties_json, data_json, updated_at)
+		VALUES(?,?,?,?,?,?,?,?)`,
+		"rpc-pack", "community.map.lake", "community.example", "map", "Community Lake", `{}`, `{}`, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SQL.ExecContext(context.Background(), `
+		INSERT INTO ofcm_map_poi(content_hash, map_content_id, poi_id, kind, interaction, properties_json)
+		VALUES(?,?,?,?,?,?)`, "rpc-pack", "community.map.lake", "dock", "shop", "community.shop.dock", `{"displayName":"Dock Shop","prompt":"Press E to trade"}`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SQL.ExecContext(context.Background(), `
+		INSERT INTO ofcm_content_definition(content_hash, content_id, mod_id, kind, display_name, properties_json, data_json, updated_at)
+		VALUES(?,?,?,?,?,?,?,?)`,
+		"rpc-pack", "bait_shop", "community.example", "shop", "Bait Shop", `{}`,
+		`{"items":[{"id":"worm","displayName":"Worm","price":12}]}`, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SQL.ExecContext(context.Background(), `
+		INSERT INTO ofcm_shop(content_hash, shop_id, mod_id, display_name, data_json, updated_at)
+		VALUES(?,?,?,?,?,?)`, "rpc-pack", "bait_shop", "community.example", "Bait Shop", `{"items":[{"id":"worm","displayName":"Worm","price":12}]}`, now); err != nil {
+		t.Fatal(err)
+	}
+
+	persistence := NewPersistence(db)
+	if err := persistence.SaveOfcmBinding(context.Background(), ofcmcontent.Binding{
+		UserID: 1000001, APIVersion: ofcmcontent.APIVersion, ClientID: "test",
+		ContentHash: "rpc-pack", Accepted: true,
+		Mods:         []ofcmcontent.Mod{{ID: "community.example", Version: "1.0.0"}},
+		Capabilities: []string{"content.items", "content.maps"},
+	}, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	handler, err := New(config.OFCM{
+		Enabled: true, MaxRequestBytes: 4096, RPCRequestsPerMinute: 20, RPCTimeoutSeconds: 1,
+	}, persistence, fakeTokenStore{userID: 1000001}, logging.Discard())
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !handler.HandleHTTP(w, r) {
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	eventsRequest, err := http.NewRequest(
+		http.MethodGet,
+		server.URL+ofcmcontent.EventsPath,
+		nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventsRequest.Header.Set("Authorization", "Bearer test")
+	eventsResponse, err := server.Client().Do(eventsRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = eventsResponse.Body.Close() })
+	if eventsResponse.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(eventsResponse.Body)
+		t.Fatalf("events status=%d body=%s", eventsResponse.StatusCode, body)
+	}
+	reader := bufio.NewReader(eventsResponse.Body)
+
+	cases := []struct {
+		method string
+		body   string
+		event  string
+	}{
+		{
+			method: "ofcm.map.teleport",
+			body:   `{"apiVersion":"ofcm.v1","requestId":"map-1","modId":"community.example","method":"ofcm.map.teleport","payload":{"mapId":"community.map.lake"}}`,
+			event:  "ofcm.map.teleport",
+		},
+		{
+			method: "ofcm.shop.open",
+			body:   `{"apiVersion":"ofcm.v1","requestId":"shop-1","modId":"community.example","method":"ofcm.shop.open","payload":{"shopId":"bait_shop"}}`,
+			event:  "ofcm.shop.open",
+		},
+		{
+			method: "ofcm.interaction.prompt",
+			body:   `{"apiVersion":"ofcm.v1","requestId":"poi-1","modId":"community.example","method":"ofcm.interaction.prompt","payload":{"mapId":"community.map.lake","poiId":"dock"}}`,
+			event:  "ofcm.interaction.prompt",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.method, func(t *testing.T) {
+			response := rpcRequest(t, server.Client(), server.URL, tc.body)
+			if response.StatusCode != http.StatusOK {
+				t.Fatalf("status=%d", response.StatusCode)
+			}
+			var result ofcmcontent.RPCResponse
+			if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
+				t.Fatal(err)
+			}
+			response.Body.Close()
+			if !result.OK {
+				t.Fatalf("result=%+v", result)
+			}
+			event := readOfcmSSEEvent(t, reader)
+			if event.ModID != "community.example" || event.Event != tc.event || event.EventID == "" {
+				t.Fatalf("event=%+v", event)
+			}
+			switch tc.event {
+			case "ofcm.shop.open":
+				if !bytes.Contains(event.Payload, []byte(`"displayName":"Bait Shop"`)) ||
+					!bytes.Contains(event.Payload, []byte(`"items"`)) {
+					t.Fatalf("shop payload=%s", event.Payload)
+				}
+			case "ofcm.interaction.prompt":
+				if !bytes.Contains(event.Payload, []byte(`"interaction":"community.shop.dock"`)) ||
+					!bytes.Contains(event.Payload, []byte(`"prompt":"Press E to trade"`)) {
+					t.Fatalf("poi payload=%s", event.Payload)
+				}
+			}
+		})
+	}
+
+	invalid := rpcRequest(t, server.Client(), server.URL,
+		`{"apiVersion":"ofcm.v1","requestId":"map-bad","modId":"community.example","method":"ofcm.map.teleport","payload":{"mapId":"missing"}}`)
+	var invalidResult ofcmcontent.RPCResponse
+	if err := json.NewDecoder(invalid.Body).Decode(&invalidResult); err != nil {
+		t.Fatal(err)
+	}
+	invalid.Body.Close()
+	if invalidResult.OK || invalidResult.Error != "map_not_found" {
+		t.Fatalf("invalid result=%+v", invalidResult)
+	}
+}
+
+func TestRPCContentResolutionIsPlayerScoped(t *testing.T) {
+	db, err := store.Open(filepath.Join(t.TempDir(), "rpc-content-isolation.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := db.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := ofcmschema.Apply(ctx, db.SQL); err != nil {
+		t.Fatal(err)
+	}
+	now := float64(time.Now().Unix())
+	seed := func(hash, modID, displayName string) {
+		if _, err := db.SQL.ExecContext(ctx, `
+			INSERT INTO ofcm_content_definition(content_hash,content_id,mod_id,kind,display_name,
+			                                    properties_json,data_json,updated_at)
+			VALUES(?,?,?,?,?,?,?,?)`, hash, "shared.shop", modID, "shop", displayName, `{}`, `{}`, now); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.SQL.ExecContext(ctx, `
+			INSERT INTO ofcm_shop(content_hash,shop_id,mod_id,display_name,data_json,updated_at)
+			VALUES(?,?,?,?,?,?)`, hash, "shared.shop", modID, displayName, `{"items":[]}`, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seed("pack-a", "community.a", "Shop A")
+	seed("pack-b", "community.b", "Shop B")
+	persistence := NewPersistence(db)
+	for userID, pack := range map[int64]struct {
+		hash, modID string
+	}{
+		1001: {"pack-a", "community.a"},
+		1002: {"pack-b", "community.b"},
+	} {
+		if err := persistence.SaveOfcmBinding(ctx, ofcmcontent.Binding{
+			UserID: userID, APIVersion: ofcmcontent.APIVersion, ClientID: "test",
+			ContentHash: pack.hash, Accepted: true,
+			Mods:         []ofcmcontent.Mod{{ID: pack.modID, Version: "1.0.0"}},
+			Capabilities: []string{"content.items"},
+		}, time.Hour); err != nil {
+			t.Fatal(err)
+		}
+	}
+	service := newRPCService(config.OFCM{}, persistence, fakeTokenStore{}, logging.Discard())
+	method := service.methods["ofcm.shop.open"].handler
+	call := func(userID int64, modID string) error {
+		_, err := method(ctx, RPCContext{
+			UserID: userID, Binding: ofcmcontent.Binding{UserID: userID},
+			Request: ofcmcontent.RPCRequest{ModID: modID, Method: "ofcm.shop.open"},
+			Publish: func(ofcmcontent.RPCEvent) {},
+		}, json.RawMessage(`{"shopId":"shared.shop"}`))
+		return err
+	}
+	if err := call(1001, "community.a"); err != nil {
+		t.Fatalf("player A: %v", err)
+	}
+	if err := call(1002, "community.b"); err != nil {
+		t.Fatalf("player B: %v", err)
+	}
+	if err := call(1003, "community.a"); err == nil || err.Error() != "shop_not_found" {
+		t.Fatalf("unbound player err=%v", err)
+	}
+	if err := call(1001, "community.b"); err == nil || err.Error() != "content_mod_mismatch" {
+		t.Fatalf("cross-mod err=%v", err)
+	}
+}
+
+func TestHookStatusRPCStoresPlayerScopedReports(t *testing.T) {
+	db, err := store.Open(filepath.Join(t.TempDir(), "hook-status.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := db.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := ofcmschema.Apply(ctx, db.SQL); err != nil {
+		t.Fatal(err)
+	}
+	persistence := NewPersistence(db)
+	if err := persistence.SaveOfcmBinding(ctx, ofcmcontent.Binding{
+		UserID: 1001, APIVersion: ofcmcontent.APIVersion, ClientID: "test",
+		ContentHash: "hook-pack", Accepted: true,
+		Mods:         []ofcmcontent.Mod{{ID: "community.native", Version: "1.0.0"}},
+		Capabilities: []string{"hook.install"},
+	}, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	service := newRPCService(config.OFCM{}, persistence, fakeTokenStore{}, logging.Discard())
+	method := service.methods["ofcm.hook.status"].handler
+	payload := json.RawMessage(`{"hooks":[{"id":"fish-bite","state":"installed","detail":"MinHook","address":"0x140012345"}]}`)
+	result, err := method(ctx, RPCContext{
+		UserID:  1001,
+		Request: ofcmcontent.RPCRequest{ModID: "community.native", Method: "ofcm.hook.status"},
+	}, payload)
+	if err != nil || !bytes.Contains(result, []byte(`"saved":1`)) {
+		t.Fatalf("result=%s err=%v", result, err)
+	}
+	var state, detail, address string
+	if err := db.SQL.QueryRow(`
+		SELECT state,detail,address FROM ofcm_hook_status
+		 WHERE userid=1001 AND mod_id='community.native' AND hook_id='fish-bite'`).Scan(&state, &detail, &address); err != nil {
+		t.Fatal(err)
+	}
+	if state != "installed" || detail != "MinHook" || address != "0x140012345" {
+		t.Fatalf("state=%q detail=%q address=%q", state, detail, address)
+	}
+	invalid := json.RawMessage(`{"hooks":[{"id":"fish-bite","state":"executing"}]}`)
+	if _, err := method(ctx, RPCContext{
+		UserID:  1001,
+		Request: ofcmcontent.RPCRequest{ModID: "community.native", Method: "ofcm.hook.status"},
+	}, invalid); err == nil {
+		t.Fatal("expected invalid hook state rejection")
+	}
+}
+
+func TestPublishForModTargetsOnlyBoundPlayers(t *testing.T) {
+	db, err := store.Open(filepath.Join(t.TempDir(), "publish-scope.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := db.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := ofcmschema.Apply(ctx, db.SQL); err != nil {
+		t.Fatal(err)
+	}
+	persistence := NewPersistence(db)
+	for userID, modID := range map[int64]string{1001: "community.a", 1002: "community.b"} {
+		if err := persistence.SaveOfcmBinding(ctx, ofcmcontent.Binding{
+			UserID: userID, APIVersion: ofcmcontent.APIVersion, ClientID: "test",
+			ContentHash: "pack-" + modID, Accepted: true,
+			Mods: []ofcmcontent.Mod{{ID: modID, Version: "1.0.0"}},
+		}, time.Hour); err != nil {
+			t.Fatal(err)
+		}
+	}
+	service := newRPCService(config.OFCM{}, persistence, fakeTokenStore{}, logging.Discard())
+	channelA, _ := service.events.subscribe(1001, "")
+	channelB, _ := service.events.subscribe(1002, "")
+	defer service.events.unsubscribe(1001, channelA)
+	defer service.events.unsubscribe(1002, channelB)
+
+	service.PublishForMod(ctx, "community.a", ofcmcontent.RPCEvent{ModID: "community.a", Event: "test"})
+	select {
+	case event := <-channelA:
+		if event.ModID != "community.a" {
+			t.Fatalf("channel A event=%+v", event)
+		}
+	default:
+		t.Fatal("bound player did not receive event")
+	}
+	select {
+	case event := <-channelB:
+		t.Fatalf("unbound player received event: %+v", event)
+	default:
+	}
+
+	now := float64(time.Now().Unix())
+	if _, err := db.SQL.ExecContext(ctx, `
+		INSERT INTO ofcm_mod_install(mod_id,version,protocol,contract_hash,server_hash,expected_client_hash,
+		                              capabilities_json,manifest_json,enabled,installed_at,updated_at)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+		"community.global", "1.0.0", "ofcm.mod.v1", "", "", "", "[]", `{"scope":"global"}`, 1, now, now); err != nil {
+		t.Fatal(err)
+	}
+	service.PublishForMod(ctx, "community.global", ofcmcontent.RPCEvent{ModID: "community.global", Event: "global"})
+	for name, channel := range map[string]chan ofcmcontent.RPCEvent{"A": channelA, "B": channelB} {
+		select {
+		case event := <-channel:
+			if event.ModID != "community.global" {
+				t.Fatalf("channel %s event=%+v", name, event)
+			}
+		default:
+			t.Fatalf("channel %s missed global event", name)
+		}
+	}
+}
+
+func readOfcmSSEEvent(t *testing.T, reader *bufio.Reader) ofcmcontent.RPCEvent {
+	t.Helper()
+	for {
+		line, err := reader.ReadString('\n')
+		if err != nil {
+			t.Fatalf("read SSE event: %v", err)
+		}
+		line = strings.TrimRight(line, "\r\n")
+		if line != "event: ofcm" {
+			continue
+		}
+		dataLine, err := reader.ReadString('\n')
+		if err != nil {
+			t.Fatalf("read SSE data: %v", err)
+		}
+		dataLine = strings.TrimSpace(dataLine)
+		if !strings.HasPrefix(dataLine, "data: ") {
+			t.Fatalf("unexpected SSE data line: %s", dataLine)
+		}
+		var event ofcmcontent.RPCEvent
+		if err := json.Unmarshal([]byte(strings.TrimPrefix(dataLine, "data: ")), &event); err != nil {
+			t.Fatal(err)
+		}
+		_, _ = reader.ReadString('\n')
+		return event
+	}
+}
+
+func rpcRequest(t *testing.T, client *http.Client, baseURL, body string) *http.Response {
+	t.Helper()
+	request, err := http.NewRequest(http.MethodPost, baseURL+ofcmcontent.RPCPath, bytes.NewBufferString(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Authorization", "Bearer test")
+	request.Header.Set("Content-Type", "application/json")
+	response, err := client.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return response
+}
+
+func TestEventHubReplaysEventsAfterLastEventID(t *testing.T) {
+	hub := newEventHub()
+	first, _ := hub.subscribe(1000001, "")
+	hub.publish(1000001, ofcmcontent.RPCEvent{EventID: "evt-1", Event: "one"})
+	hub.publish(1000001, ofcmcontent.RPCEvent{EventID: "evt-2", Event: "two"})
+	hub.unsubscribe(1000001, first)
+
+	second, replay := hub.subscribe(1000001, "evt-1")
+	defer hub.unsubscribe(1000001, second)
+	if len(replay) != 1 || replay[0].EventID != "evt-2" {
+		t.Fatalf("replay=%+v", replay)
+	}
+
+	hub.publish(1000001, ofcmcontent.RPCEvent{EventID: "evt-3", Event: "three"})
+	select {
+	case event := <-second:
+		if event.EventID != "evt-3" {
+			t.Fatalf("live event=%+v", event)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("live event not delivered")
+	}
+}
+
+func TestEventHubPublishAll(t *testing.T) {
+	hub := newEventHub()
+	first, _ := hub.subscribe(1, "")
+	second, _ := hub.subscribe(2, "")
+	defer hub.unsubscribe(1, first)
+	defer hub.unsubscribe(2, second)
+	hub.publishAll(ofcmcontent.RPCEvent{EventID: "chat-1", Event: "ofcm.chat.message"})
+	for _, channel := range []chan ofcmcontent.RPCEvent{first, second} {
+		select {
+		case event := <-channel:
+			if event.EventID != "chat-1" {
+				t.Fatalf("event=%+v", event)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("broadcast event not delivered")
+		}
+	}
+}
+
+func TestPlayerModStateCASAndSnapshotEvent(t *testing.T) {
+	db, err := store.Open(filepath.Join(t.TempDir(), "rpc-state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := db.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := ofcmschema.Apply(context.Background(), db.SQL); err != nil {
+		t.Fatal(err)
+	}
+	persistence := NewPersistence(db)
+	if err := persistence.SaveOfcmBinding(context.Background(), ofcmcontent.Binding{
+		UserID: 1000001, APIVersion: ofcmcontent.APIVersion, ClientID: "test",
+		ContentHash: "rpc-pack", Accepted: true,
+		Mods: []ofcmcontent.Mod{{ID: "community.example", Version: "1.0.0"}},
+		Capabilities: []string{
+			ofcmcontent.CapabilityStateRead,
+			ofcmcontent.CapabilityStateWrite,
+		},
+	}, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	handler, err := New(config.OFCM{
+		Enabled: true, MaxRequestBytes: 4096, RPCRequestsPerMinute: 20, RPCTimeoutSeconds: 1,
+	}, persistence, fakeTokenStore{userID: 1000001}, logging.Discard())
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !handler.HandleHTTP(w, r) {
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	eventsRequest, err := http.NewRequest(http.MethodGet, server.URL+ofcmcontent.EventsPath, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventsRequest.Header.Set("Authorization", "Bearer test")
+	eventsResponse, err := server.Client().Do(eventsRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = eventsResponse.Body.Close() })
+	reader := bufio.NewReader(eventsResponse.Body)
+
+	initial := rpcRequest(t, server.Client(), server.URL,
+		`{"apiVersion":"ofcm.v1","requestId":"state-get-0","modId":"community.example","method":"ofcm.state.get","payload":{}}`)
+	var initialResponse ofcmcontent.RPCResponse
+	if err := json.NewDecoder(initial.Body).Decode(&initialResponse); err != nil {
+		t.Fatal(err)
+	}
+	initial.Body.Close()
+	if !initialResponse.OK || !bytes.Contains(initialResponse.Result, []byte(`"revision":0`)) {
+		t.Fatalf("initial=%+v", initialResponse)
+	}
+
+	first := rpcRequest(t, server.Client(), server.URL,
+		`{"apiVersion":"ofcm.v1","requestId":"state-set-1","modId":"community.example","method":"ofcm.state.set","payload":{"expectedRevision":0,"state":{"enabled":true,"level":3}}}`)
+	var firstResponse ofcmcontent.RPCResponse
+	if err := json.NewDecoder(first.Body).Decode(&firstResponse); err != nil {
+		t.Fatal(err)
+	}
+	first.Body.Close()
+	if !firstResponse.OK || !bytes.Contains(firstResponse.Result, []byte(`"revision":1`)) {
+		t.Fatalf("first=%+v", firstResponse)
+	}
+	event := readOfcmSSEEvent(t, reader)
+	if event.Event != ofcmcontent.StateSnapshotEvent || event.EventID == "" ||
+		!bytes.Contains(event.Payload, []byte(`"revision":1`)) ||
+		!bytes.Contains(event.Payload, []byte(`"enabled":true`)) {
+		t.Fatalf("event=%+v", event)
+	}
+
+	conflict := rpcRequest(t, server.Client(), server.URL,
+		`{"apiVersion":"ofcm.v1","requestId":"state-set-conflict","modId":"community.example","method":"ofcm.state.set","payload":{"expectedRevision":0,"state":{"enabled":false}}}`)
+	var conflictResponse ofcmcontent.RPCResponse
+	if err := json.NewDecoder(conflict.Body).Decode(&conflictResponse); err != nil {
+		t.Fatal(err)
+	}
+	conflict.Body.Close()
+	if conflictResponse.OK || conflictResponse.Error != "state_revision_conflict:1" {
+		t.Fatalf("conflict=%+v", conflictResponse)
+	}
+
+	second := rpcRequest(t, server.Client(), server.URL,
+		`{"apiVersion":"ofcm.v1","requestId":"state-set-2","modId":"community.example","method":"ofcm.state.set","payload":{"expectedRevision":1,"state":{"enabled":false,"level":4}}}`)
+	var secondResponse ofcmcontent.RPCResponse
+	if err := json.NewDecoder(second.Body).Decode(&secondResponse); err != nil {
+		t.Fatal(err)
+	}
+	second.Body.Close()
+	if !secondResponse.OK || !bytes.Contains(secondResponse.Result, []byte(`"revision":2`)) {
+		t.Fatalf("second=%+v", secondResponse)
+	}
+	_ = readOfcmSSEEvent(t, reader)
+
+	current := rpcRequest(t, server.Client(), server.URL,
+		`{"apiVersion":"ofcm.v1","requestId":"state-get-2","modId":"community.example","method":"ofcm.state.get","payload":{}}`)
+	var currentResponse ofcmcontent.RPCResponse
+	if err := json.NewDecoder(current.Body).Decode(&currentResponse); err != nil {
+		t.Fatal(err)
+	}
+	current.Body.Close()
+	if !currentResponse.OK ||
+		!bytes.Contains(currentResponse.Result, []byte(`"revision":2`)) ||
+		!bytes.Contains(currentResponse.Result, []byte(`"level":4`)) {
+		t.Fatalf("current=%+v", currentResponse)
+	}
+}

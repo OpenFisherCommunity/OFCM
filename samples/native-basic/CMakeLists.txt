@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.20)
+project(ofcm_native_sample C)
+add_library(ofcm_native_sample SHARED ofcm_native_sample.c)
+target_include_directories(ofcm_native_sample PRIVATE ../../sdk/native/include)
+set_target_properties(ofcm_native_sample PROPERTIES OUTPUT_NAME "ofcm_native_sample")

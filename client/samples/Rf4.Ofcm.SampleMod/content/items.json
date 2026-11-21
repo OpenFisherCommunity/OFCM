@@ -1,0 +1,13 @@
+{
+  "content": [
+    {
+      "id": "community.ofcm.sample.floating_lure",
+      "kind": "lure",
+      "displayName": "OFCM Floating Lure",
+      "properties": {
+        "weightG": "8.5",
+        "buoyancy": "floating"
+      }
+    }
+  ]
+}

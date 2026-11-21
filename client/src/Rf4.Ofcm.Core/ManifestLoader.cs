@@ -1,0 +1,623 @@
+using System.Text.Json;
+
+namespace Rf4.Ofcm.Core;
+
+public sealed class ManifestException : Exception
+{
+    public ManifestException(string message, Exception? inner = null) : base(message, inner)
+    {
+    }
+}
+
+public static class ManifestLoader
+{
+    private static readonly JsonDocumentOptions JsonOptions = new()
+    {
+        AllowTrailingCommas = true,
+        CommentHandling = JsonCommentHandling.Skip
+    };
+
+    public static ModManifest LoadFromDirectory(string directory)
+    {
+        if (string.IsNullOrWhiteSpace(directory))
+        {
+            throw new ArgumentException("Directory is required.", nameof(directory));
+        }
+
+        return LoadFromFile(Path.Combine(Path.GetFullPath(directory), "mod.json"));
+    }
+
+    public static ModManifest LoadFromFile(string path)
+    {
+        if (!File.Exists(path))
+        {
+            throw new ManifestException($"Manifest not found: {path}");
+        }
+
+        try
+        {
+            using var stream = File.OpenRead(path);
+            using var document = JsonDocument.Parse(stream, JsonOptions);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                throw new ManifestException("Manifest root must be a JSON object.");
+            }
+
+            var client = ReadClientPart(root);
+            var contentFiles = DistinctStrings(
+                StringArray(root, "contentFiles"),
+                client?.ContentFiles ?? Array.Empty<string>());
+            var capabilities = DistinctStrings(
+                StringArray(root, "capabilities"),
+                client?.Capabilities ?? Array.Empty<string>());
+            var entryAssembly = client?.Entry ?? OptionalString(root, "entryAssembly");
+            var entryType = client?.EntryType ?? OptionalString(root, "entryType");
+            var nativeEntry = client?.NativeEntry ?? OptionalString(root, "nativeEntry");
+            var runtime = NormalizeRuntime(
+                client is not null && !string.Equals(client.Runtime, "auto", StringComparison.OrdinalIgnoreCase)
+                    ? client.Runtime
+                    : OptionalString(root, "runtime"),
+                entryAssembly,
+                nativeEntry,
+                contentFiles.Count);
+            var hooks = client?.Hooks ?? ReadHooks(root);
+            var normalizedClient = new ClientModManifest
+            {
+                Enabled = client?.Enabled ?? true,
+                Runtime = runtime,
+                Entry = entryAssembly,
+                EntryType = entryType,
+                NativeEntry = nativeEntry,
+                ContentFiles = contentFiles,
+                Capabilities = capabilities,
+                Hooks = hooks
+            };
+            var manifest = new ModManifest
+            {
+                Id = RequiredString(root, "id"),
+                Name = OptionalString(root, "name") ?? RequiredString(root, "id"),
+                Version = RequiredString(root, "version"),
+                ApiVersion = OptionalString(root, "apiVersion") ?? "0.1.0",
+                GameVersion = OptionalString(root, "gameVersion") ?? "*",
+                Scope = (OptionalString(root, "scope") ?? ModScopes.Player).ToLowerInvariant(),
+                Runtime = runtime,
+                Enabled = OptionalBool(root, "enabled") ?? true,
+                EntryAssembly = entryAssembly,
+                EntryType = entryType,
+                NativeEntry = nativeEntry,
+                Hooks = hooks,
+                Client = normalizedClient,
+                Dependencies = StringArray(root, "dependencies"),
+                LoadAfter = StringArray(root, "loadAfter"),
+                ContentFiles = contentFiles,
+                LibraryPaths = StringArray(root, "libraryPaths"),
+                NativeLibraryPaths = StringArray(root, "nativeLibraryPaths"),
+                Capabilities = capabilities,
+                Settings = StringDictionary(root, "settings"),
+                Server = ReadServerPart(root),
+                Shared = ReadSharedPart(root),
+                DirectoryPath = Path.GetDirectoryName(Path.GetFullPath(path))!,
+                ManifestPath = Path.GetFullPath(path)
+            };
+
+            Validate(manifest);
+            return manifest;
+        }
+        catch (ManifestException)
+        {
+            throw;
+        }
+        catch (Exception exception)
+        {
+            throw new ManifestException($"Unable to parse manifest '{path}': {exception.Message}", exception);
+        }
+    }
+
+    private static ClientModManifest? ReadClientPart(JsonElement root)
+    {
+        if (!root.TryGetProperty("client", out var client) || client.ValueKind == JsonValueKind.Null)
+        {
+            return null;
+        }
+        if (client.ValueKind != JsonValueKind.Object)
+        {
+            throw new ManifestException("'client' must be an object.");
+        }
+        return new ClientModManifest
+        {
+            Enabled = OptionalBool(client, "enabled") ?? true,
+            Runtime = (OptionalString(client, "runtime") ?? "auto").ToLowerInvariant(),
+            Entry = OptionalString(client, "entry"),
+            EntryType = OptionalString(client, "entryType"),
+            NativeEntry = OptionalString(client, "nativeEntry"),
+            ContentFiles = StringArray(client, "contentFiles"),
+            Capabilities = StringArray(client, "capabilities"),
+            Hooks = ReadHooks(client)
+        };
+    }
+
+    private static IReadOnlyList<HookDescriptor> ReadHooks(JsonElement root)
+    {
+        if (!root.TryGetProperty("hooks", out var hooks) || hooks.ValueKind == JsonValueKind.Null)
+        {
+            return Array.Empty<HookDescriptor>();
+        }
+        if (hooks.ValueKind != JsonValueKind.Array)
+        {
+            throw new ManifestException("'hooks' must be an array.");
+        }
+        var result = new List<HookDescriptor>();
+        foreach (var hook in hooks.EnumerateArray())
+        {
+            if (hook.ValueKind != JsonValueKind.Object)
+            {
+                throw new ManifestException("Each hook must be an object.");
+            }
+            result.Add(new HookDescriptor
+            {
+                Id = OptionalString(hook, "id") ?? string.Empty,
+                Module = OptionalString(hook, "module") ?? "GameAssembly.dll",
+                Export = OptionalString(hook, "export"),
+                Rva = OptionalString(hook, "rva"),
+                Pattern = OptionalString(hook, "pattern"),
+                Prologue = OptionalString(hook, "prologue"),
+                Mode = (OptionalString(hook, "mode") ?? "inline").ToLowerInvariant()
+            });
+        }
+        return result;
+    }
+
+    private static string NormalizeRuntime(
+        string? runtime,
+        string? entryAssembly,
+        string? nativeEntry,
+        int contentFileCount)
+    {
+        var value = string.IsNullOrWhiteSpace(runtime) || string.Equals(runtime, "auto", StringComparison.OrdinalIgnoreCase)
+            ? string.Empty
+            : runtime.Trim().ToLowerInvariant();
+        if (value.Length == 0)
+        {
+            if (!string.IsNullOrWhiteSpace(entryAssembly))
+            {
+                return ModRuntimeKinds.Managed;
+            }
+            if (!string.IsNullOrWhiteSpace(nativeEntry))
+            {
+                return ModRuntimeKinds.Native;
+            }
+            return contentFileCount > 0 ? ModRuntimeKinds.Declarative : ModRuntimeKinds.None;
+        }
+        return value;
+    }
+
+    private static IReadOnlyList<string> DistinctStrings(params IEnumerable<string>[] values) =>
+        values.SelectMany(value => value)
+            .Where(value => !string.IsNullOrWhiteSpace(value))
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(value => value, StringComparer.Ordinal)
+            .ToList();
+    private static void Validate(ModManifest manifest)
+    {
+        if (!ManifestValidation.IsValidModId(manifest.Id))
+        {
+            throw new ManifestException(
+                $"Invalid mod id '{manifest.Id}'. Use lowercase letters, digits, '.', '_' or '-' (3-128 chars).");
+        }
+
+        if (!ManifestValidation.TryParseVersion(manifest.Version, out _))
+        {
+            throw new ManifestException($"Invalid mod version '{manifest.Version}'.");
+        }
+
+        if (!ManifestValidation.TryParseVersion(manifest.ApiVersion, out _))
+        {
+            throw new ManifestException($"Invalid apiVersion '{manifest.ApiVersion}'.");
+        }
+
+        if (manifest.Scope is not (ModScopes.Player or ModScopes.Global))
+        {
+            throw new ManifestException("scope must be 'player' or 'global'.");
+        }
+        if (manifest.Runtime is not (
+                ModRuntimeKinds.None or
+                ModRuntimeKinds.Managed or
+                ModRuntimeKinds.Native or
+                ModRuntimeKinds.Declarative))
+        {
+            throw new ManifestException("runtime must be 'none', 'managed', 'native' or 'declarative'.");
+        }
+        ValidateRelativePath(manifest.EntryAssembly, "entryAssembly");
+        ValidateRelativePath(manifest.NativeEntry, "nativeEntry");
+        if (manifest.Runtime == ModRuntimeKinds.Managed && string.IsNullOrWhiteSpace(manifest.EntryAssembly))
+        {
+            throw new ManifestException("managed runtime requires entryAssembly or client.entry.");
+        }
+        if (manifest.Runtime == ModRuntimeKinds.Native && string.IsNullOrWhiteSpace(manifest.NativeEntry))
+        {
+            throw new ManifestException("native runtime requires nativeEntry or client.nativeEntry.");
+        }
+        if (manifest.Runtime != ModRuntimeKinds.Managed && !string.IsNullOrWhiteSpace(manifest.EntryAssembly))
+        {
+            throw new ManifestException("entryAssembly is only valid for managed runtime.");
+        }
+        if (manifest.Runtime != ModRuntimeKinds.Native && !string.IsNullOrWhiteSpace(manifest.NativeEntry))
+        {
+            throw new ManifestException("nativeEntry is only valid for native runtime.");
+        }
+        var hookIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var hook in manifest.Hooks)
+        {
+            ValidateHook(hook, hookIds);
+        }
+        if (manifest.Hooks.Count > 0)
+        {
+            if (manifest.Runtime != ModRuntimeKinds.Native)
+            {
+                throw new ManifestException("hooks are only valid for native runtime.");
+            }
+            if (!manifest.Capabilities.Contains("hook.install", StringComparer.Ordinal))
+            {
+                throw new ManifestException("native hooks require the 'hook.install' capability.");
+            }
+        }
+        foreach (var contentFile in manifest.ContentFiles)
+        {
+            ValidateRelativePath(contentFile, "contentFiles");
+        }
+        foreach (var libraryPath in manifest.LibraryPaths)
+        {
+            ValidateRelativePath(libraryPath, "libraryPaths");
+        }
+        foreach (var libraryPath in manifest.NativeLibraryPaths)
+        {
+            ValidateRelativePath(libraryPath, "nativeLibraryPaths");
+        }
+
+        if (manifest.Capabilities.Count > 64)
+        {
+            throw new ManifestException("capabilities cannot contain more than 64 entries.");
+        }
+        var seenCapabilities = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var capability in manifest.Capabilities)
+        {
+            if (string.IsNullOrWhiteSpace(capability) || capability.Length > 128 ||
+                capability.Any(character => !(IsAsciiLetterOrDigit(character) || character is '.' or '_' or '-')) ||
+                !string.Equals(capability, capability.ToLowerInvariant(), StringComparison.Ordinal))
+            {
+                throw new ManifestException($"Invalid capability '{capability}'.");
+            }
+            if (!seenCapabilities.Add(capability))
+            {
+                throw new ManifestException($"Duplicate capability '{capability}'.");
+            }
+        }
+        if (!string.IsNullOrWhiteSpace(manifest.EntryType) &&
+            string.IsNullOrWhiteSpace(manifest.EntryAssembly))
+        {
+            throw new ManifestException("entryType requires entryAssembly.");
+        }
+
+        if (manifest.Server is { } server)
+        {
+            ValidateRelativePath(server.Entry, "server.entry");
+            foreach (var contentFile in server.ContentFiles)
+            {
+                ValidateRelativePath(contentFile, "server.contentFiles");
+            }
+
+            if (server.Runtime is not ("none" or "sidecar"))
+            {
+                throw new ManifestException("server.runtime must be 'none' or 'sidecar'.");
+            }
+            if (server.Runtime == "sidecar" && string.IsNullOrWhiteSpace(server.Entry))
+            {
+                throw new ManifestException("sidecar server runtime requires server.entry.");
+            }
+            if (server.Runtime != "sidecar" && !string.IsNullOrWhiteSpace(server.Entry))
+            {
+                throw new ManifestException("server.entry is only valid for sidecar runtime.");
+            }
+            if (string.IsNullOrWhiteSpace(server.Protocol))
+            {
+                throw new ManifestException("server.protocol cannot be empty.");
+            }
+
+            if (server.StateSchemaVersion <= 0)
+            {
+                throw new ManifestException("server.stateSchemaVersion must be positive.");
+            }
+
+            if (!string.IsNullOrWhiteSpace(server.ExpectedClientContentHash) &&
+                (server.ExpectedClientContentHash.Length != 64 ||
+                 server.ExpectedClientContentHash.Any(character => !Uri.IsHexDigit(character))))
+            {
+                throw new ManifestException(
+                    "server.expectedClientContentHash must be a 64-character SHA-256 hex digest.");
+            }
+
+            if (server.Enabled &&
+                string.IsNullOrWhiteSpace(server.Entry) &&
+                server.ContentFiles.Count == 0)
+            {
+                throw new ManifestException("server part requires entry or contentFiles.");
+            }
+        }
+
+        if (manifest.Shared is { } shared)
+        {
+            ValidateRelativePath(shared.ContractFile, "shared.contractFile");
+            if (string.IsNullOrWhiteSpace(shared.ContractFile))
+            {
+                throw new ManifestException("shared.contractFile cannot be empty.");
+            }
+            if (shared.ContractVersion <= 0)
+            {
+                throw new ManifestException("shared.contractVersion must be positive.");
+            }
+
+            foreach (var sharedFile in shared.Files)
+            {
+                ValidateRelativePath(sharedFile, "shared.files");
+            }
+        }
+    }
+
+    private static ServerModManifest? ReadServerPart(JsonElement root)
+    {
+        if (!root.TryGetProperty("server", out var server) || server.ValueKind == JsonValueKind.Null)
+        {
+            return null;
+        }
+        if (server.ValueKind != JsonValueKind.Object)
+        {
+            throw new ManifestException("'server' must be an object.");
+        }
+
+        return new ServerModManifest
+        {
+            Enabled = OptionalBool(server, "enabled") ?? true,
+            Required = OptionalBool(server, "required") ?? true,
+            Protocol = OptionalString(server, "protocol") ?? "ofcm.mod.v1",
+            Entry = OptionalString(server, "entry"),
+            ContentFiles = StringArray(server, "contentFiles"),
+            Capabilities = StringArray(server, "capabilities"),
+            ExpectedClientContentHash = OptionalString(server, "expectedClientContentHash"),
+            StateSchemaVersion = OptionalInt(server, "stateSchemaVersion") ?? 1,
+            Settings = StringDictionary(server, "settings")
+        };
+    }
+
+    private static SharedModManifest? ReadSharedPart(JsonElement root)
+    {
+        if (!root.TryGetProperty("shared", out var shared) || shared.ValueKind == JsonValueKind.Null)
+        {
+            return null;
+        }
+        if (shared.ValueKind != JsonValueKind.Object)
+        {
+            throw new ManifestException("'shared' must be an object.");
+        }
+
+        return new SharedModManifest
+        {
+            ContractFile = OptionalString(shared, "contractFile") ?? "shared/contract.json",
+            ContractVersion = OptionalInt(shared, "contractVersion") ?? 1,
+            Files = StringArray(shared, "files")
+        };
+    }
+
+    private static void ValidateHook(HookDescriptor hook, HashSet<string> hookIds)
+    {
+        if (string.IsNullOrWhiteSpace(hook.Id) || hook.Id.Length > 128 || !hookIds.Add(hook.Id))
+        {
+            throw new ManifestException($"Invalid or duplicate hook id: {hook.Id}");
+        }
+        if (string.IsNullOrWhiteSpace(hook.Module) ||
+            hook.Module.IndexOfAny(new[] { '/', '\\' }) >= 0 ||
+            hook.Module is "." or "..")
+        {
+            throw new ManifestException($"Hook '{hook.Id}' has an invalid module name.");
+        }
+
+        var targets = new[] { hook.Export, hook.Rva, hook.Pattern }.Count(value => !string.IsNullOrWhiteSpace(value));
+        if (targets != 1)
+        {
+            throw new ManifestException($"Hook '{hook.Id}' must specify exactly one of export, rva or pattern.");
+        }
+        if (!string.IsNullOrWhiteSpace(hook.Prologue) && !IsHexPattern(hook.Prologue))
+        {
+            throw new ManifestException($"Hook '{hook.Id}' has an invalid prologue.");
+        }
+        if (!string.IsNullOrWhiteSpace(hook.Pattern) && !IsHexPattern(hook.Pattern))
+        {
+            throw new ManifestException($"Hook '{hook.Id}' has an invalid pattern.");
+        }
+        if (!string.IsNullOrWhiteSpace(hook.Rva) &&
+            !hook.Rva.StartsWith("0x", StringComparison.OrdinalIgnoreCase) &&
+            !long.TryParse(hook.Rva, out _))
+        {
+            throw new ManifestException($"Hook '{hook.Id}' has an invalid RVA.");
+        }
+        if (hook.Mode is not ("inline" or "hwbp" or "execute" or "il2cpp"))
+        {
+            throw new ManifestException($"Hook '{hook.Id}' has an unsupported mode: {hook.Mode}");
+        }
+    }
+
+    private static bool IsHexPattern(string value)
+    {
+        var tokens = value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        return tokens.Length > 0 && tokens.All(token =>
+            token == "?" || token == "??" ||
+            (token.Length == 2 && token.All(Uri.IsHexDigit)));
+    }
+    private static bool IsAsciiLetterOrDigit(char value) =>
+        value is >= 'a' and <= 'z' or >= '0' and <= '9' or '.' or '_' or '-';
+    private static void ValidateRelativePath(string? path, string field)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return;
+        }
+
+        if (Path.IsPathRooted(path) || path.Split('/', '\\').Any(part => part == ".."))
+        {
+            throw new ManifestException($"{field} must be a path relative to the mod directory: {path}");
+        }
+    }
+
+    private static string RequiredString(JsonElement root, string name)
+    {
+        var value = OptionalString(root, name);
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            throw new ManifestException($"Missing required string '{name}'.");
+        }
+
+        return value;
+    }
+
+    private static string? OptionalString(JsonElement root, string name)
+    {
+        if (!root.TryGetProperty(name, out var value) || value.ValueKind == JsonValueKind.Null)
+        {
+            return null;
+        }
+
+        if (value.ValueKind != JsonValueKind.String)
+        {
+            throw new ManifestException($"'{name}' must be a string.");
+        }
+
+        return value.GetString()?.Trim();
+    }
+
+    private static int? OptionalInt(JsonElement root, string name)
+    {
+        if (!root.TryGetProperty(name, out var value) || value.ValueKind == JsonValueKind.Null)
+        {
+            return null;
+        }
+        if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out var result))
+        {
+            throw new ManifestException($"'{name}' must be an integer.");
+        }
+        return result;
+    }
+
+    private static bool? OptionalBool(JsonElement root, string name)
+    {
+        if (!root.TryGetProperty(name, out var value) || value.ValueKind == JsonValueKind.Null)
+        {
+            return null;
+        }
+
+        if (value.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+        {
+            throw new ManifestException($"'{name}' must be a boolean.");
+        }
+
+        return value.GetBoolean();
+    }
+
+    private static IReadOnlyList<string> StringArray(JsonElement root, string name)
+    {
+        if (!root.TryGetProperty(name, out var value) || value.ValueKind == JsonValueKind.Null)
+        {
+            return Array.Empty<string>();
+        }
+
+        if (value.ValueKind != JsonValueKind.Array)
+        {
+            throw new ManifestException($"'{name}' must be an array of strings.");
+        }
+
+        var result = new List<string>();
+        foreach (var item in value.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.String)
+            {
+                throw new ManifestException($"'{name}' must contain only strings.");
+            }
+
+            var text = item.GetString()?.Trim();
+            if (!string.IsNullOrWhiteSpace(text))
+            {
+                result.Add(text);
+            }
+        }
+
+        return result;
+    }
+
+    private static IReadOnlyDictionary<string, string> StringDictionary(JsonElement root, string name)
+    {
+        if (!root.TryGetProperty(name, out var value) || value.ValueKind == JsonValueKind.Null)
+        {
+            return new Dictionary<string, string>(StringComparer.Ordinal);
+        }
+
+        if (value.ValueKind != JsonValueKind.Object)
+        {
+            throw new ManifestException($"'{name}' must be an object with scalar values.");
+        }
+
+        var result = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var property in value.EnumerateObject())
+        {
+            result[property.Name] = property.Value.ValueKind switch
+            {
+                JsonValueKind.String => property.Value.GetString() ?? string.Empty,
+                JsonValueKind.Number => property.Value.GetRawText(),
+                JsonValueKind.True => "true",
+                JsonValueKind.False => "false",
+                JsonValueKind.Null => string.Empty,
+                _ => throw new ManifestException($"Setting '{property.Name}' must be a scalar value.")
+            };
+        }
+
+        return result;
+    }
+}
+
+public static class ManifestValidation
+{
+    public static bool IsValidModId(string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id) || id.Length is < 3 or > 128)
+        {
+            return false;
+        }
+
+        foreach (var character in id)
+        {
+            if (!(character is >= 'a' and <= 'z') &&
+                !(character is >= '0' and <= '9') &&
+                character is not ('.' or '_' or '-'))
+            {
+                return false;
+            }
+        }
+
+        return id[0] is not ('.' or '_' or '-');
+    }
+
+    public static bool TryParseVersion(string? value, out Version version)
+    {
+        version = new Version(0, 0);
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return false;
+        }
+
+        var normalized = value.Trim();
+        if (!normalized.Contains('.'))
+        {
+            normalized += ".0";
+        }
+
+        return Version.TryParse(normalized, out version!);
+    }
+}

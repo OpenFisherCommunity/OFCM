@@ -1,0 +1,426 @@
+#!/usr/bin/env python3
+"""OFCM AssetBundle inspection and validation."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import sys
+from collections import Counter
+from pathlib import Path
+from typing import Any, Iterator
+
+try:
+    import UnityPy
+except ImportError:
+    print("UnityPy is required. Install tools/bundle/requirements.txt.", file=sys.stderr)
+    raise
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def read_attr(value: Any, *names: str, default: Any = None) -> Any:
+    for name in names:
+        if hasattr(value, name):
+            try:
+                return getattr(value, name)
+            except Exception:
+                pass
+    if isinstance(value, dict):
+        for name in names:
+            if name in value:
+                return value[name]
+    return default
+
+
+def container_entries(bundle_data: Any) -> list[str]:
+    container = read_attr(bundle_data, "m_Container", default=[]) or []
+    out: list[str] = []
+    for entry in container:
+        if isinstance(entry, (tuple, list)) and entry:
+            out.append(str(entry[0]))
+            continue
+        name = read_attr(entry, "first", "key", "name", default=None)
+        if name is not None:
+            out.append(str(name))
+    return out
+
+
+def dependency_names(bundle_data: Any) -> list[str]:
+    dependencies = read_attr(bundle_data, "m_Dependencies", default=[]) or []
+    out: list[str] = []
+    for dependency in dependencies:
+        if isinstance(dependency, str):
+            out.append(dependency)
+            continue
+        name = read_attr(dependency, "m_Name", "name", "first", default=None)
+        if name is not None:
+            out.append(str(name))
+    return out
+
+
+def extract_pptr(value: Any) -> tuple[int | None, int | None]:
+    if value is None:
+        return None, None
+    if isinstance(value, dict):
+        file_id = read_attr(value, "m_FileID", "fileID")
+        path_id = read_attr(value, "m_PathID", "pathID")
+    else:
+        file_id = read_attr(value, "m_FileID", "fileID", "file_id")
+        path_id = read_attr(value, "m_PathID", "pathID", "path_id")
+    try:
+        return (None if file_id is None else int(file_id), None if path_id is None else int(path_id))
+    except (TypeError, ValueError):
+        return None, None
+
+
+def iter_pptrs(value: Any, path: str = "$") -> Iterator[tuple[int | None, int | None, str]]:
+    if isinstance(value, dict):
+        if ("m_FileID" in value or "fileID" in value) and (
+            "m_PathID" in value or "pathID" in value
+        ):
+            file_id, path_id = extract_pptr(value)
+            yield file_id, path_id, path
+        for key, item in value.items():
+            yield from iter_pptrs(item, f"{path}.{key}")
+    elif isinstance(value, (list, tuple)):
+        for index, item in enumerate(value):
+            yield from iter_pptrs(item, f"{path}[{index}]")
+
+
+def bundle_file_reports(env: Any) -> list[dict[str, Any]]:
+    reports: list[dict[str, Any]] = []
+    for entry in env.files.values():
+        if not hasattr(entry, "signature") or not hasattr(entry, "files"):
+            continue
+        data_flags = read_attr(entry, "dataflags", default=0)
+        try:
+            data_flags = int(data_flags)
+        except (TypeError, ValueError):
+            data_flags = 0
+        reports.append({
+            "name": str(read_attr(entry, "name", default="")),
+            "signature": str(read_attr(entry, "signature", default="")),
+            "format_version": int(read_attr(entry, "version", default=0) or 0),
+            "player_version": str(read_attr(entry, "version_player", default="")),
+            "unity_version": str(read_attr(entry, "version_engine", default="")),
+            "data_flags": data_flags,
+            "serialized_files": sorted(str(name) for name in getattr(entry, "files", {})),
+        })
+    return reports
+
+
+def discover_unity_version(env: Any, files: list[dict[str, Any]]) -> str | None:
+    for file_report in files:
+        version = file_report.get("unity_version")
+        if version:
+            return version
+    for entry in env.files.values():
+        nested = getattr(entry, "files", {})
+        if not isinstance(nested, dict):
+            continue
+        for serialized in nested.values():
+            version = read_attr(serialized, "unity_version", "version_engine", default=None)
+            if isinstance(version, str) and version.strip():
+                return version.strip()
+    return None
+
+
+def inspect_bundle(path: Path) -> dict[str, Any]:
+    if not path.is_file():
+        raise FileNotFoundError(path)
+    env = UnityPy.load(str(path))
+    objects = list(env.objects)
+    types = Counter(obj.type.name for obj in objects)
+    files = bundle_file_reports(env)
+    unity_version = discover_unity_version(env, files)
+
+    path_ids_by_file: dict[str, set[int]] = {}
+    for obj in objects:
+        serialized_name = str(read_attr(obj.assets_file, "name", default=""))
+        path_ids_by_file.setdefault(serialized_name, set()).add(int(obj.path_id))
+
+    asset_bundles: list[dict[str, Any]] = []
+    read_errors: list[str] = []
+    mesh_issues: list[str] = []
+    pptr_issues: list[str] = []
+    pptr_count = 0
+    external_pptr_count = 0
+
+    for obj in objects:
+        serialized_name = str(read_attr(obj.assets_file, "name", default=""))
+        try:
+            data = obj.read()
+        except Exception as exc:
+            read_errors.append(f"{obj.type.name}:{obj.path_id}: {exc}")
+            continue
+
+        if obj.type.name == "AssetBundle":
+            asset_bundles.append({
+                "path_id": int(obj.path_id),
+                "serialized_file": serialized_name,
+                "name": read_attr(data, "m_Name", "name", default=""),
+                "asset_bundle_name": read_attr(data, "m_AssetBundleName", default=""),
+                "container": container_entries(data),
+                "native_dependencies": dependency_names(data),
+                "is_streamed_scene": bool(read_attr(data, "m_IsStreamedSceneAssetBundle", default=False)),
+            })
+
+        if obj.type.name == "Mesh":
+            issue = validate_mesh(data, obj.path_id)
+            if issue:
+                mesh_issues.append(issue)
+
+        try:
+            typetree = obj.read_typetree()
+        except Exception:
+            continue
+        local_path_ids = path_ids_by_file.get(serialized_name, set())
+        for file_id, path_id, pptr_path in iter_pptrs(typetree):
+            if not path_id:
+                continue
+            # Shader.m_Dependencies uses a special Unity-side reference list whose
+            # entries do not necessarily resolve to SerializedFile objects.
+            if obj.type.name == "Shader" and ".m_Dependencies" in pptr_path:
+                continue
+            pptr_count += 1
+            if file_id not in (None, 0):
+                external_pptr_count += 1
+                continue
+            if path_id not in local_path_ids:
+                issue = f"{obj.type.name}:{obj.path_id}: missing local PPtr {path_id} at {pptr_path} in {serialized_name or '<unknown>'}"
+                if issue not in pptr_issues:
+                    pptr_issues.append(issue)
+
+    container_targets_missing: list[str] = []
+    for bundle in asset_bundles:
+        serialized_name = bundle["serialized_file"]
+        local_path_ids = path_ids_by_file.get(serialized_name, set())
+        for obj in objects:
+            if obj.type.name != "AssetBundle" or int(obj.path_id) != bundle["path_id"]:
+                continue
+            raw = obj.read()
+            container = read_attr(raw, "m_Container", default=[]) or []
+            for entry in container:
+                asset_pptr = read_attr(entry, "second", "value", default=None)
+                if asset_pptr is None and isinstance(entry, (tuple, list)) and len(entry) > 1:
+                    asset_pptr = entry[1]
+                file_id, path_id = extract_pptr(asset_pptr)
+                if path_id is None or file_id not in (None, 0):
+                    continue
+                if path_id not in local_path_ids:
+                    container_targets_missing.append(
+                        f"{bundle['name']}:{path_id} in {serialized_name or '<unknown>'}"
+                    )
+
+    return {
+        "path": str(path.resolve()),
+        "size": path.stat().st_size,
+        "sha256": sha256_file(path),
+        "unity_version": unity_version,
+        "object_count": len(objects),
+        "types": dict(sorted(types.items())),
+        "bundle_files": files,
+        "asset_bundles": asset_bundles,
+        "pptr_count": pptr_count,
+        "external_pptr_count": external_pptr_count,
+        "pptr_issues": pptr_issues,
+        "read_errors": read_errors,
+        "mesh_issues": mesh_issues,
+        "container_targets_missing": container_targets_missing,
+    }
+
+
+def validate_mesh(data: Any, path_id: int) -> str | None:
+    raw_index = read_attr(data, "m_IndexBuffer", "indexBuffer", default=None)
+    submeshes = read_attr(data, "m_SubMeshes", "subMeshes", default=None) or []
+    if raw_index is None or not submeshes:
+        return None
+    try:
+        index_count = sum(
+            int(read_attr(submesh, "m_IndexCount", "indexCount", default=0) or 0)
+            for submesh in submeshes
+        )
+        index_format = read_attr(data, "m_IndexFormat", "indexFormat", default=0)
+        index_size = 4 if int(index_format) == 1 else 2
+        actual = len(bytes(raw_index))
+        expected = index_count * index_size
+        if expected and actual != expected:
+            return f"Mesh:{path_id}: index bytes {actual} != expected {expected} ({index_count} indices x {index_size})"
+    except Exception:
+        return None
+    return None
+
+
+def validate_report(report: dict[str, Any], allow_monobehaviour: bool) -> list[str]:
+    errors: list[str] = []
+    if report["read_errors"]:
+        errors.extend("read error: " + item for item in report["read_errors"][:20])
+    if report["mesh_issues"]:
+        errors.extend(report["mesh_issues"][:20])
+    if report["pptr_issues"]:
+        errors.extend(report["pptr_issues"][:20])
+    if report["container_targets_missing"]:
+        errors.extend("missing container target: " + item for item in report["container_targets_missing"][:20])
+    if not report["unity_version"]:
+        errors.append("serialized file Unity version is missing or unreadable")
+    if not report["bundle_files"]:
+        errors.append("bundle container metadata is missing")
+    if not report["asset_bundles"]:
+        errors.append("bundle has no AssetBundle metadata object")
+
+    asset_bundle_names: list[str] = []
+    for bundle in report["asset_bundles"]:
+        if bundle["path_id"] != 1:
+            errors.append(f"AssetBundle path_id must be 1, got {bundle['path_id']}")
+        if not bundle["name"]:
+            errors.append("AssetBundle m_Name is empty")
+        if not bundle["asset_bundle_name"]:
+            errors.append("m_AssetBundleName is empty")
+        else:
+            asset_bundle_names.append(str(bundle["asset_bundle_name"]))
+        if not bundle["container"]:
+            errors.append(f"bundle {bundle['name']} has no container entries")
+        duplicate_container = sorted(
+            name for name, count in Counter(bundle["container"]).items() if count > 1
+        )
+        if duplicate_container:
+            errors.append(f"bundle {bundle['name']} has duplicate container paths: {duplicate_container[:5]}")
+        if bundle["asset_bundle_name"] in bundle["native_dependencies"]:
+            errors.append(f"bundle {bundle['name']} depends on itself")
+
+    duplicate_asset_bundle_names = sorted(
+        name for name, count in Counter(asset_bundle_names).items() if count > 1
+    )
+    if duplicate_asset_bundle_names:
+        errors.append(f"duplicate m_AssetBundleName values: {duplicate_asset_bundle_names[:5]}")
+
+    mono = int(report["types"].get("MonoBehaviour", 0))
+    if mono and not allow_monobehaviour:
+        errors.append(
+            f"bundle contains {mono} MonoBehaviour object(s); handcrafted bundles without a matching type tree can crash"
+        )
+    return errors
+
+
+def make_manifest(
+    report: dict[str, Any],
+    content_id: str,
+    bundle_file: str,
+    allow_monobehaviour: bool,
+) -> dict[str, Any]:
+    first = report["asset_bundles"][0] if report["asset_bundles"] else {}
+    container = first.get("container", [])
+    if not container:
+        raise ValueError("bundle has no container asset path")
+    return {
+        "content": [{
+            "id": content_id,
+            "kind": "asset",
+            "assetKind": "AssetBundle",
+            "bundleFile": bundle_file,
+            "assetPath": container[0],
+            "properties": {
+                "sha256": report["sha256"],
+                "unityVersion": report["unity_version"] or "",
+                "allowMonoBehaviour": "true" if allow_monobehaviour else "false",
+                "bundleDependencies": ",".join(first.get("native_dependencies", [])),
+            },
+        }]
+    }
+
+
+def print_human(report: dict[str, Any], errors: list[str] | None = None) -> None:
+    print(f"Bundle: {report['path']}")
+    print(f"SHA-256: {report['sha256']}")
+    print(f"Size: {report['size']:,} bytes")
+    print(f"Unity: {report['unity_version'] or 'unknown'}")
+    print(f"Objects: {report['object_count']}")
+    print(f"PPtrs: local/external={report['pptr_count']}/{report['external_pptr_count']}")
+    print("Types:")
+    for name, count in report["types"].items():
+        print(f"  {name}: {count}")
+    for file in report["bundle_files"]:
+        print(
+            "BundleFile: "
+            f"name={file['name']} signature={file['signature']} "
+            f"player={file['player_version']} unity={file['unity_version']} flags={file['data_flags']}"
+        )
+        print(f"  serializedFiles={file['serialized_files']}")
+    for bundle in report["asset_bundles"]:
+        print(f"AssetBundle: name={bundle['name']} path_id={bundle['path_id']}")
+        print(f"  assetBundleName={bundle['asset_bundle_name']}")
+        print(f"  container={bundle['container']}")
+        print(f"  bundleDependencies={bundle['native_dependencies']}")
+        print(f"  streamedScene={bundle['is_streamed_scene']}")
+    if errors is not None:
+        if errors:
+            print("Validation: FAILED")
+            for error in errors:
+                print(f"  ERROR {error}")
+        else:
+            print("Validation: OK")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(prog="ofcm-bundle", description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    inspect_parser = sub.add_parser("inspect", help="inspect bundle objects and metadata")
+    inspect_parser.add_argument("bundle")
+    inspect_parser.add_argument("--json", action="store_true")
+
+    validate_parser = sub.add_parser("validate", help="validate known RF4 bundle invariants")
+    validate_parser.add_argument("bundle")
+    validate_parser.add_argument("--allow-monobehaviour", action="store_true")
+    validate_parser.add_argument("--json", action="store_true")
+
+    manifest_parser = sub.add_parser("manifest", help="emit a OFCM asset content definition")
+    manifest_parser.add_argument("bundle")
+    manifest_parser.add_argument("--content-id", required=True)
+    manifest_parser.add_argument("--bundle-file", required=True)
+    manifest_parser.add_argument("--allow-monobehaviour", action="store_true")
+
+    args = parser.parse_args()
+    try:
+        report = inspect_bundle(Path(args.bundle))
+        if args.command == "inspect":
+            if args.json:
+                print(json.dumps(report, ensure_ascii=False, indent=2))
+            else:
+                print_human(report)
+            return 0
+
+        errors = validate_report(report, args.allow_monobehaviour)
+        if args.command == "validate":
+            if args.json:
+                print(json.dumps({"report": report, "errors": errors}, ensure_ascii=False, indent=2))
+            else:
+                print_human(report, errors)
+            return 0 if not errors else 1
+
+        if errors:
+            for error in errors:
+                print(f"ERROR {error}", file=sys.stderr)
+            return 1
+        manifest = make_manifest(
+            report,
+            args.content_id,
+            args.bundle_file,
+            args.allow_monobehaviour,
+        )
+        print(json.dumps(manifest, ensure_ascii=False, indent=2))
+        return 0
+    except Exception as exc:
+        print(f"ofcm-bundle: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

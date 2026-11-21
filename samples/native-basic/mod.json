@@ -1,0 +1,16 @@
+{
+  "id": "community.ofcm.native-sample",
+  "name": "OFCM Native Sample",
+  "version": "1.0.0",
+  "apiVersion": "0.8.0",
+  "gameVersion": "*",
+  "scope": "player",
+  "client": {
+    "enabled": true,
+    "runtime": "native",
+    "nativeEntry": "ofcm_native_sample.dll",
+    "contentFiles": [],
+    "capabilities": ["log", "module.lookup"],
+    "hooks": []
+  }
+}

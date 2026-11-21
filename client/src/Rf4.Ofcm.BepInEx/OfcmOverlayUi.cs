@@ -1,0 +1,525 @@
+using Rf4.Ofcm.Core;
+using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.UI;
+
+namespace Rf4.Ofcm.BepInEx;
+
+public sealed class OfcmOverlayUi : MonoBehaviour
+{
+    private sealed class ToastView
+    {
+        public ToastView(string message, float expiresAt)
+        {
+            Message = message;
+            ExpiresAt = expiresAt;
+        }
+
+        public string Message { get; }
+        public float ExpiresAt { get; }
+    }
+
+    private readonly List<ToastView> _toasts = new();
+    private OfcmShopPresentation? _shop;
+    private OfcmInteractionPresentation? _prompt;
+    private float _promptExpiresAt;
+    private float _panelExpiresAt;
+    private GameObject? _canvasRoot;
+    private GameObject? _eventSystemRoot;
+    private GameObject? _panelRoot;
+    private Text? _panelText;
+    private GameObject? _toastRoot;
+    private Text? _toastText;
+    private RectTransform? _panelTextRect;
+    private readonly List<GameObject> _purchaseButtons = new();
+    private bool _uiFailed;
+
+    public Action<string>? PurchaseRequested { get; set; }
+
+    public bool IsAvailable => !_uiFailed;
+    private bool _cursorOwned;
+    private bool _previousCursorVisible;
+    private CursorLockMode _previousCursorLockMode;
+
+    public void ShowShop(string payloadJson)
+    {
+        var shop = OfcmUiPresentationParser.ParseShop(payloadJson);
+        if (shop is null)
+        {
+            return;
+        }
+        _shop = shop;
+        _panelExpiresAt = Time.realtimeSinceStartup + 30f;
+        OwnCursor();
+        Refresh();
+        RebuildPurchaseButtons();
+    }
+
+    public void ShowInteractionPrompt(string payloadJson)
+    {
+        var prompt = OfcmUiPresentationParser.ParseInteraction(payloadJson);
+        if (prompt is null)
+        {
+            return;
+        }
+        _prompt = prompt;
+        _promptExpiresAt = Time.realtimeSinceStartup + (float)prompt.DurationSeconds;
+        _panelExpiresAt = Mathf.Max(_panelExpiresAt, _promptExpiresAt);
+        Refresh();
+    }
+
+    public void ShowNotification(string payloadJson)
+    {
+        var notification = OfcmUiPresentationParser.ParseNotification(payloadJson);
+        if (notification is null)
+        {
+            return;
+        }
+        ShowNotification(notification.Message, (float)notification.DurationSeconds);
+    }
+
+    public void ShowNotification(string message, float durationSeconds)
+    {
+        if (string.IsNullOrWhiteSpace(message))
+        {
+            return;
+        }
+        durationSeconds = Math.Clamp(durationSeconds, 1, 30);
+        _toasts.Add(new ToastView(
+            Truncate(message, 512),
+            Time.realtimeSinceStartup + durationSeconds));
+        while (_toasts.Count > 5)
+        {
+            _toasts.RemoveAt(0);
+        }
+        Refresh();
+    }
+
+    public void ShowDemo()
+    {
+        ShowNotification("OFCM overlay preview is active", 8);
+        ShowShop("""
+{"shopId":"preview_shop","displayName":"OFCM Preview Shop","data":{"items":[{"id":"preview_float","displayName":"Preview Float","price":12,"currency":"coin","description":"Local overlay rendering test."},{"id":"preview_rod","displayName":"Preview Rod","price":240,"currency":"coin","description":"No purchase is performed."}]}}
+""");
+        ShowInteractionPrompt("""
+{"mapId":"preview_map","poiId":"preview_dock","kind":"shop","interaction":"ofcm.preview.shop","properties":{"displayName":"Preview Dock","prompt":"OFCM interaction overlay is working"}}
+""");
+    }
+
+    public void ClearPanels()
+    {
+        _shop = null;
+        _prompt = null;
+        _toasts.Clear();
+        DestroyPurchaseButtons();
+        HidePanel();
+        HideToast();
+        ReleaseCursor();
+    }
+
+    private void OnDestroy()
+    {
+        ReleaseCursor();
+        if (_canvasRoot is not null)
+        {
+            Destroy(_canvasRoot);
+            _canvasRoot = null;
+        }
+        if (_eventSystemRoot is not null)
+        {
+            Destroy(_eventSystemRoot);
+            _eventSystemRoot = null;
+        }
+    }
+
+    private void Update()
+    {
+        var now = Time.realtimeSinceStartup;
+        if (_prompt is not null && now >= _promptExpiresAt)
+        {
+            _prompt = null;
+        }
+        if ((_shop is not null || _prompt is not null) && now >= _panelExpiresAt)
+        {
+            _shop = null;
+            _prompt = null;
+        }
+        _toasts.RemoveAll(toast => now >= toast.ExpiresAt);
+        if (_shop is null)
+        {
+            ReleaseCursor();
+        }
+        Refresh();
+    }
+
+    private void Refresh()
+    {
+        if (_uiFailed)
+        {
+            return;
+        }
+
+        try
+        {
+            EnsureUi();
+            if (_canvasRoot is null || _panelText is null || _toastText is null)
+            {
+                return;
+            }
+
+            var lines = new List<string>();
+            if (_shop is not null)
+            {
+                lines.Add(_shop.Title);
+                lines.Add($"OFCM shop: {_shop.Id}");
+                if (_shop.Items.Count == 0)
+                {
+                    lines.Add("No item presentation data supplied.");
+                }
+                else
+                {
+                    foreach (var item in _shop.Items.Take(8))
+                    {
+                        lines.Add($"• {item.Title}\n  {item.Detail}");
+                    }
+                }
+                lines.Add("Purchase handling is supplied by the Mod or server adapter.");
+            }
+            if (_prompt is not null)
+            {
+                if (lines.Count > 0)
+                {
+                    lines.Add(string.Empty);
+                }
+                lines.Add(_prompt.Title);
+                if (!string.IsNullOrWhiteSpace(_prompt.Detail))
+                {
+                    lines.Add(_prompt.Detail);
+                }
+            }
+
+            if (lines.Count > 0 && _panelRoot is not null)
+            {
+                _panelText.text = string.Join("\n", lines);
+                _panelRoot.SetActive(true);
+            }
+            else
+            {
+                HidePanel();
+            }
+
+            if (_toasts.Count > 0 && _toastRoot is not null)
+            {
+                _toastText.text = _toasts[^1].Message;
+                _toastRoot.SetActive(true);
+            }
+            else
+            {
+                HideToast();
+            }
+        }
+        catch (Exception exception)
+        {
+            _uiFailed = true;
+            HidePanel();
+            HideToast();
+            Debug.LogWarning($"OFCM native overlay failed: {exception}");
+        }
+    }
+
+    private void EnsureUi()
+    {
+        if (_canvasRoot is not null)
+        {
+            return;
+        }
+
+        if (EventSystem.current is null)
+        {
+            _eventSystemRoot = new GameObject("OFCMEventSystem");
+            DontDestroyOnLoad(_eventSystemRoot);
+            _eventSystemRoot.AddComponent<EventSystem>();
+            _eventSystemRoot.AddComponent<StandaloneInputModule>();
+        }
+        else
+        {
+            Debug.Log($"OFCM overlay using existing EventSystem: {EventSystem.current.name}");
+        }
+
+        _canvasRoot = new GameObject("OFCMOverlayCanvas");
+        _canvasRoot.AddComponent<RectTransform>();
+        DontDestroyOnLoad(_canvasRoot);
+        var canvas = _canvasRoot.AddComponent<Canvas>();
+        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+        canvas.sortingOrder = 32000;
+        var scaler = _canvasRoot.AddComponent<CanvasScaler>();
+        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+        scaler.referenceResolution = new Vector2(1920f, 1080f);
+        _canvasRoot.AddComponent<GraphicRaycaster>();
+
+        _panelRoot = CreatePanel(
+            "OFCMPanel",
+            _canvasRoot.transform,
+            new Vector2(720f, 500f),
+            new Vector2(0.5f, 0.5f),
+            new Vector2(0.5f, 0.5f),
+            new Vector2(0f, 0f),
+            true,
+            out _panelText);
+        _toastRoot = CreatePanel(
+            "OFCMToast",
+            _canvasRoot.transform,
+            new Vector2(640f, 86f),
+            new Vector2(1f, 1f),
+            new Vector2(1f, 1f),
+            new Vector2(-20f, -20f),
+            false,
+            out _toastText);
+        _panelTextRect = _panelText.rectTransform;
+        _panelTextRect.offsetMin = new Vector2(20f, 170f);
+        HidePanel();
+        HideToast();
+
+        if (_panelText.font is null || _toastText.font is null)
+        {
+            throw new InvalidOperationException("No usable built-in UI font was found.");
+        }
+    }
+
+    private GameObject CreatePanel(
+        string name,
+        Transform parent,
+        Vector2 size,
+        Vector2 anchorMin,
+        Vector2 anchorMax,
+        Vector2 anchoredPosition,
+        bool withCloseButton,
+        out Text text)
+    {
+        var root = new GameObject(name);
+        root.AddComponent<RectTransform>();
+        root.AddComponent<CanvasRenderer>();
+        var image = root.AddComponent<Image>();
+        root.transform.SetParent(parent, false);
+        var rect = (RectTransform)root.transform;
+        rect.anchorMin = anchorMin;
+        rect.anchorMax = anchorMax;
+        rect.pivot = anchorMax;
+        rect.anchoredPosition = anchoredPosition;
+        rect.sizeDelta = size;
+
+        // Image was added above.
+        image.color = new Color(0.035f, 0.055f, 0.08f, 0.94f);
+        image.raycastTarget = true;
+
+        var textObject = new GameObject("Text");
+        textObject.AddComponent<RectTransform>();
+        textObject.AddComponent<CanvasRenderer>();
+        text = textObject.AddComponent<Text>();
+        textObject.transform.SetParent(root.transform, false);
+        var textRect = (RectTransform)textObject.transform;
+        textRect.anchorMin = Vector2.zero;
+        textRect.anchorMax = Vector2.one;
+        textRect.offsetMin = new Vector2(20f, 16f);
+        textRect.offsetMax = new Vector2(-20f, -16f);
+        // Text was added above.
+        text.font = LoadFont();
+        text.fontSize = 20;
+        text.color = Color.white;
+        text.alignment = TextAnchor.UpperLeft;
+        text.horizontalOverflow = HorizontalWrapMode.Wrap;
+        text.verticalOverflow = VerticalWrapMode.Truncate;
+        text.raycastTarget = false;
+        if (withCloseButton)
+        {
+            CreateCloseButton(root, text.font);
+        }
+        return root;
+    }
+
+    private void CreateCloseButton(GameObject panel, Font? font)
+    {
+        var buttonObject = new GameObject("Close");
+        buttonObject.AddComponent<RectTransform>();
+        buttonObject.AddComponent<CanvasRenderer>();
+        var image = buttonObject.AddComponent<Image>();
+        image.color = new Color(0.18f, 0.32f, 0.46f, 0.96f);
+        var button = buttonObject.AddComponent<Button>();
+        button.targetGraphic = image;
+        button.onClick.AddListener(Il2CppInterop.Runtime.DelegateSupport.ConvertDelegate<UnityEngine.Events.UnityAction>(new Action(ClosePanel)));
+        buttonObject.transform.SetParent(panel.transform, false);
+        var rect = (RectTransform)buttonObject.transform;
+        rect.anchorMin = new Vector2(1f, 0f);
+        rect.anchorMax = new Vector2(1f, 0f);
+        rect.pivot = new Vector2(1f, 0f);
+        rect.anchoredPosition = new Vector2(-18f, 16f);
+        rect.sizeDelta = new Vector2(110f, 34f);
+
+        var textObject = new GameObject("Label");
+        textObject.AddComponent<RectTransform>();
+        textObject.AddComponent<CanvasRenderer>();
+        var label = textObject.AddComponent<Text>();
+        textObject.transform.SetParent(buttonObject.transform, false);
+        var labelRect = (RectTransform)textObject.transform;
+        labelRect.anchorMin = Vector2.zero;
+        labelRect.anchorMax = Vector2.one;
+        labelRect.offsetMin = Vector2.zero;
+        labelRect.offsetMax = Vector2.zero;
+        label.font = font;
+        label.fontSize = 16;
+        label.color = Color.white;
+        label.alignment = TextAnchor.MiddleCenter;
+        label.text = "Close";
+        label.raycastTarget = false;
+    }
+
+    private void ClosePanel()
+    {
+        _shop = null;
+        _prompt = null;
+        DestroyPurchaseButtons();
+        HidePanel();
+        ReleaseCursor();
+    }
+
+    private void RebuildPurchaseButtons()
+    {
+        DestroyPurchaseButtons();
+        if (_panelRoot is null || _shop is null || PurchaseRequested is null)
+        {
+            return;
+        }
+        var items = _shop.Items
+            .Where(item => !string.IsNullOrWhiteSpace(item.Id) &&
+                           !item.Id.StartsWith("preview_", StringComparison.OrdinalIgnoreCase))
+            .Take(4)
+            .ToList();
+        for (var index = 0; index < items.Count; index++)
+        {
+            var item = items[index];
+            var button = CreateActionButton(
+                _panelRoot,
+                $"Buy {item.Title}",
+                new Vector2(20f, 16f + index * 38f),
+                new Vector2(260f, 32f),
+                () => PurchaseRequested?.Invoke(item.Id));
+            _purchaseButtons.Add(button);
+        }
+    }
+
+    private void DestroyPurchaseButtons()
+    {
+        foreach (var button in _purchaseButtons)
+        {
+            if (button is not null)
+            {
+                Destroy(button);
+            }
+        }
+        _purchaseButtons.Clear();
+    }
+
+    private static GameObject CreateActionButton(
+        GameObject panel,
+        string labelText,
+        Vector2 position,
+        Vector2 size,
+        Action action)
+    {
+        var buttonObject = new GameObject("Action");
+        buttonObject.AddComponent<RectTransform>();
+        buttonObject.AddComponent<CanvasRenderer>();
+        var image = buttonObject.AddComponent<Image>();
+        image.color = new Color(0.10f, 0.48f, 0.34f, 0.96f);
+        var button = buttonObject.AddComponent<Button>();
+        button.targetGraphic = image;
+        button.onClick.AddListener(
+            Il2CppInterop.Runtime.DelegateSupport.ConvertDelegate<UnityEngine.Events.UnityAction>(action));
+        buttonObject.transform.SetParent(panel.transform, false);
+        var rect = (RectTransform)buttonObject.transform;
+        rect.anchorMin = new Vector2(0f, 0f);
+        rect.anchorMax = new Vector2(0f, 0f);
+        rect.pivot = new Vector2(0f, 0f);
+        rect.anchoredPosition = position;
+        rect.sizeDelta = size;
+
+        var textObject = new GameObject("Label");
+        textObject.AddComponent<RectTransform>();
+        textObject.AddComponent<CanvasRenderer>();
+        var label = textObject.AddComponent<Text>();
+        textObject.transform.SetParent(buttonObject.transform, false);
+        var labelRect = (RectTransform)textObject.transform;
+        labelRect.anchorMin = Vector2.zero;
+        labelRect.anchorMax = Vector2.one;
+        labelRect.offsetMin = Vector2.zero;
+        labelRect.offsetMax = Vector2.zero;
+        label.font = LoadFont();
+        label.fontSize = 15;
+        label.color = Color.white;
+        label.alignment = TextAnchor.MiddleCenter;
+        label.text = labelText.Length <= 34 ? labelText : labelText[..31] + "...";
+        label.raycastTarget = false;
+        return buttonObject;
+    }
+
+    private static Font? LoadFont()
+    {
+        Font? font = null;
+        try
+        {
+            font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+        }
+        catch
+        {
+            // Fall through to loaded fonts.
+        }
+        font ??= Resources.FindObjectsOfTypeAll<Font>().FirstOrDefault();
+        return font;
+    }
+
+    private void HidePanel()
+    {
+        if (_panelRoot is not null)
+        {
+            _panelRoot.SetActive(false);
+        }
+    }
+
+    private void HideToast()
+    {
+        if (_toastRoot is not null)
+        {
+            _toastRoot.SetActive(false);
+        }
+    }
+
+    private void OwnCursor()
+    {
+        if (_cursorOwned)
+        {
+            return;
+        }
+        _previousCursorVisible = Cursor.visible;
+        _previousCursorLockMode = Cursor.lockState;
+        Cursor.visible = true;
+        Cursor.lockState = CursorLockMode.None;
+        _cursorOwned = true;
+    }
+
+    private void ReleaseCursor()
+    {
+        if (!_cursorOwned)
+        {
+            return;
+        }
+        Cursor.visible = _previousCursorVisible;
+        Cursor.lockState = _previousCursorLockMode;
+        _cursorOwned = false;
+    }
+
+    private static string Truncate(string value, int maxLength) =>
+        value.Length <= maxLength ? value : value[..maxLength] + "...";
+}
+
+
+

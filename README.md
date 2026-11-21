@@ -1,0 +1,127 @@
+# OFCM
+
+**OpenFisherCommunityMods（OFCM）** 是面向 **RF4 私服 / rf4mock / 离线研究环境** 的 Mod 宿主、治理层和双端内容扩展平台。
+
+OFCM 不把 RF4 的混淆内部结构伪装成一套永久稳定的游戏 API。它提供的是可重复的接入与治理手段：Mod 可以走托管代码、Native Hook、声明式内容或服务端 sidecar，OFCM 负责发现、排序、启停、失败隔离、内容哈希、签名、玩家级隔离、RPC/SSE 和服务端准入。
+
+> OFCM 只能用于你控制的私服或离线环境。项目不连接官方服务器，不修改或分发 `GameAssembly.dll`，也不承诺 Mod 代码是安全的沙箱。
+
+## 能力
+
+- 四种运行方式：`managed`、`native`、`declarative`、`sidecar`。
+- `mod.json` 清单、依赖排序、循环检测、作用域日志、内容回滚和生命周期。
+- 玩家级内容隔离：`contentHash + contentId` 寻址，numeric ID 按玩家绑定。
+- 物品、钓具、地图、POI、商店、AssetBundle、聊天命令和 RPC 扩展。
+- 客户端与服务端的 HTTPS 握手、内容哈希、能力校验和 realtime 会话准入。
+- 带 Bearer 鉴权、超时和限速的 RPC，以及 SSE 服务端事件。
+- 服务端 Web Manager：ZIP 安装、启停、隔离卸载、恢复、永久删除、Trust Store 和 Hook 状态。
+- Ed25519 包签名、密钥 ID、信任库和撤销。
+- 服务端以 Overlay 形式叠加到用户自己的 `rf4_server_simulator` 上，不复制上游本体。
+
+## 仓库结构
+
+```text
+client/                 C# API、Core、BepInEx 适配器、CLI、测试和打包脚本
+server/overlay/         固定上游提交的补丁、独立 Go 模块和应用工具
+sdk/native/             Native ABI 头文件
+samples/                Native 示例
+docs/                   最终态架构、构建、作者和安全文档
+scripts/                仓库级验证脚本
+```
+
+## 兼容基线
+
+| 项目 | 版本 |
+|---|---|
+| RF4 客户端 | `4.0.25034` |
+| BepInEx | `6.0.0-be.793+dbc82f0` |
+| Unity | `2022.3.62f3` |
+| OFCM API | `0.8.0` |
+| rf4_server_simulator | `main@998ae18d4b50dc69befb7e3aaec3242858afbec5` |
+| 稳定发布基线 | `v0.1.9` |
+| Go | `1.27.3` |
+
+上游移动后，必须重新生成 Overlay patch 并经干净 checkout 全量测试，不能只改锁文件版本号。
+
+## 快速开始
+
+### 客户端测试
+
+需要 .NET 10 SDK。Core、API 和 BepInEx 插件目标为 `net6.0`，测试和 CLI 目标为 `net10.0`。
+
+```powershell
+dotnet build .\client\tests\Rf4.Ofcm.Tests\Rf4.Ofcm.Tests.csproj -c Debug
+dotnet run --project .\client\tests\Rf4.Ofcm.Tests\Rf4.Ofcm.Tests.csproj -c Debug --no-build
+```
+
+完整 BepInEx 构建还需要 BepInEx 和从自有客户端生成的 interop：
+
+```powershell
+.\client\scripts\fetch-bepinex.ps1
+$env:UnityInteropRoot = 'D:\path\to\interop-rf4-4.0.25034'
+dotnet build .\client\OFCM.sln -c Debug
+```
+
+### 服务端 Overlay
+
+OFCM 不包含上游源码。先准备自己的 checkout，再应用锁定补丁：
+
+```powershell
+git clone https://github.com/OpenFisherCommunity/rf4_server_simulator.git D:\Code\rf4_server_simulator
+git -C D:\Code\rf4_server_simulator checkout 998ae18d4b50dc69befb7e3aaec3242858afbec5
+.\server\overlay\apply.ps1 -Target D:\Code\rf4_server_simulator
+```
+
+独立验证：
+
+```powershell
+.\server\overlay\verify.ps1
+```
+
+### 打包 BepInEx staging
+
+```powershell
+.\client\scripts\package-bepinex.ps1 `
+  -UnityInteropRoot D:\path\to\interop-rf4-4.0.25034 `
+  -IncludeSampleMod
+```
+
+产物写入仓库根目录的 `artifacts/`，不会进入 Git。
+
+## Mod 包模型
+
+一个包可以同时有客户端、服务端和共享契约：
+
+```text
+community.example.lake/
+  mod.json
+  client/
+  server/
+  shared/
+```
+
+- `client-only`：只有客户端表现或本地内容。
+- `server-only`：只注册服务端规则或后台任务。
+- `both`：最高优先级；两端 contract 必须匹配。
+
+客户端不是权威数据源。库存、鱼获、价格、结算和奖励必须由私服确认；客户端 Mod 提交请求，服务端 Mod 返回动作意图，由 OFCM host 校验并执行。
+
+## 文档
+
+- [文档索引](docs/README.md)
+- [架构](docs/ARCHITECTURE.md)
+- [构建](docs/BUILD.md)
+- [安装与运行](docs/INSTALL.md)
+- [Mod 开发](docs/MOD_AUTHORING.md)
+- [清单规范](docs/MOD_MANIFEST.md)
+- [内容与聊天 API](docs/CONTENT_API.md)
+- [Native ABI](docs/NATIVE_MOD_ABI.md)
+- [客户端/服务端协议](docs/CONTENT_NEGOTIATION.md)
+- [服务端 Overlay](docs/SERVER_OVERLAY.md)
+- [Mod Manager](docs/MOD_MANAGER.md)
+- [签名](docs/SIGNING.md)
+- [安全边界](docs/SECURITY.md)
+
+## 许可证
+
+MIT。见 [LICENSE](LICENSE)。

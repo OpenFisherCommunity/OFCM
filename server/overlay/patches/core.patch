@@ -1,0 +1,1279 @@
+diff --git a/config.example.yaml b/config.example.yaml
+index d3b9278..8b28d31 100644
+--- a/config.example.yaml
++++ b/config.example.yaml
+@@ -35,6 +35,20 @@ gateway:
+     addr: "127.0.0.1:9401"                          # gameserver 内部隧道地址。
+     psk: "replace-with-shared-random-secret"        # 必须与 game.tunnel.psk 一致。
+ 
++  # OFCM 独立内容协商（不改变 RF4 Hermes 命令）。
++  # enabled: 开放 HTTPS /ofcm/v1/* 端点；required: realtime 拒绝未协商/不匹配会话。
++  ofcm:
++    enabled: false
++    required: false
++    mods_directory: ""              # Server Mod 包目录；为空则不校验 per-Mod contract
++    required_content_hash: ""       # 64 位 SHA-256；留空表示只要求完成协商
++    required_capabilities: []        # 例如 ["content.items", "chat.commands"]
++    handshake_ttl_hours: 24          # 协商绑定有效期；重连需在此窗口内
++    handshake_grace_sec: 0           # realtime 等待客户端异步协商的宽限秒数（0..30）
++    max_request_bytes: 65536         # 握手/RPC JSON 最大字节数
++    rpc_requests_per_minute: 120     # 每个 user 的 OFCM RPC 每分钟上限
++    rpc_timeout_seconds: 5           # 单个 OFCM RPC handler 超时
++
+   # 运行参数默认值，钓鱼限制可通过管理后台覆盖。
+   token_ttl_days: 365                 # 登录 token 有效期（天）。
+   userid_start: 1000001               # 登录服务分配的第一个 user ID。
+@@ -65,4 +79,7 @@ admin:
+ # RF4_GAME_TUNNEL_PSK、RF4_ADMIN_HTTP_ADDR、RF4_ADMIN_JWT_SECRET、RF4_ADMIN_PASSWORD、
+ # RF4_GAME_CLIENT_PATH、RF4_GAME_CLIENT_REGION、
+ # RF4_GATEWAY_KEEPALIVE_SEC、RF4_KEEPALIVE_INTERVAL_SEC、
+-# RF4_BITE_PROBABILITY、RF4_GATEWAY_MAX_CONNS。
++# RF4_BITE_PROBABILITY、RF4_GATEWAY_MAX_CONNS、
++# RF4_GATEWAY_OFCM_ENABLED、RF4_GATEWAY_OFCM_REQUIRED、RF4_GATEWAY_OFCM_MODS_DIR、RF4_GATEWAY_OFCM_CONTENT_HASH、
++# RF4_GATEWAY_OFCM_CAPABILITIES、RF4_GATEWAY_OFCM_HANDSHAKE_TTL_HOURS、
++# RF4_GATEWAY_OFCM_HANDSHAKE_GRACE_SEC、RF4_GATEWAY_OFCM_MAX_REQUEST_BYTES。
+diff --git a/internal/admin/features.go b/internal/admin/features.go
+index 6fba8ab..dbecdb9 100644
+--- a/internal/admin/features.go
++++ b/internal/admin/features.go
+@@ -33,6 +33,15 @@ type catalogGroup struct {
+ }
+ 
+ const catalogKindExpr = `COALESCE(NULLIF(c.kind,''),NULLIF(d.kind,''),'')`
++const catalogItemSource = `(
++	SELECT numeric_id,item_id,category,kind,brand,'' AS display_name FROM item_def
++	UNION ALL
++	SELECT numeric_hint,item_id,category,kind,brand,display_name FROM ofcm_item_definition
++)`
++
++const catalogItemSourceCore = `(
++	SELECT numeric_id,item_id,category,kind,brand,'' AS display_name FROM item_def
++)`
+ 
+ func catalogGroupFor(kind string, category int64) (key, name string, order int) {
+ 	switch {
+@@ -90,6 +99,15 @@ func catalogGroupCondition(key string) (string, bool) {
+ 	}
+ }
+ 
++func (s *Server) catalogSource(ctx context.Context) string {
++	var count int
++	if err := s.db.SQL.QueryRowContext(ctx,
++		`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='ofcm_item_definition'`).Scan(&count); err != nil || count == 0 {
++		return catalogItemSourceCore
++	}
++	return catalogItemSource
++}
++
+ func catalogJoins(r *http.Request) string {
+ 	if r.URL.Query().Get("shop_only") == "1" {
+ 		return ` JOIN shop_item s ON s.item_id=d.item_id`
+@@ -110,9 +128,10 @@ func (s *Server) handleCatalogGroups(w http.ResponseWriter, r *http.Request) {
+ 	}
+ 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+ 	defer cancel()
++	source := s.catalogSource(ctx)
+ 	rows, err := s.db.SQL.QueryContext(ctx, `
+ 		SELECT COALESCE(d.category,0), `+catalogKindExpr+`, COUNT(DISTINCT d.item_id)
+-		FROM item_def d
++		FROM `+source+` d
+ 		LEFT JOIN item_catalog c ON c.item_id=d.item_id`+catalogJoins(r)+`
+ 		WHERE `+strings.Join(conditions, " AND ")+`
+ 		GROUP BY d.category,c.kind,d.kind`, args...)
+@@ -152,8 +171,8 @@ func (s *Server) handleCatalogItems(w http.ResponseWriter, r *http.Request) {
+ 		limit = 80
+ 	}
+ 	like := "%" + q + "%"
+-	conditions := []string{"(d.item_id LIKE ? OR COALESCE(c.name_zh,c.name,'') LIKE ?)"}
+-	args := []any{like, like}
++	conditions := []string{"(d.item_id LIKE ? OR COALESCE(c.name_zh,c.name,d.display_name,'') LIKE ? OR COALESCE(d.display_name,'') LIKE ?)"}
++	args := []any{like, like, like}
+ 	if r.URL.Query().Get("complete_only") == "1" {
+ 		conditions = append(conditions, completeCatalogCondition())
+ 	}
+@@ -167,10 +186,11 @@ func (s *Server) handleCatalogItems(w http.ResponseWriter, r *http.Request) {
+ 	}
+ 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+ 	defer cancel()
++	source := s.catalogSource(ctx)
+ 	query := `
+-		SELECT d.item_id, d.numeric_id, COALESCE(c.name_zh,c.name,''), COALESCE(d.category,0),
++		SELECT d.item_id, d.numeric_id, COALESCE(c.name_zh,c.name,d.display_name,''), COALESCE(d.category,0),
+ 		       COALESCE(d.kind,''), COALESCE(d.brand,''), COALESCE(c.kind,'')
+-		FROM item_def d
++		FROM ` + source + ` d
+ 		LEFT JOIN item_catalog c ON c.item_id=d.item_id` + catalogJoins(r) + `
+ 		WHERE ` + strings.Join(conditions, " AND ") + `
+ 		GROUP BY d.item_id,d.numeric_id
+diff --git a/internal/config/config.go b/internal/config/config.go
+index 9c7f069..da7f776 100644
+--- a/internal/config/config.go
++++ b/internal/config/config.go
+@@ -60,6 +60,7 @@ type Gateway struct {
+ 	Tunnel Tunnel `yaml:"tunnel"`
+ 
+ 	ObsAddr string `yaml:"obs_addr"` // 观测端口 /healthz /readyz /metrics /debug/pprof
++	OFCM    OFCM   `yaml:"ofcm"`     // OFCM 内容协商（独立于 RF4 Hermes 协议）
+ 
+ 	TokenTTL          int     `yaml:"token_ttl_days"`         // 登录 token 有效期（天）
+ 	UseridStart       int64   `yaml:"userid_start"`           // 自增 userid 起点
+@@ -69,6 +70,21 @@ type Gateway struct {
+ 	KeepaliveInterval float64 `yaml:"keepalive_interval_sec"` // 2/2 世界时钟推送间隔（秒）
+ }
+ 
++// OFCM 是独立于 RF4 客户端协议的 HTTPS 内容协商策略。
++// Enabled 只控制端点是否开放；Required 才控制 realtime 是否拒绝未协商会话。
++type OFCM struct {
++	Enabled              bool     `yaml:"enabled"`
++	Required             bool     `yaml:"required"`
++	ModsDirectory        string   `yaml:"mods_directory"`
++	RequiredContentHash  string   `yaml:"required_content_hash"`
++	RequiredCapabilities []string `yaml:"required_capabilities"`
++	HandshakeTTLHours    int      `yaml:"handshake_ttl_hours"`
++	HandshakeGraceSec    int      `yaml:"handshake_grace_sec"`
++	MaxRequestBytes      int      `yaml:"max_request_bytes"`
++	RPCRequestsPerMinute int      `yaml:"rpc_requests_per_minute"`
++	RPCTimeoutSeconds    int      `yaml:"rpc_timeout_seconds"`
++}
++
+ type Game struct {
+ 	Tunnel        Tunnel `yaml:"tunnel"` // 与 Gateway.Tunnel 相同配置
+ 	ObsAddr       string `yaml:"obs_addr"`
+@@ -143,6 +159,7 @@ func defaults() *Config {
+ 			TransportKeepaliveSec: 5.0,
+ 			Tunnel:                Tunnel{Addr: "127.0.0.1:9401", PSK: "change-me"},
+ 			ObsAddr:               ":9501",
++			OFCM:                  OFCM{Enabled: false, Required: false, HandshakeTTLHours: 24, MaxRequestBytes: 64 << 10, RPCRequestsPerMinute: 120, RPCTimeoutSeconds: 5},
+ 			TokenTTL:              365,
+ 			UseridStart:           1000001,
+ 			BiteProbability:       1.0,
+@@ -188,6 +205,26 @@ func (c *Config) applyEnvOverrides() {
+ 		}
+ 	}
+ 
++	envBool := func(key string, dst *bool) {
++		if v, ok := os.LookupEnv(key); ok {
++			if b, err := strconv.ParseBool(strings.TrimSpace(v)); err == nil {
++				*dst = b
++			}
++		}
++	}
++	envList := func(key string, dst *[]string) {
++		if v, ok := os.LookupEnv(key); ok {
++			parts := strings.Split(v, ",")
++			out := make([]string, 0, len(parts))
++			for _, part := range parts {
++				if part = strings.TrimSpace(part); part != "" {
++					out = append(out, part)
++				}
++			}
++			*dst = out
++		}
++	}
++
+ 	envStr("RF4_LOG_LEVEL", &c.Log.Level)
+ 	envStr("RF4_LOG_FORMAT", &c.Log.Format)
+ 	envStr("RF4_SQLITE_PATH", &c.SQLite.Path)
+@@ -210,6 +247,16 @@ func (c *Config) applyEnvOverrides() {
+ 	envFloat("RF4_KEEPALIVE_INTERVAL_SEC", &c.Gateway.KeepaliveInterval)
+ 	envFloat("RF4_BITE_PROBABILITY", &c.Gateway.BiteProbability)
+ 	envInt("RF4_GATEWAY_MAX_CONNS", &c.Gateway.MaxConns)
++	envBool("RF4_GATEWAY_OFCM_ENABLED", &c.Gateway.OFCM.Enabled)
++	envBool("RF4_GATEWAY_OFCM_REQUIRED", &c.Gateway.OFCM.Required)
++	envStr("RF4_GATEWAY_OFCM_CONTENT_HASH", &c.Gateway.OFCM.RequiredContentHash)
++	envStr("RF4_GATEWAY_OFCM_MODS_DIR", &c.Gateway.OFCM.ModsDirectory)
++	envList("RF4_GATEWAY_OFCM_CAPABILITIES", &c.Gateway.OFCM.RequiredCapabilities)
++	envInt("RF4_GATEWAY_OFCM_HANDSHAKE_TTL_HOURS", &c.Gateway.OFCM.HandshakeTTLHours)
++	envInt("RF4_GATEWAY_OFCM_HANDSHAKE_GRACE_SEC", &c.Gateway.OFCM.HandshakeGraceSec)
++	envInt("RF4_GATEWAY_OFCM_MAX_REQUEST_BYTES", &c.Gateway.OFCM.MaxRequestBytes)
++	envInt("RF4_GATEWAY_OFCM_RPC_RATE_LIMIT", &c.Gateway.OFCM.RPCRequestsPerMinute)
++	envInt("RF4_GATEWAY_OFCM_RPC_TIMEOUT_SEC", &c.Gateway.OFCM.RPCTimeoutSeconds)
+ }
+ 
+ func (c *Config) validate() error {
+@@ -219,5 +266,23 @@ func (c *Config) validate() error {
+ 	if c.Gateway.AdvertisePort == 0 {
+ 		return fmt.Errorf("gateway.advertise_port 未配置")
+ 	}
++	if c.Gateway.OFCM.Required && !c.Gateway.OFCM.Enabled {
++		return fmt.Errorf("gateway.ofcm.required 需要同时启用 gateway.ofcm.enabled")
++	}
++	if c.Gateway.OFCM.HandshakeTTLHours < 0 {
++		return fmt.Errorf("gateway.ofcm.handshake_ttl_hours 不能为负数")
++	}
++	if c.Gateway.OFCM.HandshakeGraceSec < 0 || c.Gateway.OFCM.HandshakeGraceSec > 30 {
++		return fmt.Errorf("gateway.ofcm.handshake_grace_sec 必须在 0..30")
++	}
++	if c.Gateway.OFCM.MaxRequestBytes < 0 {
++		return fmt.Errorf("gateway.ofcm.max_request_bytes 不能为负数")
++	}
++	if c.Gateway.OFCM.RPCRequestsPerMinute <= 0 || c.Gateway.OFCM.RPCRequestsPerMinute > 10000 {
++		return fmt.Errorf("gateway.ofcm.rpc_requests_per_minute 必须在 1..10000")
++	}
++	if c.Gateway.OFCM.RPCTimeoutSeconds <= 0 || c.Gateway.OFCM.RPCTimeoutSeconds > 60 {
++		return fmt.Errorf("gateway.ofcm.rpc_timeout_seconds 必须在 1..60")
++	}
+ 	return nil
+ }
+diff --git a/internal/config/config_test.go b/internal/config/config_test.go
+index 9a08cac..3ccea1b 100644
+--- a/internal/config/config_test.go
++++ b/internal/config/config_test.go
+@@ -1,6 +1,9 @@
+ package config
+ 
+-import "testing"
++import (
++	"strings"
++	"testing"
++)
+ 
+ func TestStaticDatabasePathDefaultAndEnvOverride(t *testing.T) {
+ 	if got := defaults().SQLite.StaticPath; got != "server_data/static.sqlite3" {
+@@ -40,3 +43,30 @@ func TestLoginCompatEnvOverride(t *testing.T) {
+ 		t.Fatalf("RF4_GATEWAY_LOGIN_COMPAT_ADDR=%q", cfg.Gateway.LoginCompatAddr)
+ 	}
+ }
++
++func TestOfcmEnvOverrides(t *testing.T) {
++	t.Setenv("RF4_GATEWAY_OFCM_ENABLED", "true")
++	t.Setenv("RF4_GATEWAY_OFCM_REQUIRED", "true")
++	t.Setenv("RF4_GATEWAY_OFCM_MODS_DIR", "server_mods")
++	t.Setenv("RF4_GATEWAY_OFCM_CONTENT_HASH", strings.Repeat("a", 64))
++	t.Setenv("RF4_GATEWAY_OFCM_CAPABILITIES", "content.items, chat.commands")
++	t.Setenv("RF4_GATEWAY_OFCM_HANDSHAKE_TTL_HOURS", "12")
++	t.Setenv("RF4_GATEWAY_OFCM_HANDSHAKE_GRACE_SEC", "7")
++	t.Setenv("RF4_GATEWAY_OFCM_MAX_REQUEST_BYTES", "32768")
++	t.Setenv("RF4_GATEWAY_OFCM_RPC_RATE_LIMIT", "77")
++	t.Setenv("RF4_GATEWAY_OFCM_RPC_TIMEOUT_SEC", "3")
++	cfg, err := Load("")
++	if err != nil {
++		t.Fatal(err)
++	}
++	ofcm := cfg.Gateway.OFCM
++	if !ofcm.Enabled || !ofcm.Required || ofcm.RequiredContentHash != strings.Repeat("a", 64) {
++		t.Fatalf("ofcm enabled/hash=%+v", ofcm)
++	}
++	if len(ofcm.RequiredCapabilities) != 2 || ofcm.RequiredCapabilities[1] != "chat.commands" {
++		t.Fatalf("ofcm capabilities=%v", ofcm.RequiredCapabilities)
++	}
++	if ofcm.HandshakeTTLHours != 12 || ofcm.HandshakeGraceSec != 7 || ofcm.MaxRequestBytes != 32768 {
++		t.Fatalf("ofcm numeric config=%+v", ofcm)
++	}
++}
+diff --git a/internal/gameserver/economy_tx.go b/internal/gameserver/economy_tx.go
+index bc04c3d..1cd83bf 100644
+--- a/internal/gameserver/economy_tx.go
++++ b/internal/gameserver/economy_tx.go
+@@ -130,12 +130,30 @@ func listItemsTx(ctx context.Context, tx *sql.Tx, uid int64, containers []string
+ func itemDefByItemIDTx(ctx context.Context, tx *sql.Tx, itemID string) (*store.ItemDef, error) {
+ 	row := tx.QueryRowContext(ctx, `
+ 		SELECT numeric_id, COALESCE(item_id,''), COALESCE(category,0), COALESCE(kind,''),
+-		       COALESCE(brand,''), COALESCE(attrs_json,'')
++		       COALESCE(brand,''), COALESCE(attrs_json,''), ''
+ 		FROM item_def WHERE item_id=?`, itemID)
+ 	def := &store.ItemDef{}
+ 	if err := row.Scan(&def.NumericID, &def.ItemID, &def.Category, &def.Kind,
+-		&def.Brand, &def.AttrsJSON); err != nil {
+-		return nil, err
++		&def.Brand, &def.AttrsJSON, &def.ContentHash); err != nil {
++		if err != sql.ErrNoRows {
++			return nil, err
++		}
++		owner := store.ItemOwnerFromContext(ctx)
++		if owner <= 0 {
++			return nil, err
++		}
++		row = tx.QueryRowContext(ctx, `
++			SELECT n.numeric_id, d.item_id, d.category, d.kind, d.brand, d.attrs_json, d.content_hash
++			  FROM ofcm_player_item_numeric n
++			  JOIN gw_ofcm_binding b ON b.userid=n.userid AND b.content_hash=n.content_hash
++			  JOIN ofcm_item_definition d ON d.content_hash=n.content_hash AND d.item_id=n.item_id
++			 WHERE n.userid=? AND n.item_id=? AND b.accepted=1 AND b.expires_at>=?
++			 ORDER BY b.updated_at DESC LIMIT 1`,
++			owner, itemID, float64(time.Now().Unix()))
++		if scanErr := row.Scan(&def.NumericID, &def.ItemID, &def.Category, &def.Kind,
++			&def.Brand, &def.AttrsJSON, &def.ContentHash); scanErr != nil {
++			return nil, scanErr
++		}
+ 	}
+ 	return def, nil
+ }
+@@ -143,12 +161,30 @@ func itemDefByItemIDTx(ctx context.Context, tx *sql.Tx, itemID string) (*store.I
+ func itemDefByNumericIDTx(ctx context.Context, tx *sql.Tx, numericID int64) (*store.ItemDef, error) {
+ 	row := tx.QueryRowContext(ctx, `
+ 		SELECT numeric_id, COALESCE(item_id,''), COALESCE(category,0), COALESCE(kind,''),
+-		       COALESCE(brand,''), COALESCE(attrs_json,'')
++		       COALESCE(brand,''), COALESCE(attrs_json,''), ''
+ 		FROM item_def WHERE numeric_id=?`, numericID)
+ 	def := &store.ItemDef{}
+ 	if err := row.Scan(&def.NumericID, &def.ItemID, &def.Category, &def.Kind,
+-		&def.Brand, &def.AttrsJSON); err != nil {
+-		return nil, err
++		&def.Brand, &def.AttrsJSON, &def.ContentHash); err != nil {
++		if err != sql.ErrNoRows {
++			return nil, err
++		}
++		owner := store.ItemOwnerFromContext(ctx)
++		if owner <= 0 {
++			return nil, err
++		}
++		row = tx.QueryRowContext(ctx, `
++			SELECT n.numeric_id, d.item_id, d.category, d.kind, d.brand, d.attrs_json, d.content_hash
++			  FROM ofcm_player_item_numeric n
++			  JOIN gw_ofcm_binding b ON b.userid=n.userid AND b.content_hash=n.content_hash
++			  JOIN ofcm_item_definition d ON d.content_hash=n.content_hash AND d.item_id=n.item_id
++			 WHERE n.userid=? AND n.numeric_id=? AND b.accepted=1 AND b.expires_at>=?
++			 ORDER BY b.updated_at DESC LIMIT 1`,
++			owner, numericID, float64(time.Now().Unix()))
++		if scanErr := row.Scan(&def.NumericID, &def.ItemID, &def.Category, &def.Kind,
++			&def.Brand, &def.AttrsJSON, &def.ContentHash); scanErr != nil {
++			return nil, scanErr
++		}
+ 	}
+ 	return def, nil
+ }
+@@ -194,12 +230,16 @@ func insertItemTx(ctx context.Context, tx *sql.Tx, it *store.Item) error {
+ 		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+ 		it.GUID, it.UID, itemArg, it.NumericID, it.WireClass, it.TypeID, it.Container, it.Slot,
+ 		rigArg, it.Qty, it.BuyPrice, it.FieldsJSON, it.CreatedTS, it.Durability, it.Workmanship)
+-	return err
++	if err != nil {
++		return err
++	}
++	return store.RecordOfcmItemOriginTx(ctx, tx, it.GUID, it.OfcmContentHash, it.ItemID)
+ }
+ 
+ // prepareNewItem 构造物品对象但不落库；事务内的 grantPreparedItemTx 负责 INSERT。
+ func (s *Server) prepareNewItem(ctx context.Context, uid int64, itemID, container string,
+ 	units int64, explicitGUID string) (*store.Item, error) {
++	ctx = store.WithItemOwner(ctx, uid)
+ 	def, err := s.DB.GetItemDefByItemID(ctx, itemID)
+ 	if err != nil || def == nil {
+ 		return nil, fmt.Errorf("物品定义不存在: %s", itemID)
+@@ -271,7 +311,8 @@ func (s *Server) prepareNewItem(ctx context.Context, uid int64, itemID, containe
+ 	}
+ 	it := &store.Item{
+ 		GUID: guid, UID: uid, ItemID: def.ItemID, NumericID: def.NumericID,
+-		WireClass: cls.Class, TypeID: cls.TypeID, Container: tradingItemContainer(cls.Class, container), Qty: rowQty,
++		OfcmContentHash: def.ContentHash,
++		WireClass:       cls.Class, TypeID: cls.TypeID, Container: tradingItemContainer(cls.Class, container), Qty: rowQty,
+ 		Durability: 1, Workmanship: 1, CreatedTS: float64(time.Now().Unix()),
+ 	}
+ 	if cls.Class == "cnolibojkao" {
+@@ -296,6 +337,7 @@ func grantPreparedItemTx(ctx context.Context, tx *sql.Tx, prepared *store.Item,
+ 	if prepared == nil {
+ 		return nil, false, errors.New("空物品")
+ 	}
++	ctx = store.WithItemOwner(ctx, prepared.UID)
+ 	def, err := itemDefByItemIDTx(ctx, tx, prepared.ItemID)
+ 	if err != nil {
+ 		return nil, false, err
+@@ -334,6 +376,9 @@ func grantPreparedItemTx(ctx context.Context, tx *sql.Tx, prepared *store.Item,
+ 			}
+ 			row.FieldsJSON = fj
+ 			row.Qty = newQty
++			if err := store.RecordOfcmItemOriginTx(ctx, tx, row.GUID, prepared.OfcmContentHash, prepared.ItemID); err != nil {
++				return nil, false, err
++			}
+ 			return row, true, nil
+ 		}
+ 		if !errors.Is(err, sql.ErrNoRows) {
+diff --git a/internal/gameserver/gear_physics.go b/internal/gameserver/gear_physics.go
+index d5af306..906e059 100644
+--- a/internal/gameserver/gear_physics.go
++++ b/internal/gameserver/gear_physics.go
+@@ -928,10 +928,15 @@ func (s *Server) itemDefForRow(ctx context.Context, row *store.Item) (*store.Ite
+ 	if row == nil {
+ 		return nil, nil
+ 	}
+-	if row.NumericID != 0 {
+-		if def, err := s.DB.GetItemDef(ctx, row.NumericID); err == nil && def != nil {
+-			return def, nil
+-		}
++	// Some damage-recovery tests intentionally erase both identifiers to model an
++	// unreadable legacy row. Do not touch the DB in that case: callers may already
++	// hold the single SQLite transaction.
++	if row.NumericID == 0 && strings.TrimSpace(row.ItemID) == "" {
++		return nil, nil
++	}
++	ctx = store.WithItemOwner(ctx, row.UID)
++	if def, err := s.DB.GetItemDefForItem(ctx, row); err == nil && def != nil {
++		return def, nil
+ 	}
+ 	if row.ItemID != "" {
+ 		return s.DB.GetItemDefByItemID(ctx, row.ItemID)
+diff --git a/internal/gameserver/items.go b/internal/gameserver/items.go
+index 858ad5e..40f896c 100644
+--- a/internal/gameserver/items.go
++++ b/internal/gameserver/items.go
+@@ -389,6 +389,9 @@ func fieldCSName(class string, idx int) string {
+ 
+ // ItemToTree 由 PG item 行重建完整物品树（4/5、14/2、4/22 共用）。
+ func (s *Server) ItemToTree(ctx context.Context, it *store.Item) (*proto.Value, error) {
++	if it != nil {
++		ctx = store.WithItemOwner(ctx, it.UID)
++	}
+ 	fields, err := FieldsFromJSON(it.FieldsJSON)
+ 	if err != nil {
+ 		return nil, err
+@@ -414,7 +417,7 @@ func (s *Server) ItemToTree(ctx context.Context, it *store.Item) (*proto.Value,
+ 	}
+ 
+ 	// 状态位零值兜底（存量行为 0 → 客户端当未初始化）
+-	def, derr := s.DB.GetItemDef(ctx, it.NumericID)
++	def, derr := s.DB.GetItemDefForItem(ctx, it)
+ 	if derr != nil {
+ 		def = nil
+ 	}
+@@ -569,6 +572,7 @@ func (s *Server) canonicalizeItemPhysicalFields(ctx context.Context, it *store.I
+ 	if s.DB == nil || it == nil || len(fields) == 0 {
+ 		return false
+ 	}
++	ctx = store.WithItemOwner(ctx, it.UID)
+ 	changed := false
+ 	class := it.WireClass
+ 	for _, pair := range []struct {
+@@ -596,7 +600,7 @@ func (s *Server) canonicalizeItemPhysicalFields(ctx context.Context, it *store.I
+ 		}
+ 	}
+ 
+-	def, err := s.DB.GetItemDef(ctx, it.NumericID)
++	def, err := s.DB.GetItemDefForItem(ctx, it)
+ 	if err != nil || def == nil {
+ 		return changed
+ 	}
+@@ -1401,6 +1405,7 @@ func (s *Server) reclassifyStoredItem(ctx context.Context, it *store.Item, def *
+ // CreateItem 按 itemID 创建新实例并入包，返回数据库行。
+ // 查不到定义时返回错误，由调用方处理退款。
+ func (s *Server) CreateItem(ctx context.Context, uid int64, itemID, container string, units int64) (*store.Item, error) {
++	ctx = store.WithItemOwner(ctx, uid)
+ 	def, err := s.DB.GetItemDefByItemID(ctx, itemID)
+ 	if err != nil || def == nil {
+ 		return nil, fmt.Errorf("物品定义不存在: %s", itemID)
+@@ -1475,7 +1480,8 @@ func (s *Server) CreateItem(ctx context.Context, uid int64, itemID, container st
+ 
+ 	it := &store.Item{
+ 		GUID: guid, UID: uid, ItemID: def.ItemID, NumericID: def.NumericID,
+-		WireClass: cls.Class, TypeID: cls.TypeID, Container: tradingItemContainer(cls.Class, container), Slot: 0,
++		OfcmContentHash: def.ContentHash,
++		WireClass:       cls.Class, TypeID: cls.TypeID, Container: tradingItemContainer(cls.Class, container), Slot: 0,
+ 		Qty: rowQty, Durability: 1.0, Workmanship: 1.0,
+ 		CreatedTS: float64(time.Now().Unix()),
+ 	}
+@@ -1578,6 +1584,7 @@ func (s *Server) insertPreparedRows(ctx context.Context, rows []*store.Item) err
+ // grantItemUnits 发放 units 件物品并返回全部新行：可堆叠类别合并成一行，
+ // 梦鱼券按件建行。管理指令、礼包等按「件数」发东西的入口都走这里。
+ func (s *Server) grantItemUnits(ctx context.Context, uid int64, itemID, container string, units int64) ([]*store.Item, error) {
++	ctx = store.WithItemOwner(ctx, uid)
+ 	def, err := s.DB.GetItemDefByItemID(ctx, itemID)
+ 	if err != nil || def == nil {
+ 		return nil, fmt.Errorf("物品定义不存在: %s", itemID)
+@@ -1601,6 +1608,7 @@ func (s *Server) grantItemUnits(ctx context.Context, uid int64, itemID, containe
+ 
+ // AddToStack 为可堆叠物品合并数量，返回现有物品或新行。
+ func (s *Server) AddToStack(ctx context.Context, uid int64, itemID, container string, units int64) (*store.Item, bool, error) {
++	ctx = store.WithItemOwner(ctx, uid)
+ 	def, err := s.DB.GetItemDefByItemID(ctx, itemID)
+ 	if err != nil || def == nil {
+ 		return nil, false, fmt.Errorf("物品定义不存在: %s", itemID)
+diff --git a/internal/gameserver/profilebuild.go b/internal/gameserver/profilebuild.go
+index 39da8cc..ee13146 100644
+--- a/internal/gameserver/profilebuild.go
++++ b/internal/gameserver/profilebuild.go
+@@ -814,7 +814,7 @@ func (s *Session) pushCtx() context.Context {
+ 		<-ctx.Done()
+ 		cancel()
+ 	}()
+-	return ctx
++	return store.WithItemOwner(ctx, s.Userid)
+ }
+ 
+ func max64(a, b int64) int64 {
+diff --git a/internal/gameserver/request_receipts.go b/internal/gameserver/request_receipts.go
+index 9a13c16..f93b205 100644
+--- a/internal/gameserver/request_receipts.go
++++ b/internal/gameserver/request_receipts.go
+@@ -183,10 +183,25 @@ func (d *Dispatch) lockReceipt(key store.RequestReceiptKey) func() {
+ // dispatchRequest 是入站请求的统一执行入口。DB 可用时按
+ // (token 哈希, main, sub, call_id) 抢占回执；相同 key 与 body 只执行一次。
+ func (s *Server) dispatchRequest(ctx *Ctx) {
++	preflight := s.ofcmPreflight(ctx)
++	if !preflight.Allow {
++		ctx.ReplyFailure("System.InvalidOperationException", preflight.Reason)
++		return
++	}
++	if len(preflight.Body) > 0 {
++		ctx.Body = append([]byte(nil), preflight.Body...)
++		if tree, _, err := proto.DecodeValue(ctx.Body, 0, s.table); err == nil {
++			ctx.Tree = tree
++			ctx.DecodeOK = true
++		}
++	}
+ 	if s.DB == nil {
+ 		// 无 DB 时仍统一拦截 Ctx.Reply，避免重复回包并保证无需回包的命令静默完成。
+ 		result := s.dispatch.executeRequest(ctx, true)
+ 		s.sendRequestResult(ctx, result)
++		if !result.failed {
++			s.emitOfcmRequest(ctx)
++		}
+ 		return
+ 	}
+ 
+@@ -194,6 +209,9 @@ func (s *Server) dispatchRequest(ctx *Ctx) {
+ 		// 高频、无副作用命令：正常执行并应答，但不写回执表。
+ 		result := s.dispatch.executeRequest(ctx, true)
+ 		s.sendRequestResult(ctx, result)
++		if !result.failed {
++			s.emitOfcmRequest(ctx)
++		}
+ 		return
+ 	}
+ 
+@@ -274,6 +292,7 @@ func (s *Server) dispatchRequest(ctx *Ctx) {
+ 		return
+ 	}
+ 	s.sendRequestResult(ctx, result)
++	s.emitOfcmRequest(ctx)
+ }
+ 
+ func (s *Server) replayRequestReceipt(ctx *Ctx, rec *store.RequestReceipt) {
+diff --git a/internal/gameserver/server.go b/internal/gameserver/server.go
+index b1c84f5..f629b2a 100644
+--- a/internal/gameserver/server.go
++++ b/internal/gameserver/server.go
+@@ -47,6 +47,11 @@ type Server struct {
+ 	dispatch *Dispatch
+ 	DB       *store.DB // 可空：模板兜底降级（生产由 cmd 装配）
+ 
++	ofcmMu        sync.RWMutex
++	ofcmEvents    OfcmEventSink
++	actionExecutor ServerActionExecutor
++	rpcExecutor    ServerRPCExecutor
++
+ 	mu       sync.Mutex
+ 	sessions map[uint64]*Session // 网关 sid -> 会话
+ 	byToken  map[string]*Session // 活跃会话（重连接管）
+@@ -215,8 +220,45 @@ func (s *Server) handleTunnel(c *tunnel.Conn) {
+ 			}
+ 		case tunnel.TypePing:
+ 			_ = c.WriteRecord(tunnel.TypePong, 0, nil)
++		case tunnel.TypeRPCRequest:
++			payloadCopy := append([]byte(nil), payload...)
++			go s.handleTunnelRPC(c, payloadCopy)
++		}
++	}
++}
++
++func (s *Server) handleTunnelRPC(c *tunnel.Conn, payload []byte) {
++	var request tunnel.RPCRequest
++	response := tunnel.RPCResponse{}
++	if err := json.Unmarshal(payload, &request); err != nil {
++		response.ID, response.Error = "", "invalid_rpc_request"
++	} else {
++		response.ID = request.ID
++		s.ofcmMu.RLock()
++		executor := s.rpcExecutor
++		s.ofcmMu.RUnlock()
++		if executor == nil {
++			response.Error = "rpc_executor_unavailable"
++		} else {
++			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
++			result, err := executor.ExecuteServerRPC(ctx, request)
++			cancel()
++			if err != nil {
++				response.Error = err.Error()
++			} else {
++				response.OK = true
++				response.Result = result
++				if len(response.Result) == 0 {
++					response.Result = json.RawMessage("{}")
++				}
++			}
+ 		}
+ 	}
++	encoded, err := json.Marshal(response)
++	if err != nil {
++		return
++	}
++	_ = c.WriteRecord(tunnel.TypeRPCResponse, 0, encoded)
+ }
+ 
+ // closeTunnelSessions 停止断开隧道所属会话的保活，保留其他隧道会话。
+@@ -246,6 +288,7 @@ func (s *Server) openSession(c *tunnel.Conn, sid uint64, payload []byte) {
+ 		userid = useridFromToken(op.Token)
+ 	}
+ 	sess := newSession(s, sid, op.Token, userid, c)
++	sess.Metadata = op.Metadata
+ 
+ 	// 同 token 重连时替换原会话。原会话不能在持有 s.mu 时关闭，
+ 	// 因为 Close 会经 removeSession 再次获取该锁；先更新映射，再在锁外关闭。
+@@ -264,7 +307,8 @@ func (s *Server) openSession(c *tunnel.Conn, sid uint64, payload []byte) {
+ 		superseded.Close("superseded")
+ 	}
+ 
+-	sess.log.Info("会话开启", "reconnect", op.Reconnect, "client_ip", op.ClientIP)
++	sess.log.Info("会话开启", "reconnect", op.Reconnect, "client_ip", op.ClientIP,
++		"session_metadata_hash", sessionMetadataHash(op.Metadata))
+ 	go s.CheckBanned(sess)
+ 
+ 	// 仅新连接发送 boot 0/1；重连沿用既有流程。
+@@ -281,6 +325,7 @@ func (s *Server) openSession(c *tunnel.Conn, sid uint64, payload []byte) {
+ 		s.recoverCompletedCatchOnLogin(sess)
+ 	}
+ 	sess.startKeepalive()
++	s.emitOfcmSessionOpened(sess)
+ }
+ 
+ // byID 取会话。
+@@ -320,6 +365,13 @@ func (s *Server) CloseAll() {
+ 	}
+ }
+ 
++func sessionMetadataHash(metadata *tunnel.SessionMetadata) string {
++	if metadata == nil {
++		return ""
++	}
++	return metadata.ContentHash
++}
++
+ // useridFromToken 从四段 token 的第三段读取 userid；解析失败返回 0。
+ func useridFromToken(token string) int64 {
+ 	parts := splitToken(token)
+diff --git a/internal/gameserver/session.go b/internal/gameserver/session.go
+index 2c1e9a3..28b3e1c 100644
+--- a/internal/gameserver/session.go
++++ b/internal/gameserver/session.go
+@@ -27,6 +27,7 @@ type Session struct {
+ 	ID        uint64 // 网关分配的会话号
+ 	Token     string
+ 	Userid    int64
++	Metadata  *tunnel.SessionMetadata
+ 	Srv       *Server
+ 
+ 	tunnel *tunnel.Conn
+@@ -269,6 +270,7 @@ func (s *Session) Close(reason string) {
+ 		s.Srv.recallAllTripEquipment(s.pushCtx(), s.Userid)
+ 		s.log.Info("会话关闭", "reason", reason)
+ 		s.stopOnce.Do(func() { close(s.stopCh) })
++		s.Srv.emitOfcmSessionClosed(s)
+ 		s.Srv.removeSession(s)
+ 	}
+ }
+diff --git a/internal/gateway/login.go b/internal/gateway/login.go
+index 461c666..d48a287 100644
+--- a/internal/gateway/login.go
++++ b/internal/gateway/login.go
+@@ -50,18 +50,24 @@ const legacyLoginXMLTpl = `<?xml version="1.0" encoding="UTF-8"?>
+ 
+ // LoginServer HTTPS 登录服务：任何路径都返回 <logon> XML（客户端打 /login.php 或 /steam.php）。
+ type LoginServer struct {
+-	cfg       config.Gateway
+-	store     Store
+-	log       *slog.Logger
+-	handler   http.Handler
+-	srv       *http.Server
+-	ln        net.Listener
+-	compatSrv *http.Server
+-	compatLn  net.Listener
+-	userid    int64 // 本进程内递增序号，共享序号不可用时使用
++	cfg           config.Gateway
++	store         Store
++	log           *slog.Logger
++	httpExtension HTTPExtension
++	handler       http.Handler
++	srv           *http.Server
++	ln            net.Listener
++	compatSrv     *http.Server
++	compatLn      net.Listener
++	userid        int64 // 本进程内递增序号，共享序号不可用时使用
+ }
+ 
+ // NewLoginServer 构建登录服务（含观测指标注册）。
++// SetHTTPExtension attaches an optional overlay HTTP handler.
++func (s *LoginServer) SetHTTPExtension(extension HTTPExtension) {
++	s.httpExtension = extension
++}
++
+ func NewLoginServer(cfg config.Gateway, store Store, log *slog.Logger, obs *metrics.Server) (*LoginServer, error) {
+ 	s := &LoginServer{cfg: cfg, store: store, log: log}
+ 	cert, err := tls.LoadX509KeyPair(cfg.CertFile, cfg.KeyFile)
+@@ -172,6 +178,9 @@ func (s *LoginServer) Shutdown(ctx context.Context) error {
+ }
+ 
+ func (s *LoginServer) handleLogin(w http.ResponseWriter, r *http.Request) {
++	if s.httpExtension != nil && s.httpExtension.HandleHTTP(w, r) {
++		return
++	}
+ 	loginRequests.Inc()
+ 	_ = r.Body.Close()
+ 	// 客户端登录不发送账号凭据；本机固定 userid，其他来源 IP 分配独立 userid，
+@@ -212,8 +221,15 @@ func (s *LoginServer) handleLogin(w http.ResponseWriter, r *http.Request) {
+ 			http.Error(w, "internal error", http.StatusInternalServerError)
+ 			return
+ 		}
+-		// HTTPS 作者通道继续使用 4 段 logintoken。
++		// HTTPS 作者通道继续使用 4 段 logintoken。OFCM 协商可能拿到其中任一 token，
++		// 因此两者都登记；realtime 原有的未登记 logintoken 兜底保持不变。
+ 		logintoken = NewLogintoken(userid)
++		if err := s.store.SaveToken(r.Context(), logintoken, info, ttl); err != nil {
++			loginErrors.Inc()
++			s.log.Error("保存登录 logintoken 失败", "err", err)
++			http.Error(w, "internal error", http.StatusInternalServerError)
++			return
++		}
+ 		xml = fmt.Sprintf(loginXMLTpl,
+ 			s.cfg.AdvertiseHost, s.cfg.AdvertisePort,
+ 			s.cfg.Region, s.cfg.ServerName, userid,
+diff --git a/internal/gateway/realtime.go b/internal/gateway/realtime.go
+index 3011d2b..a775cbf 100644
+--- a/internal/gateway/realtime.go
++++ b/internal/gateway/realtime.go
+@@ -16,6 +16,7 @@ import (
+ 	"rf4server/internal/config"
+ 	"rf4server/internal/metrics"
+ 	"rf4server/internal/proto"
++	"rf4server/internal/tunnel"
+ )
+ 
+ // realtime 指标。
+@@ -51,14 +52,15 @@ func obsRegistry(obs *metrics.Server) *prometheus.Registry {
+ 
+ // RealtimeServer TCP :9341 realtime 接入服务。
+ type RealtimeServer struct {
+-	cfg    config.Gateway
+-	store  Store
+-	log    *slog.Logger
+-	tm     *TunnelManager
+-	ln     net.Listener
+-	sem    chan struct{}
+-	sids   sync.Map // sid -> *clientSession
+-	sidSeq atomic.Uint64
++	cfg       config.Gateway
++	store     Store
++	log       *slog.Logger
++	tm        *TunnelManager
++	admission AdmissionHook
++	ln        net.Listener
++	sem       chan struct{}
++	sids      sync.Map // sid -> *clientSession
++	sidSeq    atomic.Uint64
+ 	// writers 只跟踪写者 goroutine。Close 必须等它归零，否则 main 里的
+ 	// db.Close() 会先于 handoff 落库，承接状态直接丢失。这里刻意不跟踪
+ 	// 整个会话 goroutine：会话收尾还要走隧道 sendClose，而 getConn 持全局
+@@ -85,6 +87,11 @@ type RealtimeServer struct {
+ 	tokenSlots [tokenSlotCount]sync.Mutex
+ }
+ 
++// SetAdmissionHook attaches an optional overlay-owned session admission policy.
++func (s *RealtimeServer) SetAdmissionHook(hook AdmissionHook) {
++	s.admission = hook
++}
++
+ // tokenSlotCount 是所有权临界区的条纹数。取足够大的 2 的幂，让 hash 分布均匀。
+ const tokenSlotCount = 64
+ 
+@@ -264,6 +271,17 @@ func (s *RealtimeServer) handleConn(nc net.Conn) {
+ 		info = TokenInfo{Userid: uid, IssuedAt: time.Now().Unix()}
+ 		log.Warn("token 未登记，按解析 uid 放行", "uid", uid, "reconnect", reconnect)
+ 	}
++	var sessionMetadata *tunnel.SessionMetadata
++	if s.admission != nil {
++		metadata, reason, ok := s.admission.Admit(context.Background(), info.Userid, reconnect)
++		if !ok {
++			rtAuthFailures.Inc()
++			log.Warn("会话扩展准入拒绝", "reason", reason, "reconnect", reconnect)
++			return
++		}
++		sessionMetadata = metadata
++	}
++
+ 	log = log.With("userid", info.Userid)
+ 	log.Info("认证通过",
+ 		"token_len", len(token), "reconnect", reconnect)
+@@ -372,7 +390,7 @@ func (s *RealtimeServer) handleConn(nc net.Conn) {
+ 	defer s.sids.Delete(sess.id)
+ 
+ 	// 通知主服开新会话
+-	if err := s.tm.sendOpen(sess.id, token, sess.userid, reconnect, remoteIP(remote)); err != nil {
++	if err := s.tm.sendOpen(sess.id, token, sess.userid, reconnect, remoteIP(remote), sessionMetadata); err != nil {
+ 		log.Error("隧道 OPEN 失败，断开客户端", "err", err)
+ 		return
+ 	}
+diff --git a/internal/gateway/store.go b/internal/gateway/store.go
+index db2c772..1576980 100644
+--- a/internal/gateway/store.go
++++ b/internal/gateway/store.go
+@@ -42,7 +42,6 @@ type Store interface {
+ 	SaveHandoff(ctx context.Context, token string, h Handoff, ttl time.Duration) error
+ 	LoadHandoff(ctx context.Context, token string) (*Handoff, error)
+ 	DeleteHandoff(ctx context.Context, token string) error
+-	// NextUserid 全局自增玩家 id（登录签发用）。
+ 	NextUserid(ctx context.Context) (int64, error)
+ }
+ 
+diff --git a/internal/gateway/tunnelclient.go b/internal/gateway/tunnelclient.go
+index b58be51..e362fb8 100644
+--- a/internal/gateway/tunnelclient.go
++++ b/internal/gateway/tunnelclient.go
+@@ -1,6 +1,7 @@
+ package gateway
+ 
+ import (
++	"context"
+ 	"encoding/json"
+ 	"errors"
+ 	"log/slog"
+@@ -50,7 +51,11 @@ type TunnelManager struct {
+ 	// 但别人已经换上新连接」。只看 m.conn 指针不够：send() 写失败时会先把
+ 	// m.conn 清成 nil 再关连接，此时读循环看到 nil 既可能是「没有新连接」，
+ 	// 也可能是「新连接刚被别处换走」，两种情形处理方式相反。
+-	gen uint64
++	gen       uint64
++	rpcMu     sync.Mutex
++	eventMu   sync.RWMutex
++	eventSink func(tunnel.ServerEvent)
++	rpcCalls  map[string]chan tunnel.RPCResponse
+ }
+ 
+ // errTunnelClosed 表示隧道管理器已关闭，不再拨号。
+@@ -60,12 +65,22 @@ var errTunnelClosed = errors.New("隧道已关闭")
+ func NewTunnelManager(addr, psk string, log *slog.Logger, obs *metrics.Server, onState func(up bool)) *TunnelManager {
+ 	initTunnelMetrics(obsRegistry(obs))
+ 	tlUp.Set(0)
+-	return &TunnelManager{addr: addr, psk: psk, log: log, onState: onState}
++	return &TunnelManager{
++		addr: addr, psk: psk, log: log, onState: onState,
++		rpcCalls: map[string]chan tunnel.RPCResponse{},
++	}
+ }
+ 
+ // SetGateway 绑定 realtime 服务（收下行记录时派发）。
+ func (m *TunnelManager) SetGateway(gw *RealtimeServer) { m.gw = gw }
+ 
++// SetServerEventSink receives overlay-neutral events pushed by gameserver.
++func (m *TunnelManager) SetServerEventSink(sink func(tunnel.ServerEvent)) {
++	m.eventMu.Lock()
++	m.eventSink = sink
++	m.eventMu.Unlock()
++}
++
+ // getConn 取当前隧道连接；不在则拨号（含退避）。
+ //
+ // 退避 sleep 与拨号都在 dialMu 里，绝不在 mu 里做：mu 还保护 Close 与
+@@ -218,15 +233,86 @@ func (m *TunnelManager) readLoop(c *tunnel.Conn, gen uint64) {
+ 			}
+ 		case tunnel.TypePing:
+ 			_ = c.WriteRecord(tunnel.TypePong, 0, nil)
+-		case tunnel.TypeOpen, tunnel.TypePong:
+-			// 网关不收 OPEN；PONG 忽略
++		case tunnel.TypeRPCResponse:
++			var response tunnel.RPCResponse
++			if json.Unmarshal(payload, &response) == nil {
++				m.rpcMu.Lock()
++				channel := m.rpcCalls[response.ID]
++				delete(m.rpcCalls, response.ID)
++				m.rpcMu.Unlock()
++				if channel != nil {
++					channel <- response
++				}
++			}
++		case tunnel.TypeServerEvent:
++			m.dispatchServerEvent(payload)
++		case tunnel.TypeOpen, tunnel.TypePong, tunnel.TypeRPCRequest:
++			// 网关不处理 server-originated OPEN/RPC request。
++		}
++	}
++}
++
++func (m *TunnelManager) dispatchServerEvent(payload []byte) {
++	var event tunnel.ServerEvent
++	if err := json.Unmarshal(payload, &event); err != nil {
++		m.log.Warn("忽略无法解析的 gameserver 事件", "err", err)
++		return
++	}
++	if event.UserID <= 0 || event.Event == "" {
++		m.log.Warn("忽略字段不完整的 gameserver 事件", "userId", event.UserID, "event", event.Event)
++		return
++	}
++	m.eventMu.RLock()
++	sink := m.eventSink
++	m.eventMu.RUnlock()
++	if sink == nil {
++		return
++	}
++	defer func() {
++		if recovered := recover(); recovered != nil {
++			m.log.Error("gameserver 事件 sink panic", "err", recovered)
+ 		}
++	}()
++	sink(event)
++}
++
++// RequestRPC sends an overlay-neutral RPC request to gameserver and waits for
++// the matching response over the existing authenticated tunnel.
++func (m *TunnelManager) RequestRPC(ctx context.Context, request tunnel.RPCRequest) (tunnel.RPCResponse, error) {
++	channel := make(chan tunnel.RPCResponse, 1)
++	m.rpcMu.Lock()
++	m.rpcCalls[request.ID] = channel
++	m.rpcMu.Unlock()
++	defer func() {
++		m.rpcMu.Lock()
++		delete(m.rpcCalls, request.ID)
++		m.rpcMu.Unlock()
++	}()
++
++	payload, err := json.Marshal(request)
++	if err != nil {
++		return tunnel.RPCResponse{}, err
++	}
++	conn, err := m.getConn()
++	if err != nil {
++		return tunnel.RPCResponse{}, err
++	}
++	if err := conn.WriteRecord(tunnel.TypeRPCRequest, 0, payload); err != nil {
++		return tunnel.RPCResponse{}, err
++	}
++	select {
++	case response := <-channel:
++		return response, nil
++	case <-conn.Done():
++		return tunnel.RPCResponse{}, tunnel.ErrClosed
++	case <-ctx.Done():
++		return tunnel.RPCResponse{}, ctx.Err()
+ 	}
+ }
+ 
+ // sendOpen 发送 OPEN。
+-func (m *TunnelManager) sendOpen(sid uint64, token string, userid int64, reconnect bool, clientIP string) error {
+-	op := tunnel.OpenPayload{Token: token, Userid: userid, Reconnect: reconnect, ClientIP: clientIP}
++func (m *TunnelManager) sendOpen(sid uint64, token string, userid int64, reconnect bool, clientIP string, metadata *tunnel.SessionMetadata) error {
++	op := tunnel.OpenPayload{Token: token, Userid: userid, Reconnect: reconnect, ClientIP: clientIP, Metadata: metadata}
+ 	b, err := json.Marshal(op)
+ 	if err != nil {
+ 		return err
+diff --git a/internal/store/repos.go b/internal/store/repos.go
+index 20399d5..a230cd3 100644
+--- a/internal/store/repos.go
++++ b/internal/store/repos.go
+@@ -93,21 +93,24 @@ func nullIfEmpty(s string) interface{} {
+ 
+ // Item 背包物品实例（item 表行；fields_json 保真重建报文）。
+ type Item struct {
+-	GUID        string
+-	UID         int64
+-	ItemID      string
+-	NumericID   int64
+-	WireClass   string
+-	TypeID      int64
+-	Container   string
+-	Slot        int64
+-	RigGUID     string
+-	Qty         int64
+-	BuyPrice    int64
+-	FieldsJSON  string
+-	Durability  float64
+-	Workmanship float64
+-	CreatedTS   float64
++	// OfcmContentHash is an in-memory provenance marker. It is persisted in the
++	// OFCM origin side table, never in the upstream item table.
++	OfcmContentHash string
++	GUID            string
++	UID             int64
++	ItemID          string
++	NumericID       int64
++	WireClass       string
++	TypeID          int64
++	Container       string
++	Slot            int64
++	RigGUID         string
++	Qty             int64
++	BuyPrice        int64
++	FieldsJSON      string
++	Durability      float64
++	Workmanship     float64
++	CreatedTS       float64
+ }
+ 
+ // itemCols 物品查询的公共列清单（Scan 顺序）。
+diff --git a/internal/store/repos2.go b/internal/store/repos2.go
+index 6438aa1..31119ea 100644
+--- a/internal/store/repos2.go
++++ b/internal/store/repos2.go
+@@ -407,13 +407,23 @@ func (d *DB) PlaceAccessInsert(ctx context.Context, uid int64, place, kind strin
+ 
+ // InsertItem 新增物品行。
+ func (d *DB) InsertItem(ctx context.Context, it *Item) error {
+-	_, err := d.SQL.ExecContext(ctx, `
++	tx, err := d.SQL.BeginTx(ctx, nil)
++	if err != nil {
++		return err
++	}
++	defer tx.Rollback()
++	if _, err := tx.ExecContext(ctx, `
+ 		INSERT INTO item(guid, uid, item_id, numeric_id, wire_class, type_id, container, slot,
+ 		                 rig_guid, qty, buy_price, fields_json, created_ts, durability, workmanship)
+ 		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+ 		it.GUID, it.UID, nullIfEmpty(it.ItemID), it.NumericID, it.WireClass, it.TypeID, it.Container, it.Slot,
+-		nullIfEmpty(it.RigGUID), it.Qty, it.BuyPrice, it.FieldsJSON, it.CreatedTS, it.Durability, it.Workmanship)
+-	return err
++		nullIfEmpty(it.RigGUID), it.Qty, it.BuyPrice, it.FieldsJSON, it.CreatedTS, it.Durability, it.Workmanship); err != nil {
++		return err
++	}
++	if err := RecordOfcmItemOriginTx(ctx, tx, it.GUID, it.OfcmContentHash, it.ItemID); err != nil {
++		return err
++	}
++	return tx.Commit()
+ }
+ 
+ // UpdateItemWire 改写实例的 wire 类、类型号、字段快照和数量。
+@@ -493,12 +503,13 @@ func placeholders(prefix string, vals []string, suffix string) (string, []interf
+ 
+ // ItemDef 物品定义行。
+ type ItemDef struct {
+-	NumericID int64
+-	ItemID    string
+-	Category  int64
+-	Kind      string
+-	Brand     string
+-	AttrsJSON string
++	NumericID   int64
++	ItemID      string
++	Category    int64
++	Kind        string
++	Brand       string
++	AttrsJSON   string
++	ContentHash string
+ }
+ 
+ // GetItemDef 按 numeric_id 取定义。
+@@ -509,6 +520,9 @@ func (d *DB) GetItemDef(ctx context.Context, numericID int64) (*ItemDef, error)
+ 		FROM item_def WHERE numeric_id=?`, numericID)
+ 	def := &ItemDef{}
+ 	if err := row.Scan(&def.NumericID, &def.ItemID, &def.Category, &def.Kind, &def.Brand, &def.AttrsJSON); err != nil {
++		if err == sql.ErrNoRows {
++			return d.getOfcmItemDefByNumericID(ctx, ItemOwnerFromContext(ctx), numericID)
++		}
+ 		return nil, err
+ 	}
+ 	return def, nil
+@@ -547,6 +561,47 @@ func (d *DB) ItemDefCategories(ctx context.Context, numericIDs []int64) (map[int
+ 			}
+ 		}
+ 		rows.Close()
++
++		// OFCM 定义只从当前玩家绑定的内容包解析；没有绑定的玩家完全走原版路径。
++		owner := ItemOwnerFromContext(ctx)
++		if owner <= 0 {
++			continue
++		}
++		missing := make([]any, 0, len(part))
++		for _, id := range part {
++			if _, ok := out[id]; !ok {
++				missing = append(missing, id)
++			}
++		}
++		if len(missing) > 0 {
++			fmarks := make([]string, len(missing))
++			for i := range missing {
++				fmarks[i] = "?"
++			}
++			args := make([]any, 0, len(missing)+2)
++			args = append(args, owner, float64(time.Now().Unix()))
++			args = append(args, missing...)
++			frows, ferr := d.SQL.QueryContext(ctx,
++				`SELECT n.numeric_id, d.category
++				   FROM ofcm_player_item_numeric n
++				   JOIN gw_ofcm_binding b ON b.userid=n.userid AND b.content_hash=n.content_hash
++				   JOIN ofcm_item_definition d ON d.content_hash=n.content_hash AND d.item_id=n.item_id
++				  WHERE n.userid=? AND b.accepted=1 AND b.expires_at>=?
++				    AND n.numeric_id IN (`+strings.Join(fmarks, ",")+`)`, args...)
++			if ferr != nil {
++				if isMissingOfcmTable(ferr) {
++					continue
++				}
++				return nil, ferr
++			}
++			for frows.Next() {
++				var id, cat int64
++				if err := frows.Scan(&id, &cat); err == nil {
++					out[id] = cat
++				}
++			}
++			frows.Close()
++		}
+ 	}
+ 	return out, nil
+ }
+@@ -559,6 +614,9 @@ func (d *DB) GetItemDefByItemID(ctx context.Context, itemID string) (*ItemDef, e
+ 		FROM item_def WHERE item_id=?`, itemID)
+ 	def := &ItemDef{}
+ 	if err := row.Scan(&def.NumericID, &def.ItemID, &def.Category, &def.Kind, &def.Brand, &def.AttrsJSON); err != nil {
++		if err == sql.ErrNoRows {
++			return d.getOfcmItemDefByItemID(ctx, ItemOwnerFromContext(ctx), itemID)
++		}
+ 		return nil, err
+ 	}
+ 	return def, nil
+@@ -585,7 +643,36 @@ func (d *DB) ListItemDefsByCategory(ctx context.Context, category int64) ([]*Ite
+ 		}
+ 		out = append(out, def)
+ 	}
+-	return out, rows.Err()
++	if err := rows.Err(); err != nil {
++		return nil, err
++	}
++	owner := ItemOwnerFromContext(ctx)
++	if owner <= 0 {
++		return out, nil
++	}
++	ofcmRows, err := d.SQL.QueryContext(ctx, `
++		SELECT n.numeric_id, d.item_id, d.category, d.kind, d.brand, d.attrs_json, d.content_hash
++		  FROM ofcm_player_item_numeric n
++		  JOIN gw_ofcm_binding b ON b.userid=n.userid AND b.content_hash=n.content_hash
++		  JOIN ofcm_item_definition d ON d.content_hash=n.content_hash AND d.item_id=n.item_id
++		 WHERE n.userid=? AND d.category=? AND b.accepted=1 AND b.expires_at>=?
++		 ORDER BY n.numeric_id`, owner, category, float64(time.Now().Unix()))
++	if err != nil {
++		if isMissingOfcmTable(err) {
++			return out, nil
++		}
++		return nil, err
++	}
++	defer ofcmRows.Close()
++	for ofcmRows.Next() {
++		def := &ItemDef{}
++		if err := ofcmRows.Scan(&def.NumericID, &def.ItemID, &def.Category, &def.Kind,
++			&def.Brand, &def.AttrsJSON, &def.ContentHash); err != nil {
++			return nil, err
++		}
++		out = append(out, def)
++	}
++	return out, ofcmRows.Err()
+ }
+ 
+ // GetItemByGUID 取单个物品行。
+diff --git a/internal/store/repos_integrity.go b/internal/store/repos_integrity.go
+index c4bcfd4..3d74ae6 100644
+--- a/internal/store/repos_integrity.go
++++ b/internal/store/repos_integrity.go
+@@ -4,6 +4,7 @@ import (
+ 	"context"
+ 	"fmt"
+ 	"sort"
++	"strings"
+ )
+ 
+ // StaticTables 是运行时只读的静态资料表。seed 只允许替换这些表。
+@@ -34,7 +35,7 @@ var PlayerTables = []string{
+ 
+ // RuntimeTables 是运营/运行时/迁移元数据表，不属于静态资料或玩家存档。
+ var RuntimeTables = []string{
+-	"tunables", "admin_user", "audit_log", "gift_pack", "gw_token", "gw_handoff",
++	"tunables", "admin_user", "audit_log", "gift_pack", "gw_token", "gw_handoff", "gw_ofcm_binding", "ofcm_content_pack", "ofcm_item_definition", "ofcm_player_item_numeric", "ofcm_item_origin",
+ 	"kv", "admin_queue", "achievement_def", "static_dataset_meta", "schema_migrations",
+ 	"request_receipts", "market_offer", "shop_item_override",
+ 	"fish_weight_override", "fish_weight_base", "fish_bite_setting", "fish_grade_lines", "skill_link",
+@@ -96,7 +97,7 @@ func ValidateTableOwnership(ctx context.Context, db *DB) error {
+ 	}
+ 	missing := make([]string, 0)
+ 	for name := range want {
+-		if !have[name] {
++		if !have[name] && !isOptionalOfcmTable(name) {
+ 			missing = append(missing, name)
+ 		}
+ 	}
+@@ -187,3 +188,7 @@ func (d *DB) SeedStarterBundle(ctx context.Context, uid int64, items []*Item, sh
+ 	committed = true
+ 	return true, nil
+ }
++
++func isOptionalOfcmTable(name string) bool {
++	return strings.HasPrefix(name, "ofcm_") || name == "gw_ofcm_binding"
++}
+diff --git a/internal/tunnel/tunnel.go b/internal/tunnel/tunnel.go
+index 8b660ea..4847fbe 100644
+--- a/internal/tunnel/tunnel.go
++++ b/internal/tunnel/tunnel.go
+@@ -22,6 +22,7 @@ import (
+ 	"crypto/hmac"
+ 	"crypto/sha256"
+ 	"encoding/binary"
++	"encoding/json"
+ 	"errors"
+ 	"fmt"
+ 	"io"
+@@ -42,11 +43,14 @@ const (
+ type RecordType uint8
+ 
+ const (
+-	TypeOpen  RecordType = 0x01
+-	TypeData  RecordType = 0x02
+-	TypeClose RecordType = 0x03
+-	TypePing  RecordType = 0x04
+-	TypePong  RecordType = 0x05
++	TypeOpen        RecordType = 0x01
++	TypeData        RecordType = 0x02
++	TypeClose       RecordType = 0x03
++	TypePing        RecordType = 0x04
++	TypePong        RecordType = 0x05
++	TypeRPCRequest  RecordType = 0x06
++	TypeRPCResponse RecordType = 0x07
++	TypeServerEvent RecordType = 0x08
+ )
+ 
+ func (t RecordType) String() string {
+@@ -61,16 +65,49 @@ func (t RecordType) String() string {
+ 		return "PING"
+ 	case TypePong:
+ 		return "PONG"
++	case TypeRPCRequest:
++		return "RPC_REQUEST"
++	case TypeRPCResponse:
++		return "RPC_RESPONSE"
++	case TypeServerEvent:
++		return "SERVER_EVENT"
+ 	}
+ 	return fmt.Sprintf("0x%02x", uint8(t))
+ }
+ 
++// RPCRequest and RPCResponse are overlay-neutral internal tunnel messages.
++type RPCRequest struct {
++	ID      string          `json:"id"`
++	UserID  int64           `json:"userId"`
++	ModID   string          `json:"modId"`
++	Method  string          `json:"method"`
++	Payload json.RawMessage `json:"payload,omitempty"`
++}
++
++type RPCResponse struct {
++	ID     string          `json:"id"`
++	OK     bool            `json:"ok"`
++	Result json.RawMessage `json:"result,omitempty"`
++	Error  string          `json:"error,omitempty"`
++}
++
++// ServerEvent carries an overlay-neutral push event from gameserver to gateway.
++type ServerEvent struct {
++	EventID    string          `json:"eventId,omitempty"`
++	UserID     int64           `json:"userId"`
++	ModID      string          `json:"modId,omitempty"`
++	Event      string          `json:"event"`
++	Payload    json.RawMessage `json:"payload,omitempty"`
++	ServerTime int64           `json:"serverTime,omitempty"`
++}
++
+ // OpenPayload OPEN 记录的 payload。
+ type OpenPayload struct {
+-	Token     string `json:"token"`
+-	Userid    int64  `json:"userid"`
+-	Reconnect bool   `json:"reconnect"`
+-	ClientIP  string `json:"client_ip"`
++	Token     string           `json:"token"`
++	Userid    int64            `json:"userid"`
++	Reconnect bool             `json:"reconnect"`
++	ClientIP  string           `json:"client_ip"`
++	Metadata  *SessionMetadata `json:"metadata,omitempty"`
+ }
+ 
+ var ErrClosed = errors.New("tunnel: connection closed")

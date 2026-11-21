@@ -1,0 +1,325 @@
+package ofcmgateway
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/json"
+	"io"
+	"io/fs"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"rf4server/internal/config"
+	"rf4server/internal/logging"
+	"rf4server/internal/ofcmmod"
+	"rf4server/internal/ofcmschema"
+	"rf4server/internal/ofcmsigning"
+	"rf4server/internal/store"
+)
+
+type adminInstallTestResponse struct {
+	StatusCode int
+	Body       []byte
+}
+
+func TestAdminModInstallUploadsValidatedPackage(t *testing.T) {
+	modsDir := t.TempDir()
+	handler := newAdminInstallTestHandler(t, modsDir)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !handler.HandleHTTP(w, r) {
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	archive := buildOfcmTestZip(t, "community.upload.test", false)
+	response := uploadOfcmTestZip(t, server.Client(), server.URL, archive, false)
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("status=%d body=%s", response.StatusCode, response.Body)
+	}
+	var installed adminInstallResponse
+	if err := json.Unmarshal(response.Body, &installed); err != nil {
+		t.Fatal(err)
+	}
+	if !installed.OK || installed.ModID != "community.upload.test" || installed.SHA256 == "" {
+		t.Fatalf("installed=%+v", installed)
+	}
+	manifestPath := filepath.Join(modsDir, installed.ModID, "mod.json")
+	if _, err := os.Stat(manifestPath); err != nil {
+		t.Fatalf("installed manifest missing: %v", err)
+	}
+
+	conflict := uploadOfcmTestZip(t, server.Client(), server.URL, archive, false)
+	if conflict.StatusCode != http.StatusConflict {
+		t.Fatalf("conflict status=%d body=%s", conflict.StatusCode, conflict.Body)
+	}
+	overwritten := uploadOfcmTestZip(t, server.Client(), server.URL, archive, true)
+	if overwritten.StatusCode != http.StatusOK {
+		t.Fatalf("overwrite status=%d body=%s", overwritten.StatusCode, overwritten.Body)
+	}
+
+	uninstall, err := server.Client().Post(
+		server.URL+"/ofcm/v1/admin/mods/community.upload.test/uninstall", "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uninstallBody, _ := io.ReadAll(uninstall.Body)
+	uninstall.Body.Close()
+	if uninstall.StatusCode != http.StatusOK {
+		t.Fatalf("uninstall status=%d body=%s", uninstall.StatusCode, uninstallBody)
+	}
+	if _, err := os.Stat(filepath.Join(modsDir, "community.upload.test")); !os.IsNotExist(err) {
+		t.Fatalf("uninstalled directory still visible: %v", err)
+	}
+	quarantined, err := filepath.Glob(filepath.Join(modsDir, ".ofcm-uninstalled", "*-community.upload.test"))
+	if err != nil || len(quarantined) != 1 {
+		t.Fatalf("quarantine=%v err=%v", quarantined, err)
+	}
+	scan, err := ofcmmod.Scan(modsDir, ofcmmod.ScanOptions{})
+	if err != nil || len(scan.Packages) != 0 {
+		t.Fatalf("quarantine must not be scanned as active Mod: packages=%v err=%v", scan, err)
+	}
+	var auditCount int
+	if err := handler.db.db.SQL.QueryRow(
+		`SELECT COUNT(*) FROM audit_log WHERE action='ofcm_mod_uninstall' AND target='community.upload.test'`).Scan(&auditCount); err != nil || auditCount != 1 {
+		t.Fatalf("audit=%d err=%v", auditCount, err)
+	}
+	if err := handler.db.db.SQL.QueryRow(
+		`SELECT COUNT(*) FROM audit_log WHERE action='ofcm_mod_install' AND target='community.upload.test'`).Scan(&auditCount); err != nil || auditCount < 1 {
+		t.Fatalf("install audit=%d err=%v", auditCount, err)
+	}
+
+	entryName := filepath.Base(quarantined[0])
+	restore, err := server.Client().Post(
+		server.URL+"/ofcm/v1/admin/quarantine/"+entryName+"/restore", "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restore.Body.Close()
+	if restore.StatusCode != http.StatusOK {
+		t.Fatalf("restore status=%d", restore.StatusCode)
+	}
+	if _, err := os.Stat(filepath.Join(modsDir, "community.upload.test", "mod.json")); err != nil {
+		t.Fatalf("restored mod missing: %v", err)
+	}
+
+	uninstall, err = server.Client().Post(
+		server.URL+"/ofcm/v1/admin/mods/community.upload.test/uninstall", "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uninstall.Body.Close()
+	if uninstall.StatusCode != http.StatusOK {
+		t.Fatalf("second uninstall status=%d", uninstall.StatusCode)
+	}
+	quarantined, err = filepath.Glob(filepath.Join(modsDir, ".ofcm-uninstalled", "*-community.upload.test"))
+	if err != nil || len(quarantined) != 1 {
+		t.Fatalf("second quarantine=%v err=%v", quarantined, err)
+	}
+	entryName = filepath.Base(quarantined[0])
+	request, _ := http.NewRequest(http.MethodDelete,
+		server.URL+"/ofcm/v1/admin/quarantine/"+entryName+"?confirm=purge", nil)
+	purge, err := server.Client().Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	purge.Body.Close()
+	if purge.StatusCode != http.StatusOK {
+		t.Fatalf("purge status=%d", purge.StatusCode)
+	}
+	if _, err := os.Stat(quarantined[0]); !os.IsNotExist(err) {
+		t.Fatalf("purged quarantine still exists: %v", err)
+	}
+}
+
+func TestAdminModInstallRequiresTrustedSignature(t *testing.T) {
+	modsDir := t.TempDir()
+	handler := newAdminInstallTestHandler(t, modsDir)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !handler.HandleHTTP(w, r) {
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trust := ofcmsigning.TrustStore{
+		Schema: ofcmsigning.SchemaVersion, RequireSignature: true,
+		Publishers: []ofcmsigning.TrustedPublisher{{
+			ID: "community.publisher",
+			Keys: []ofcmsigning.TrustedKey{{
+				ID: ofcmsigning.KeyID(publicKey), PublicKey: ofcmsigning.PublicKeyBase64(publicKey),
+			}},
+		}},
+	}
+	trustJSON, _ := json.Marshal(trust)
+	if err := os.WriteFile(filepath.Join(modsDir, ".ofcm-trust.json"), trustJSON, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	unsigned := uploadOfcmTestZip(t, server.Client(), server.URL, buildOfcmTestZip(t, "community.signature.test", false), false)
+	if unsigned.StatusCode != http.StatusBadRequest || !bytes.Contains(unsigned.Body, []byte("signature_required")) {
+		t.Fatalf("unsigned status=%d body=%s", unsigned.StatusCode, unsigned.Body)
+	}
+	modDir := filepath.Join(t.TempDir(), "signed-package")
+	if err := os.MkdirAll(filepath.Join(modDir, "server"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest := `{"id":"community.signature.test","name":"Signed Test","version":"1.0.0","apiVersion":"0.8.0","gameVersion":"*","server":{"enabled":true,"runtime":"none","protocol":"ofcm.mod.v1","contentFiles":["server/content.json"]}}`
+	if err := os.WriteFile(filepath.Join(modDir, "mod.json"), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(modDir, "server", "content.json"), []byte(`{"content":[]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ofcmsigning.SignDirectory(modDir, "community.publisher", privateKey); err != nil {
+		t.Fatal(err)
+	}
+	signed := uploadOfcmTestZip(t, server.Client(), server.URL, zipDirectory(t, modDir), false)
+	if signed.StatusCode != http.StatusOK {
+		t.Fatalf("signed status=%d body=%s", signed.StatusCode, signed.Body)
+	}
+	var response adminInstallResponse
+	if err := json.Unmarshal(signed.Body, &response); err != nil {
+		t.Fatal(err)
+	}
+	if response.SignatureState != "signed-valid" || response.PublisherID != "community.publisher" {
+		t.Fatalf("response=%+v", response)
+	}
+}
+
+func TestAdminModInstallRejectsZipSlip(t *testing.T) {
+	modsDir := t.TempDir()
+	handler := newAdminInstallTestHandler(t, modsDir)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !handler.HandleHTTP(w, r) {
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	archive := buildOfcmTestZip(t, "community.upload.slip", true)
+	response := uploadOfcmTestZip(t, server.Client(), server.URL, archive, false)
+	if response.StatusCode != http.StatusBadRequest {
+		t.Fatalf("status=%d body=%s", response.StatusCode, response.Body)
+	}
+	if _, err := os.Stat(filepath.Join(modsDir, "escape.txt")); !os.IsNotExist(err) {
+		t.Fatalf("zip slip escaped installation root: %v", err)
+	}
+}
+
+func newAdminInstallTestHandler(t *testing.T, modsDir string) *Handler {
+	t.Helper()
+	db, err := store.Open(filepath.Join(t.TempDir(), "admin-install.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := db.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := ofcmschema.Apply(context.Background(), db.SQL); err != nil {
+		t.Fatal(err)
+	}
+	handler, err := New(config.OFCM{Enabled: true, ModsDirectory: modsDir}, NewPersistence(db), fakeTokenStore{}, logging.Discard())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return handler
+}
+
+func buildOfcmTestZip(t *testing.T, modID string, zipSlip bool) []byte {
+	t.Helper()
+	var buffer bytes.Buffer
+	writer := zip.NewWriter(&buffer)
+	manifest := `{"id":"` + modID + `","name":"Upload Test","version":"1.0.0","apiVersion":"0.8.0","gameVersion":"*","server":{"enabled":true,"runtime":"none","protocol":"ofcm.mod.v1","contentFiles":["server/content.json"]}}`
+	writeZipFile(t, writer, "package/mod.json", manifest)
+	writeZipFile(t, writer, "package/server/content.json", `{"content":[]}`)
+	if zipSlip {
+		writeZipFile(t, writer, "../escape.txt", "escaped")
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buffer.Bytes()
+}
+
+func writeZipFile(t *testing.T, writer *zip.Writer, name, content string) {
+	t.Helper()
+	entry, err := writer.Create(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := entry.Write([]byte(content)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func zipDirectory(t *testing.T, root string) []byte {
+	t.Helper()
+	var buffer bytes.Buffer
+	writer := zip.NewWriter(&buffer)
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		relative, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		writeZipFile(t, writer, "package/"+filepath.ToSlash(relative), string(data))
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buffer.Bytes()
+}
+
+func uploadOfcmTestZip(t *testing.T, client *http.Client, baseURL string, archive []byte, overwrite bool) adminInstallTestResponse {
+	t.Helper()
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	part, err := writer.CreateFormFile("package", "mod.zip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := part.Write(archive); err != nil {
+		t.Fatal(err)
+	}
+	if overwrite {
+		_ = writer.WriteField("overwrite", "1")
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	request, _ := http.NewRequest(http.MethodPost, baseURL+"/ofcm/v1/admin/mods/install", bytes.NewReader(body.Bytes()))
+	request.Header.Set("Content-Type", writer.FormDataContentType())
+	response, err := client.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	data, _ := io.ReadAll(response.Body)
+	return adminInstallTestResponse{StatusCode: response.StatusCode, Body: data}
+}

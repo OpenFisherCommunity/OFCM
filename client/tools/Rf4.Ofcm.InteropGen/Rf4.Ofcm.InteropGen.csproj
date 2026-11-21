@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>Rf4.Ofcm.InteropGen</AssemblyName>
+    <BepInExCore Condition="'$(BepInExCore)' == ''">$(MSBuildProjectDirectory)\..\..\.deps\bepinex-be793\extracted\BepInEx\core</BepInExCore>
+    <BepInExDotnet Condition="'$(BepInExDotnet)' == ''">$(MSBuildProjectDirectory)\..\..\.deps\bepinex-be793\extracted\dotnet</BepInExDotnet>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Cpp2IL.Core"><HintPath>$(BepInExCore)\Cpp2IL.Core.dll</HintPath></Reference>
+    <Reference Include="LibCpp2IL"><HintPath>$(BepInExCore)\LibCpp2IL.dll</HintPath></Reference>
+    <Reference Include="AssetRipper.Primitives"><HintPath>$(BepInExCore)\AssetRipper.Primitives.dll</HintPath></Reference>
+    <Reference Include="Il2CppInterop.Generator"><HintPath>$(BepInExCore)\Il2CppInterop.Generator.dll</HintPath></Reference>
+    <Reference Include="Il2CppInterop.Common"><HintPath>$(BepInExCore)\Il2CppInterop.Common.dll</HintPath></Reference>
+    <Reference Include="AsmResolver"><HintPath>$(BepInExCore)\AsmResolver.dll</HintPath></Reference>
+    <Reference Include="AsmResolver.DotNet"><HintPath>$(BepInExCore)\AsmResolver.DotNet.dll</HintPath></Reference>
+    <Reference Include="AsmResolver.PE"><HintPath>$(BepInExCore)\AsmResolver.PE.dll</HintPath></Reference>
+    <Reference Include="AsmResolver.PE.File"><HintPath>$(BepInExCore)\AsmResolver.PE.File.dll</HintPath></Reference>
+    <Reference Include="Microsoft.Extensions.Logging.Abstractions"><HintPath>$(BepInExDotnet)\Microsoft.Extensions.Logging.Abstractions.dll</HintPath></Reference>
+    <Reference Include="Microsoft.Extensions.Logging"><HintPath>$(BepInExDotnet)\Microsoft.Extensions.Logging.dll</HintPath></Reference>
+  </ItemGroup>
+  <Target Name="ValidateInteropGenReferences" BeforeTargets="ResolveReferences">
+    <Error Condition="!Exists('$(BepInExCore)\Il2CppInterop.Generator.dll')" Text="BepInEx core references not found. Run scripts\fetch-bepinex.ps1." />
+    <Error Condition="!Exists('$(BepInExDotnet)\Microsoft.Extensions.Logging.dll')" Text="BepInEx dotnet runtime references not found." />
+  </Target>
+</Project>

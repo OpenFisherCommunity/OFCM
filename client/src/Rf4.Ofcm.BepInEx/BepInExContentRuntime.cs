@@ -1,0 +1,888 @@
+using System.Collections;
+using System.Reflection;
+using BepInEx.Logging;
+using Il2CppInterop.Runtime;
+using Il2CppInterop.Runtime.InteropTypes;
+using Rf4.Ofcm.Api;
+using Rf4.Ofcm.Core;
+
+namespace Rf4.Ofcm.BepInEx;
+
+internal sealed class BepInExContentRuntime : IDisposable
+{
+    private const string ItemCatalogTypeName = "ggpihadkneh";
+    private const string ItemCatalogDictionaryField = "eionfooedch";
+    private const string ItemCatalogRebuildMethod = "nkjkfcopapo";
+    private const string BaseItemConfigType = "jjpjbijlcgl";
+    private static readonly object CatalogCaptureGate = new();
+    private static object? _capturedCatalogDictionary;
+
+    private readonly OfcmHost _host;
+    private readonly ManualLogSource _log;
+    private readonly Dictionary<string, string> _modDirectories;
+    private readonly BepInExAssetService _assetService;
+    private object? _catalogDictionary;
+    private int _catalogVersion = -1;
+    private int _bundleVersion = -1;
+    private DateTime _nextCatalogRetryUtc = DateTime.MinValue;
+    private DateTime _nextBundleRetryUtc = DateTime.MinValue;
+    private bool _catalogUnavailableLogged;
+    private bool _catalogBindingLogged;
+
+    internal Action<IReadOnlyDictionary<string, int>>? ItemBindingsReady { get; set; }
+    internal Action? ShowUiDemo { get; set; }
+    internal Func<string, string, int, Task<ModRpcResult>>? PurchaseRequested { get; set; }
+    internal Func<string, Task<ModRpcResult>>? ChatSendRequested { get; set; }
+
+    internal static void ObserveCatalogDictionary(object? dictionary)
+    {
+        if (dictionary is null)
+        {
+            return;
+        }
+
+        lock (CatalogCaptureGate)
+        {
+            _capturedCatalogDictionary = dictionary;
+        }
+    }
+
+    public BepInExContentRuntime(OfcmHost host, ManualLogSource log, BepInExAssetService assetService)
+    {
+        _host = host;
+        _log = log;
+        _assetService = assetService;
+        _modDirectories = new Dictionary<string, string>(host.ModDirectories, StringComparer.Ordinal);
+    }
+
+    public void Tick()
+    {
+        var itemVersion = _host.Content.Items.Count;
+        if ((itemVersion != _catalogVersion ||
+             !ReferenceEquals(_catalogDictionary, TryGetCatalogDictionary())) &&
+            DateTime.UtcNow >= _nextCatalogRetryUtc)
+        {
+            if (TryInjectItemCatalog())
+            {
+                _catalogVersion = itemVersion;
+                _nextCatalogRetryUtc = DateTime.MinValue;
+            }
+            else
+            {
+                _nextCatalogRetryUtc = DateTime.UtcNow.AddSeconds(2);
+            }
+        }
+
+        var assetCount = _host.Content.Assets.Count + _host.Content.Maps.Count;
+        if (assetCount != _bundleVersion && DateTime.UtcNow >= _nextBundleRetryUtc)
+        {
+            if (LoadContentBundles())
+            {
+                _bundleVersion = assetCount;
+                _nextBundleRetryUtc = DateTime.MinValue;
+            }
+            else
+            {
+                // Large bundles are hashed before loading. Retrying every frame would
+                // repeatedly block the Unity main thread after a bad package.
+                _nextBundleRetryUtc = DateTime.UtcNow.AddSeconds(15);
+            }
+        }
+    }
+
+    public string Describe()
+    {
+        var items = _host.Content.Items.Count;
+        var gears = _host.Content.Gears.Count;
+        var maps = _host.Content.Maps.Count;
+        var assets = _host.Content.Assets.Count;
+        return $"items={items}, gears={gears}, maps={maps}, assets={assets}";
+    }
+
+    public ChatCommandResult ExecuteOfcmCommand(ChatCommandContext context)
+    {
+        var topic = context.Arguments.Count > 0
+            ? context.Arguments[0].ToLowerInvariant()
+            : string.Empty;
+        return topic switch
+        {
+            "" => ChatCommandResult.HandledLocal(
+                $"OFCM: {Describe()}. Commands: !ofcm mods, items, maps, commands, ui, chat, buy."),
+            "items" => ChatCommandResult.HandledLocal(DescribeItems()),
+            "maps" => ChatCommandResult.HandledLocal(DescribeMaps()),
+            "mods" => ChatCommandResult.HandledLocal(DescribeMods()),
+            "commands" => ChatCommandResult.HandledLocal(DescribeCommands()),
+            "ui" => ShowUiDemoResult(),
+            "chat" => SendChatCommand(context.Arguments),
+            "buy" => SendBuyCommand(context.Arguments),
+            _ => ChatCommandResult.HandledLocal("Usage: !ofcm [mods|items|maps|commands|ui|chat|buy]")
+        };
+    }
+
+    private ChatCommandResult SendChatCommand(IReadOnlyList<string> arguments)
+    {
+        var message = string.Join(" ", arguments.Skip(1)).Trim();
+        if (message.Length == 0)
+        {
+            return ChatCommandResult.HandledLocal("Usage: !ofcm chat <message>");
+        }
+        if (ChatSendRequested is null)
+        {
+            return ChatCommandResult.HandledLocal("OFCM chat service is unavailable.");
+        }
+        _ = RunChatSendAsync(message);
+        return ChatCommandResult.HandledLocal("OFCM chat message queued.");
+    }
+
+    private async Task RunChatSendAsync(string message)
+    {
+        try
+        {
+            var result = await ChatSendRequested!(message);
+            if (!result.Ok)
+            {
+                _log.LogWarning($"OFCM chat send failed: {result.Error}");
+            }
+        }
+        catch (Exception exception)
+        {
+            _log.LogWarning($"OFCM chat send failed: {exception.Message}");
+        }
+    }
+
+    private ChatCommandResult SendBuyCommand(IReadOnlyList<string> arguments)
+    {
+        if (arguments.Count < 3)
+        {
+            return ChatCommandResult.HandledLocal("Usage: !ofcm buy <shopId> <itemId> [quantity]");
+        }
+        var quantity = 1;
+        if (arguments.Count >= 4 && (!int.TryParse(arguments[3], out quantity) || quantity <= 0 || quantity > 99))
+        {
+            return ChatCommandResult.HandledLocal("Quantity must be 1..99.");
+        }
+        if (PurchaseRequested is null)
+        {
+            return ChatCommandResult.HandledLocal("OFCM purchase service is unavailable.");
+        }
+        _ = RunPurchaseAsync(arguments[1], arguments[2], quantity);
+        return ChatCommandResult.HandledLocal("OFCM purchase request queued.");
+    }
+
+    private async Task RunPurchaseAsync(string shopId, string itemId, int quantity)
+    {
+        try
+        {
+            var result = await PurchaseRequested!(shopId, itemId, quantity);
+            if (!result.Ok)
+            {
+                _log.LogWarning($"OFCM purchase failed: {result.Error}");
+            }
+        }
+        catch (Exception exception)
+        {
+            _log.LogWarning($"OFCM purchase failed: {exception.Message}");
+        }
+    }
+
+    private string DescribeMods()
+    {
+        var manifest = _host.CreateContentManifest();
+        if (manifest.Mods.Count == 0)
+        {
+            return "No OFCM mods loaded.";
+        }
+        return string.Join("; ", manifest.Mods.Select(mod =>
+            $"{mod.Id} {mod.Version} [sides={string.Join(",", mod.Sides)}]"));
+    }
+
+    private ChatCommandResult ShowUiDemoResult()
+    {
+        if (ShowUiDemo is null)
+        {
+            return ChatCommandResult.HandledLocal("OFCM default UI is disabled.");
+        }
+        ShowUiDemo();
+        return ChatCommandResult.HandledLocal("OFCM UI demo shown.");
+    }
+
+    public ChatCommandResult ExecuteMapCommand(ChatCommandContext context)
+    {
+        if (context.Arguments.Count == 0)
+        {
+            return ChatCommandResult.HandledLocal("Usage: !map <map-id-or-key>");
+        }
+
+        var query = context.Arguments[0];
+        var map = _host.Content.Maps.FirstOrDefault(candidate =>
+            string.Equals(candidate.Id, query, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(candidate.MapKey, query, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(candidate.SceneName, query, StringComparison.OrdinalIgnoreCase));
+        if (map is null)
+        {
+            return ChatCommandResult.HandledLocal($"Map not found: {query}");
+        }
+
+        if (!string.IsNullOrWhiteSpace(map.AssetBundleFile))
+        {
+            LoadContentBundles();
+        }
+
+        if (!TryLoadUnityScene(map.SceneName))
+        {
+            return ChatCommandResult.HandledLocal($"Failed to load map scene: {map.SceneName}");
+        }
+
+        return ChatCommandResult.HandledLocal($"Loading map: {map.DisplayName} ({map.SceneName})");
+    }
+
+    public void Dispose()
+    {
+        // Unity asset bundles live for the process lifetime unless explicitly unloaded.
+    }
+
+    private bool TryInjectItemCatalog()
+    {
+        var items = _host.Content.Items;
+        if (items.Count == 0)
+        {
+            return false;
+        }
+
+        try
+        {
+            var catalogType = FindType(ItemCatalogTypeName);
+            var dictionary = TryGetCatalogDictionary();
+            if (catalogType is null || dictionary is null)
+            {
+                if (!_catalogUnavailableLogged)
+                {
+                    _catalogUnavailableLogged = true;
+                    _log.LogInfo(
+                        $"OFCM item catalog not ready yet: type={catalogType?.FullName ?? "null"}, " +
+                        $"dictionary={dictionary?.GetType().FullName ?? "null"}.");
+                }
+
+                return false;
+            }
+
+            var rebuild = catalogType.GetMethod(
+                ItemCatalogRebuildMethod,
+                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+            if (rebuild is null || rebuild.GetParameters().Length != 1)
+            {
+                _log.LogWarning("Item catalog rebuild method was not found.");
+                return false;
+            }
+
+            var usedIds = GetUsedNumericIds(dictionary);
+            var nextId = usedIds.Count == 0 ? 0 : usedIds.Max() + 1;
+            var injected = 0;
+            var bindings = new Dictionary<string, int>(StringComparer.Ordinal);
+
+            foreach (var item in items)
+            {
+                if (CatalogContains(dictionary, item.SystemId))
+                {
+                    var existing = GetExistingItemNumericId(dictionary, item.SystemId);
+                    if (existing.HasValue)
+                    {
+                        bindings[item.SystemId] = existing.Value;
+                    }
+
+                    continue;
+                }
+
+                var numericId = item.NumericId ?? nextId;
+                if (numericId <= 0 || numericId > int.MaxValue)
+                {
+                    throw new InvalidOperationException(
+                        $"OFCM numericId must be a positive Int32: {item.SystemId}={numericId}");
+                }
+                if (item.NumericId.HasValue && numericId != nextId)
+                {
+                    throw new InvalidOperationException(
+                        $"OFCM numericId must be contiguous with the item catalog: " +
+                        $"{item.SystemId}={numericId}, expected={nextId}");
+                }
+                if (usedIds.Contains(numericId))
+                {
+                    throw new InvalidOperationException(
+                        $"OFCM numericId collision: {item.SystemId}={numericId}");
+                }
+
+                var config = CreateItemConfig(item, numericId, dictionary);
+                CatalogAdd(dictionary, item.SystemId, config);
+                usedIds.Add(numericId);
+                bindings[item.SystemId] = numericId;
+                nextId = numericId + 1;
+                _log.LogInfo($"Injected item config '{item.Id}' as systemId={item.SystemId}, numericId={numericId}.");
+                injected++;
+            }
+
+            if (injected == 0 && ReferenceEquals(_catalogDictionary, dictionary))
+            {
+                return true;
+            }
+
+            rebuild.Invoke(null, new object[] { dictionary });
+            _catalogDictionary = dictionary;
+            _log.LogInfo($"Item catalog rebuilt with {injected} OFCM item definition(s).");
+            if (bindings.Count > 0)
+            {
+                ItemBindingsReady?.Invoke(bindings);
+            }
+
+            return true;
+        }
+        catch (Exception exception)
+        {
+            _log.LogWarning($"OFCM item catalog injection failed: {exception}");
+            return false;
+        }
+    }
+
+    private object CreateItemConfig(ItemContentDefinition item, int numericId, object dictionary)
+    {
+        var requestedTypeName = item.ConfigTypeName ?? BaseItemConfigType;
+        var requestedType = FindType(requestedTypeName);
+        if (requestedType is null)
+        {
+            var suggestion = ContentNameMatcher.SuggestClosest(
+                requestedTypeName,
+                EnumerateLoadedTypeNames());
+            throw new InvalidOperationException(
+                $"Item config type not found: {requestedTypeName}" +
+                (suggestion is null ? "." : $". Did you mean {suggestion}?"));
+        }
+
+        var template = item.TemplateSystemId is null
+            ? null
+            : GetCatalogItemConfig(dictionary, item.TemplateSystemId);
+        if (item.TemplateSystemId is not null && template is null)
+        {
+            throw new InvalidOperationException(
+                $"Item template not found: {item.SystemId} -> {item.TemplateSystemId}");
+        }
+        if (template is null && !string.Equals(requestedTypeName, BaseItemConfigType, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(
+                $"Item with configType={requestedTypeName} requires templateSystemId.");
+        }
+        if (template is not null)
+        {
+            var templateNativeType = GetNativeClassName(template);
+            if (string.IsNullOrWhiteSpace(templateNativeType))
+            {
+                throw new InvalidOperationException(
+                    $"Unable to read native IL2CPP type for item template: {item.TemplateSystemId}");
+            }
+            var normalizedNativeType = templateNativeType.Split('.', '+').Last();
+            if (!string.Equals(normalizedNativeType, requestedTypeName, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(
+                    $"Item template type mismatch: {item.TemplateSystemId} is {normalizedNativeType}, " +
+                    $"but configType is {requestedTypeName}.");
+            }
+        }
+
+        _log.LogInfo(
+            $"OFCM item config validated: {item.SystemId}, target={requestedTypeName}, " +
+            $"template={item.TemplateSystemId ?? "none"}, native={GetNativeClassName(template)}.");
+        var config = Activator.CreateInstance(requestedType, nonPublic: true) ??
+                     throw new InvalidOperationException($"Unable to instantiate item config type: {requestedType.FullName}");
+        if (template is not null && !ReferenceEquals(template, config))
+        {
+            var copied = CopyConfigMembers(template, config);
+            _log.LogInfo(
+                $"OFCM item template cloned: {item.SystemId} <- {item.TemplateSystemId}, " +
+                $"target={GetNativeClassName(config)}, members={copied}.");
+        }
+
+        SetMember(config, "chfafilgifj", item.SystemId);
+        SetMember(config, "hbeoppcmhgg", item.ItemFamilyKey ?? item.SystemId);
+        SetMember(config, "nhjofmmmngl", item.DisplayNameKey ?? item.DisplayName);
+        SetMember(config, "icjbboidfga", item.DescriptionKey ?? string.Empty);
+        SetMember(config, "lleaklpfafc", item.BrandKey ?? string.Empty);
+        SetMember(config, "iofbjlaadfg", numericId);
+        SetMember(config, "mgkfaekpnoj", Enum.ToObject(GetMemberType(config, "mgkfaekpnoj") ?? typeof(int), item.CategoryId));
+
+        foreach (var pair in item.ConfigFields)
+        {
+            SetMember(config, pair.Key, pair.Value);
+        }
+
+        return config;
+    }
+
+    private bool LoadContentBundles() => _assetService.PreloadAll();
+
+    public bool TryLoadScene(string sceneName) => TryLoadUnityScene(sceneName);
+
+    private bool TryLoadUnityScene(string sceneName)
+    {
+        try
+        {
+            var sceneManager = FindType("UnityEngine.SceneManagement.SceneManager");
+            if (sceneManager is null)
+            {
+                return false;
+            }
+
+            var loadScene = sceneManager.GetMethod(
+                "LoadScene",
+                BindingFlags.Public | BindingFlags.Static,
+                binder: null,
+                types: new[] { typeof(string) },
+                modifiers: null);
+            if (loadScene is not null)
+            {
+                loadScene.Invoke(null, new object[] { sceneName });
+                return true;
+            }
+
+            var loadSceneAsync = sceneManager.GetMethod(
+                "LoadSceneAsync",
+                BindingFlags.Public | BindingFlags.Static,
+                binder: null,
+                types: new[] { typeof(string) },
+                modifiers: null);
+            if (loadSceneAsync is not null)
+            {
+                loadSceneAsync.Invoke(null, new object[] { sceneName });
+                return true;
+            }
+
+            return false;
+        }
+        catch (Exception exception)
+        {
+            _log.LogWarning($"Scene load failed for '{sceneName}': {exception}");
+            return false;
+        }
+    }
+
+    private object? TryGetCatalogDictionary()
+    {
+        try
+        {
+            lock (CatalogCaptureGate)
+            {
+                if (_capturedCatalogDictionary is not null)
+                {
+                    return _capturedCatalogDictionary;
+                }
+            }
+
+            var catalogType = FindType(ItemCatalogTypeName);
+            if (catalogType is null)
+            {
+                return null;
+            }
+
+            var field = catalogType.GetField(
+                ItemCatalogDictionaryField,
+                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+            var fieldRaw = field?.GetValue(null);
+            if (fieldRaw is not null)
+            {
+                return fieldRaw;
+            }
+
+            // Il2CppInterop 通常把 IL2CPP 静态字段生成为静态属性，而不是 CLR 字段。
+            var property = catalogType.GetProperty(
+                ItemCatalogDictionaryField,
+                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+            var propertyRaw = property?.GetValue(null);
+            if (propertyRaw is not null)
+            {
+                return propertyRaw;
+            }
+
+            if (!_catalogBindingLogged)
+            {
+                _catalogBindingLogged = true;
+                _log.LogInfo(
+                    $"OFCM catalog binding probe: field={(field is null ? "missing" : fieldRaw?.GetType().FullName ?? "null")}, " +
+                    $"property={(property is null ? "missing" : propertyRaw?.GetType().FullName ?? "null")}, " +
+                    $"fieldIsDictionary={fieldRaw is IDictionary}, propertyIsDictionary={propertyRaw is IDictionary}.");
+            }
+
+            return null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private string? ResolveModFile(string contentId, string relativePath)
+    {
+        var owner = _modDirectories.Keys
+            .Where(id => contentId.StartsWith(id + ".", StringComparison.Ordinal))
+            .OrderByDescending(id => id.Length)
+            .FirstOrDefault();
+        if (owner is null || !_modDirectories.TryGetValue(owner, out var modDirectory))
+        {
+            _log.LogWarning($"Unable to resolve owning mod directory for content '{contentId}'.");
+            return null;
+        }
+
+        var root = Path.GetFullPath(modDirectory);
+        var candidate = Path.GetFullPath(Path.Combine(root, relativePath));
+        var prefix = root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) +
+                     Path.DirectorySeparatorChar;
+        if (!candidate.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) || !File.Exists(candidate))
+        {
+            _log.LogWarning($"OFCM content file not found or outside mod directory: {relativePath}");
+            return null;
+        }
+
+        return candidate;
+    }
+
+    private string DescribeItems()
+    {
+        var items = _host.Content.Items;
+        if (items.Count == 0)
+        {
+            return "No OFCM item definitions are registered.";
+        }
+
+        return "OFCM items: " + string.Join(", ", items.Take(20).Select(item => item.Id));
+    }
+
+    private string DescribeMaps()
+    {
+        var maps = _host.Content.Maps;
+        if (maps.Count == 0)
+        {
+            return "No OFCM maps are registered.";
+        }
+
+        return "OFCM maps: " + string.Join(", ", maps.Take(20).Select(map => $"{map.MapKey}={map.DisplayName}"));
+    }
+
+    private string DescribeCommands()
+    {
+        var commands = _host.Chat.Commands;
+        return commands.Count == 0
+            ? "No OFCM chat commands are registered."
+            : "OFCM commands: " + string.Join(", ", commands.Select(command => "!" + command.Name));
+    }
+
+    private static string GetNativeClassName(object? instance)
+    {
+        if (instance is not Il2CppObjectBase il2CppObject)
+        {
+            return string.Empty;
+        }
+
+        try
+        {
+            var pointer = IL2CPP.Il2CppObjectBaseToPtr(il2CppObject);
+            if (pointer == IntPtr.Zero)
+            {
+                return string.Empty;
+            }
+
+            var klass = IL2CPP.il2cpp_object_get_class(pointer);
+            return klass == IntPtr.Zero ? string.Empty : IL2CPP.il2cpp_class_get_name_(klass) ?? string.Empty;
+        }
+        catch
+        {
+            return string.Empty;
+        }
+    }
+
+    private static IEnumerable<string> EnumerateLoadedTypeNames()
+    {
+        foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+        {
+            Type[] types;
+            try
+            {
+                types = assembly.GetTypes();
+            }
+            catch (ReflectionTypeLoadException exception)
+            {
+                types = exception.Types.Where(type => type is not null).Cast<Type>().ToArray();
+            }
+            catch
+            {
+                continue;
+            }
+
+            foreach (var type in types)
+            {
+                yield return type.Name;
+            }
+        }
+    }
+
+    private static int CopyConfigMembers(object source, object target)
+    {
+        var copied = 0;
+        for (var current = source.GetType(); current is not null; current = current.BaseType)
+        {
+            if (current.Namespace?.StartsWith("Il2CppInterop", StringComparison.Ordinal) == true ||
+                current.Namespace?.StartsWith("Il2CppSystem", StringComparison.Ordinal) == true)
+            {
+                break;
+            }
+
+            foreach (var property in current.GetProperties(
+                         BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly))
+            {
+                if (!property.CanRead || !property.CanWrite || property.GetIndexParameters().Length != 0)
+                {
+                    continue;
+                }
+
+                try
+                {
+                    SetMember(target, property.Name, property.GetValue(source));
+                    copied++;
+                }
+                catch
+                {
+                    // 可写性来自 wrapper 元数据，不代表运行时一定允许复制；保留默认值。
+                }
+            }
+        }
+
+        return copied;
+    }
+
+    private static object? GetCatalogItemConfig(object dictionary, string systemID)
+    {
+        if (dictionary is IDictionary managedDictionary)
+        {
+            return managedDictionary[systemID];
+        }
+
+        var tryGet = dictionary.GetType()
+            .GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
+            .FirstOrDefault(method =>
+                method.Name == "TryGetValue" &&
+                method.GetParameters().Length == 2 &&
+                method.GetParameters()[0].ParameterType == typeof(string));
+        if (tryGet is null)
+        {
+            return null;
+        }
+
+        var args = new object?[] { systemID, null };
+        return tryGet.Invoke(dictionary, args) is true ? args[1] : null;
+    }
+
+    private static int? GetExistingItemNumericId(object dictionary, string systemID)
+    {
+        var value = GetCatalogItemConfig(dictionary, systemID);
+        var id = GetMember(value, "iofbjlaadfg");
+        return id is null ? null : Convert.ToInt32(id);
+    }
+
+    private static HashSet<int> GetUsedNumericIds(object dictionary)
+    {
+        var result = new HashSet<int>();
+        if (dictionary is IDictionary managedDictionary)
+        {
+            foreach (DictionaryEntry entry in managedDictionary)
+            {
+                AddUsedNumericId(result, entry.Value);
+            }
+
+            return result;
+        }
+
+        var getEnumerator = dictionary.GetType().GetMethod("GetEnumerator", Type.EmptyTypes);
+        var enumerator = getEnumerator?.Invoke(dictionary, null);
+        if (enumerator is null)
+        {
+            return result;
+        }
+
+        var moveNext = enumerator.GetType().GetMethod("MoveNext", Type.EmptyTypes);
+        while (moveNext?.Invoke(enumerator, null) is true)
+        {
+            var current = enumerator.GetType().GetProperty("Current")?.GetValue(enumerator) ??
+                             enumerator.GetType().GetProperty("current")?.GetValue(enumerator);
+            AddUsedNumericId(result, GetMember(current, "Value") ?? GetMember(current, "value"));
+        }
+
+        return result;
+    }
+
+    private static void AddUsedNumericId(HashSet<int> result, object? itemConfig)
+    {
+        var id = GetMember(itemConfig, "iofbjlaadfg");
+        if (id is null)
+        {
+            return;
+        }
+
+        try
+        {
+            result.Add(Convert.ToInt32(id));
+        }
+        catch
+        {
+            // Ignore malformed third-party catalog entries.
+        }
+    }
+
+    private static bool CatalogContains(object dictionary, string key)
+    {
+        if (dictionary is IDictionary managedDictionary)
+        {
+            return managedDictionary.Contains(key);
+        }
+
+        var contains = dictionary.GetType()
+            .GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
+            .FirstOrDefault(method =>
+                method.Name == "ContainsKey" &&
+                method.GetParameters().Length == 1 &&
+                method.GetParameters()[0].ParameterType == typeof(string));
+        return contains?.Invoke(dictionary, new object[] { key }) is true;
+    }
+
+    private static void CatalogAdd(object dictionary, string key, object value)
+    {
+        if (dictionary is IDictionary managedDictionary)
+        {
+            managedDictionary.Add(key, value);
+            return;
+        }
+
+        var add = dictionary.GetType()
+            .GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
+            .FirstOrDefault(method =>
+                method.Name == "Add" &&
+                method.GetParameters().Length == 2 &&
+                method.GetParameters()[0].ParameterType == typeof(string));
+        if (add is null)
+        {
+            throw new InvalidOperationException("Item catalog dictionary Add method was not found.");
+        }
+
+        add.Invoke(dictionary, new[] { (object)key, value });
+    }
+
+    private static void SetMember(object instance, string name, object? value)
+    {
+        var type = instance.GetType();
+        var field = FindField(type, name);
+        if (field is not null)
+        {
+            field.SetValue(instance, ConvertValue(value, field.FieldType));
+            return;
+        }
+
+        var property = FindProperty(type, name);
+        if (property is not null && property.CanWrite)
+        {
+            property.SetValue(instance, ConvertValue(value, property.PropertyType));
+        }
+    }
+
+    private static Type? GetMemberType(object instance, string name) =>
+        FindField(instance.GetType(), name)?.FieldType ??
+        FindProperty(instance.GetType(), name)?.PropertyType;
+
+    private static object? ConvertValue(object? value, Type targetType)
+    {
+        if (value is null)
+        {
+            return targetType.IsValueType ? Activator.CreateInstance(targetType) : null;
+        }
+
+        var underlying = Nullable.GetUnderlyingType(targetType) ?? targetType;
+        if (underlying.IsEnum)
+        {
+            return value is string text
+                ? Enum.Parse(underlying, text, ignoreCase: true)
+                : Enum.ToObject(underlying, Convert.ToInt32(value));
+        }
+
+        if (underlying == typeof(string))
+        {
+            return Convert.ToString(value) ?? string.Empty;
+        }
+
+        if (underlying == typeof(bool))
+        {
+            return value is bool boolean
+                ? boolean
+                : bool.Parse(Convert.ToString(value) ?? "false");
+        }
+
+        return Convert.ChangeType(value, underlying);
+    }
+
+    private static FieldInfo? FindField(Type type, string name)
+    {
+        for (var current = type; current is not null; current = current.BaseType)
+        {
+            var field = current.GetField(
+                name,
+                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly);
+            if (field is not null)
+            {
+                return field;
+            }
+        }
+
+        return null;
+    }
+
+    private static PropertyInfo? FindProperty(Type type, string name)
+    {
+        for (var current = type; current is not null; current = current.BaseType)
+        {
+            var property = current.GetProperty(
+                name,
+                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly);
+            if (property is not null)
+            {
+                return property;
+            }
+        }
+
+        return null;
+    }
+
+    private static object? GetMember(object? instance, string name)
+    {
+        if (instance is null)
+        {
+            return null;
+        }
+
+        return FindField(instance.GetType(), name)?.GetValue(instance) ??
+               FindProperty(instance.GetType(), name)?.GetValue(instance);
+    }
+
+    private static Type? FindType(string fullName)
+    {
+        foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+        {
+            try
+            {
+                var type = assembly.GetType(fullName, throwOnError: false, ignoreCase: false);
+                if (type is not null)
+                {
+                    return type;
+                }
+            }
+            catch
+            {
+                // Ignore dynamic or partially loaded assemblies.
+            }
+        }
+
+        return null;
+    }
+}
+

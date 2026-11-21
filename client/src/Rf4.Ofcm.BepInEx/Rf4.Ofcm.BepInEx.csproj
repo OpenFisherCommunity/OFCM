@@ -1,0 +1,69 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>Rf4.Ofcm.BepInEx</AssemblyName>
+    <BepInExRoot Condition="'$(BepInExRoot)' == ''">$(MSBuildProjectDirectory)\..\..\.deps\bepinex-be793\extracted</BepInExRoot>
+    <UnityInteropRoot Condition="'$(UnityInteropRoot)' == ''">$(MSBuildProjectDirectory)\..\..\.deps\interop-rf4-4.0.25034</UnityInteropRoot>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Rf4.Ofcm.Api\Rf4.Ofcm.Api.csproj" />
+    <ProjectReference Include="..\Rf4.Ofcm.Core\Rf4.Ofcm.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Reference Include="Il2CppInterop.Runtime">
+      <HintPath>$(BepInExRoot)\BepInEx\core\Il2CppInterop.Runtime.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.CoreModule">
+      <HintPath>$(UnityInteropRoot)\UnityEngine.CoreModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.UIModule">
+      <HintPath>$(UnityInteropRoot)\UnityEngine.UIModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.UI">
+      <HintPath>$(UnityInteropRoot)\UnityEngine.UI.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.TextRenderingModule">
+      <HintPath>$(UnityInteropRoot)\UnityEngine.TextRenderingModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Il2Cppmscorlib">
+      <HintPath>$(UnityInteropRoot)\Il2Cppmscorlib.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="BepInEx.Core">
+      <HintPath>$(BepInExRoot)\BepInEx\core\BepInEx.Core.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="BepInEx.Unity.Common">
+      <HintPath>$(BepInExRoot)\BepInEx\core\BepInEx.Unity.Common.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="0Harmony">
+      <HintPath>$(BepInExRoot)\BepInEx\core\0Harmony.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Il2CppInterop.HarmonySupport">
+      <HintPath>$(BepInExRoot)\BepInEx\core\Il2CppInterop.HarmonySupport.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="BepInEx.Unity.IL2CPP">
+      <HintPath>$(BepInExRoot)\BepInEx\core\BepInEx.Unity.IL2CPP.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+  <Target Name="ValidateBepInExReferences" BeforeTargets="ResolveReferences">
+    <Error Condition="!Exists('$(BepInExRoot)\BepInEx\core\BepInEx.Unity.IL2CPP.dll')"
+           Text="BepInEx 6 references not found. Run: powershell -File scripts\fetch-bepinex.ps1" />
+    <Error Condition="!Exists('$(UnityInteropRoot)\UnityEngine.CoreModule.dll')"
+           Text="Unity interop reference not found. Run BepInEx once to generate $(UnityInteropRoot), or set UnityInteropRoot." />
+  </Target>
+</Project>
+
+

@@ -1,0 +1,1902 @@
+using System.Net;
+using System.Text.Json;
+using Rf4.Ofcm.Api;
+using Rf4.Ofcm.Core;
+
+var tests = new (string Name, Action Run)[]
+{
+    ("manifest parses", ManifestParses),
+    ("dependency order", DependencyOrder),
+    ("missing dependency is isolated", MissingDependencyIsIsolated),
+    ("cycle is rejected", CycleIsRejected),
+    ("data-only mod loads", DataOnlyModLoads),
+    ("typed content pack loads", TypedContentPackLoads),
+    ("chat command registration executes", ChatCommandsExecute),
+    ("failed content registration rolls back", FailedContentRegistrationRollsBack),
+    ("game api defaults unavailable", GameApiDefaultsUnavailable),
+    ("host exposes injected game api", HostExposesInjectedGameApi),
+    ("reflection scene reader reads scene", ReflectionSceneReaderReadsScene),
+    ("reflection player state reader reads state", ReflectionPlayerStateReaderReadsState),
+    ("reflection player profile reader reads profile", ReflectionPlayerProfileReaderReadsProfile),
+    ("reflection rig state reader reads state", ReflectionRigStateReaderReadsState),
+    ("fishing detector emits ordered signals", FishingDetectorEmitsOrderedSignals),
+    ("host tracks session lifecycle", HostTracksSessionLifecycle),
+    ("safety gate denies disabled startup", SafetyGateDeniesDisabledStartup),
+    ("safety gate requires private server acknowledgement", SafetyGateRequiresAcknowledgement),
+    ("safety gate rejects escaped mods directory", SafetyGateRejectsEscapedModsDirectory),
+    ("safety gate allows in-root mods directory", SafetyGateAllowsInRootModsDirectory),
+    ("mod control file toggles mods", ModControlFileTogglesMods),
+    ("host honors disabled control file", HostHonorsDisabledControlFile),
+    ("negotiation client posts manifest", NegotiationClientPostsManifest),
+    ("host builtins do not change content hash", HostBuiltinsDoNotChangeContentHash),
+    ("content type suggestion catches typo", ContentTypeSuggestionCatchesTypo),
+    ("manifest parses third-party library paths", ManifestParsesLibraryPaths),
+    ("manifest rejects escaped library path", ManifestRejectsEscapedLibraryPath),
+    ("manifest parses server and shared parts", ManifestParsesServerAndSharedParts),
+    ("manifest parses native runtime and hook metadata", ManifestParsesNativeRuntimeAndHooks),
+    ("manifest rejects native hook without target", ManifestRejectsNativeHookWithoutTarget),
+    ("manifest requires hook capability", ManifestRequiresHookCapability),
+    ("manifest rejects managed hooks", ManifestRejectsManagedHooks),
+    ("native hook pattern parses and matches", NativeHookPatternParsesAndMatches),
+    ("native hook resolver resolves declared export", NativeHookResolverResolvesExport),
+    ("native hook resolver rejects ambiguous pattern", NativeHookResolverRejectsAmbiguousPattern),
+    ("manifest rejects invalid scope", ManifestRejectsInvalidScope),
+    ("manifest rejects escaped server entry", ManifestRejectsEscapedServerEntry),
+    ("contract hash matches server vector", ContractHashMatchesServerVector),
+    ("map runtime emits scene ready with points", MapRuntimeEmitsSceneReadyWithPoints),
+    ("ofcm rpc client posts authenticated request", OfcmRpcClientPostsAuthenticatedRequest),
+    ("ofcm rpc client dispatches filtered sse events", OfcmRpcClientDispatchesFilteredSseEvents),
+    ("ofcm ui presentation parses server payloads", OfcmUiPresentationParsesServerPayloads),
+    ("asset dependencies enter content manifest", AssetDependenciesEnterContentManifest),
+    ("asset bundle metadata parses", AssetBundleMetadataParses),
+    ("asset bundle integrity verifies matching hash", AssetBundleIntegrityVerifiesMatchingHash),
+    ("asset bundle integrity rejects changed bytes", AssetBundleIntegrityRejectsChangedBytes),
+    ("bundle content requires integrity metadata", BundleContentRequiresIntegrityMetadata),
+    ("host exposes injected asset service", HostExposesInjectedAssetService),
+    ("manifest parses declared capabilities", ManifestParsesDeclaredCapabilities),
+    ("native panel descriptor parses", NativePanelDescriptorParses),
+    ("native panel opens matching object", NativePanelOpensMatchingObject),
+    ("native cafe uses static action", NativeCafeUsesStaticAction),
+    ("Mod state refresh and CAS update", ModStateRefreshAndCasUpdate)
+};
+
+var failures = 0;
+foreach (var test in tests)
+{
+    try
+    {
+        test.Run();
+        Console.WriteLine($"PASS {test.Name}");
+    }
+    catch (Exception exception)
+    {
+        failures++;
+        Console.Error.WriteLine($"FAIL {test.Name}: {exception.Message}");
+        Console.Error.WriteLine(exception);
+    }
+}
+
+Console.WriteLine($"{tests.Length - failures}/{tests.Length} tests passed.");
+return failures == 0 ? 0 : 1;
+
+static void ManifestParses()
+{
+    WithTempRoot(root =>
+    {
+        WriteManifest(root, """
+        {
+          "id": "example.manifest",
+          "name": "Manifest Test",
+          "version": "1.2.3",
+          "apiVersion": "0.1.0",
+          "gameVersion": "4.0.25034",
+          "dependencies": ["example.core"],
+          "loadAfter": ["example.ui"],
+          "contentFiles": ["content/items.json"],
+          "libraryPaths": ["lib", "plugins/managed"],
+          "nativeLibraryPaths": ["native"],
+          "capabilities": ["state.read", "state.write", "ui.native-panels"],
+          "settings": { "enabled": true, "limit": 3 }
+        }
+        """);
+
+        var manifest = ManifestLoader.LoadFromDirectory(root);
+        AssertEqual("example.manifest", manifest.Id);
+        AssertEqual("1.2.3", manifest.Version);
+        AssertEqual(1, manifest.Dependencies.Count);
+        AssertEqual("true", manifest.Settings["enabled"]);
+        AssertEqual("3", manifest.Settings["limit"]);
+        AssertSequence(new[] { "lib", "plugins/managed" }, manifest.LibraryPaths);
+        AssertSequence(new[] { "native" }, manifest.NativeLibraryPaths);
+        AssertSequence(new[] { "state.read", "state.write", "ui.native-panels" }, manifest.Capabilities);
+    });
+}
+
+static void DependencyOrder()
+{
+    var manifests = new[]
+    {
+        Manifest("example.c", dependencies: Array.Empty<string>(), loadAfter: new[] { "example.b" }),
+        Manifest("example.b", dependencies: new[] { "example.a" }),
+        Manifest("example.a")
+    };
+
+    var result = new DependencyResolver().Resolve(manifests, "4.0.25034", OfcmApi.ParsedVersion);
+    AssertEqual(0, result.Issues.Count);
+    AssertSequence(new[] { "example.a", "example.b", "example.c" }, result.Ordered.Select(m => m.Id));
+}
+
+static void MissingDependencyIsIsolated()
+{
+    var manifests = new[]
+    {
+        Manifest("example.good"),
+        Manifest("example.broken", dependencies: new[] { "example.missing" }),
+        Manifest("example.dependent", dependencies: new[] { "example.broken" })
+    };
+
+    var result = new DependencyResolver().Resolve(manifests, "4.0.25034", OfcmApi.ParsedVersion);
+    AssertSequence(new[] { "example.good" }, result.Ordered.Select(m => m.Id));
+    AssertTrue(result.Issues.Any(issue => issue.ModId == "example.broken"));
+    AssertTrue(result.Issues.Any(issue => issue.ModId == "example.dependent"));
+}
+
+static void CycleIsRejected()
+{
+    var manifests = new[]
+    {
+        Manifest("example.cycle.a", dependencies: new[] { "example.cycle.b" }),
+        Manifest("example.cycle.b", dependencies: new[] { "example.cycle.a" }),
+        Manifest("example.good")
+    };
+
+    var result = new DependencyResolver().Resolve(manifests, "4.0.25034", OfcmApi.ParsedVersion);
+    AssertSequence(new[] { "example.good" }, result.Ordered.Select(m => m.Id));
+    AssertTrue(result.Issues.Count(issue => issue.Message.Contains("cycle", StringComparison.OrdinalIgnoreCase)) >= 2);
+}
+
+static void DataOnlyModLoads()
+{
+    WithTempRoot(root =>
+    {
+        var mods = Path.Combine(root, "Mods");
+        var mod = Path.Combine(mods, "example.data");
+        Directory.CreateDirectory(Path.Combine(mod, "content"));
+        File.WriteAllText(Path.Combine(mod, "content", "items.json"), """
+        {
+          "content": [
+            {
+              "id": "example.data.sample_item",
+              "kind": "item",
+              "displayName": "Sample Item",
+              "properties": { "weightKg": "0.2" },
+              "data": { "difficulty": 2, "enabled": true }
+            }
+          ]
+        }
+        """);
+        File.WriteAllText(Path.Combine(mod, "mod.json"), """
+        {
+          "id": "example.data",
+          "version": "1.0.0",
+          "apiVersion": "0.1.0",
+          "gameVersion": "4.0.25034",
+          "contentFiles": ["content/items.json"]
+        }
+        """);
+
+        using var host = new OfcmHost(new OfcmHostOptions(mods));
+        var result = host.Load();
+        AssertEqual(0, result.Issues.Count);
+        AssertSequence(new[] { "example.data" }, result.LoadOrder);
+        AssertEqual(1, host.Content.All.Count);
+        AssertTrue(host.Content.TryGet("example.data.sample_item", out var definition));
+        AssertEqual("Sample Item", definition!.DisplayName);
+        AssertTrue(definition.DataJson.Contains("difficulty", StringComparison.Ordinal));
+    });
+}
+
+static void TypedContentPackLoads()
+{
+    WithTempRoot(root =>
+    {
+        var mods = Path.Combine(root, "Mods");
+        var mod = Path.Combine(mods, "example.typed");
+        Directory.CreateDirectory(Path.Combine(mod, "content"));
+        File.WriteAllText(Path.Combine(mod, "content", "pack.json"), """
+        {
+          "content": [
+            {
+              "id": "example.typed.sample_item",
+              "kind": "item",
+              "systemId": "ofcm_sample_item",
+              "displayName": "OFCM Sample Item",
+              "categoryId": 2,
+              "configType": "jjpjbijlcgl",
+              "configFields": { "kmgbnidogek": "7" },
+              "serverAttributes": { "hgaijieklek": 21248, "obifdihmcfn": 100 },
+              "templateSystemId": "bob_25001"
+            },
+            {
+              "id": "example.typed.sample_rod",
+              "kind": "gear",
+              "gearKind": "rod",
+              "displayName": "OFCM Sample Rod",
+              "item": {
+                "id": "example.typed.sample_rod_item",
+                "systemId": "ofcm_sample_rod",
+                "displayName": "OFCM Sample Rod",
+                "categoryId": 3,
+                "configType": "ladpmfbekhn",
+                "configFields": { "kngaaefkpka": "12.5" }
+              }
+            },
+            {
+              "id": "example.typed.sample_map",
+              "kind": "map",
+              "mapKey": "ofcm_test_lake",
+              "displayName": "OFCM Test Lake",
+              "sceneName": "ofcm_test_lake",
+              "assetBundleFile": "assets/test-lake.bundle",
+              "sceneAssetPath": "Assets/OFCM/TestLake.unity",
+              "properties": {
+                "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "unityVersion": "2022.3.62f3"
+              },
+              "data": {
+                "pointsOfInterest": [
+                  {
+                    "id": "dock",
+                    "kind": "spawn",
+                    "position": [12.5, 1.0, -8.25]
+                  }
+                ]
+              }
+            },
+            {
+              "id": "example.typed.sample_bundle",
+              "kind": "asset",
+              "assetKind": "AssetBundle",
+              "bundleFile": "assets/test-lake.bundle",
+              "assetPath": "Assets/OFCM/TestLake.unity",
+              "properties": {
+                "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "unityVersion": "2022.3.62f3"
+              }
+            }
+          ]
+        }
+        """);
+        File.WriteAllText(Path.Combine(mod, "mod.json"), """
+        {
+          "id": "example.typed",
+          "version": "1.0.0",
+          "apiVersion": "0.8.0",
+          "gameVersion": "4.0.25034",
+          "contentFiles": ["content/pack.json"]
+        }
+        """);
+
+        using var host = new OfcmHost(new OfcmHostOptions(mods));
+        var result = host.Load();
+        AssertEqual(0, result.Issues.Count);
+        AssertEqual(2, host.Content.Items.Count);
+        AssertEqual(1, host.Content.Gears.Count);
+        AssertEqual(1, host.Content.Maps.Count);
+        AssertEqual(1, host.Content.Assets.Count);
+        AssertEqual("ofcm_sample_item", host.Content.Items[0].SystemId);
+        AssertEqual("rod", host.Content.Gears[0].GearKind);
+        AssertEqual("ofcm_test_lake", host.Content.Maps[0].MapKey);
+
+        var manifest = host.CreateContentManifest();
+        var manifestAgain = host.CreateContentManifest();
+        AssertEqual(64, manifest.Sha256.Length);
+        AssertEqual(64, manifest.Mods.Single().ContentHash.Length);
+        AssertSequence(new[] { "client" }, manifest.Mods.Single().Sides);
+        AssertEqual(manifest.Sha256, manifestAgain.Sha256);
+        AssertEqual(5, manifest.Content.Count);
+        var sampleMap = manifest.Content.Single(entry => entry.Id == "example.typed.sample_map");
+        AssertTrue(sampleMap.DataJson.Contains("pointsOfInterest", StringComparison.Ordinal));
+        AssertTrue(sampleMap.DataJson.Contains("dock", StringComparison.Ordinal));
+        AssertEqual(1, manifest.Mods.Count);
+        AssertEqual("example.typed", manifest.Mods[0].Id);
+        AssertEqual(2, manifest.Items.Count);
+        AssertTrue(manifest.Items.All(item => item.NumericId == 0));
+        AssertEqual("bob_25001", manifest.Items.Single(item => item.SystemId == "ofcm_sample_item").TemplateSystemId);
+        AssertTrue(manifest.Items.Single(item => item.SystemId == "ofcm_sample_item")
+            .ServerAttributesJson.Contains("hgaijieklek", StringComparison.Ordinal));
+        AssertTrue(manifest.Capabilities.Contains("content.items"));
+        AssertTrue(manifest.Capabilities.Contains("content.gears"));
+        AssertTrue(manifest.Capabilities.Contains("content.maps"));
+        AssertTrue(manifest.Capabilities.Contains("content.assets"));
+    });
+}
+
+static void ChatCommandsExecute()
+{
+    WithTempRoot(root =>
+    {
+        using var host = new OfcmHost(new OfcmHostOptions(root));
+        host.Load();
+
+        using var registration = host.Chat.Register(
+            "greet",
+            context => ChatCommandResult.HandledLocal($"Hello {context.Arguments[0]}"),
+            description: "Test command",
+            aliases: new[] { "hi" },
+            usage: "!greet <name>");
+
+        AssertTrue(host.TryExecuteChatCommand("!greet OFCM", out var context, out var result));
+        AssertEqual("greet", context!.CommandName);
+        AssertSequence(new[] { "OFCM" }, context.Arguments);
+        AssertEqual("Hello OFCM", result!.Response);
+        AssertTrue(result.SuppressMessage);
+
+        AssertTrue(host.TryExecuteChatCommand("/hi Alias", out context, out result));
+        AssertEqual("hi", context!.CommandName);
+        AssertEqual("Hello Alias", result!.Response);
+
+        AssertTrue(!host.TryExecuteChatCommand("ordinary chat", out _, out _));
+        AssertTrue(!host.TryExecuteChatCommand("!missing", out _, out _));
+    });
+}
+
+static void FailedContentRegistrationRollsBack()
+{
+    WithTempRoot(root =>
+    {
+        var mods = Path.Combine(root, "Mods");
+        var mod = Path.Combine(mods, "example.badcontent");
+        Directory.CreateDirectory(Path.Combine(mod, "content"));
+        File.WriteAllText(Path.Combine(mod, "content", "items.json"), """
+        {
+          "content": [
+            { "id": "example.badcontent.dup", "kind": "item" },
+            { "id": "example.badcontent.dup", "kind": "item" }
+          ]
+        }
+        """);
+        File.WriteAllText(Path.Combine(mod, "mod.json"), """
+        {
+          "id": "example.badcontent",
+          "version": "1.0.0",
+          "apiVersion": "0.1.0",
+          "gameVersion": "4.0.25034",
+          "contentFiles": ["content/items.json"]
+        }
+        """);
+
+        using var host = new OfcmHost(new OfcmHostOptions(mods));
+        var result = host.Load();
+        AssertEqual(0, result.LoadedMods.Count);
+        AssertEqual(1, result.Issues.Count);
+        AssertEqual(0, host.Content.All.Count);
+    });
+}
+
+static void GameApiDefaultsUnavailable()
+{
+    var api = UnavailableGameReadOnlyApi.Instance;
+    AssertEqual(GameApiState.Unavailable, api.State);
+    AssertEqual(OfcmGameCapabilities.None, api.Capabilities);
+    AssertTrue(!api.TryGetPlayerState(out _));
+    AssertTrue(!api.TryGetRigState(out _));
+    AssertTrue(!api.TryGetScene(out _));
+}
+
+static void HostExposesInjectedGameApi()
+{
+    WithTempRoot(root =>
+    {
+        var api = new FakeGameApi();
+        using var host = new OfcmHost(new OfcmHostOptions(root) { GameApi = api });
+        AssertTrue(ReferenceEquals(api, host.GameApi));
+        AssertEqual(GameApiState.Available, host.GameApi.State);
+        AssertTrue(host.GameApi.TryGetPlayerState(out var snapshot));
+        AssertEqual(0.75f, snapshot!.Energy);
+    });
+}
+
+static ModManifest Manifest(
+    string id,
+    IReadOnlyList<string>? dependencies = null,
+    IReadOnlyList<string>? loadAfter = null) =>
+    new()
+    {
+        Id = id,
+        Name = id,
+        Version = "1.0.0",
+        ApiVersion = "0.1.0",
+        GameVersion = "4.0.25034",
+        Enabled = true,
+        Dependencies = dependencies ?? Array.Empty<string>(),
+        LoadAfter = loadAfter ?? Array.Empty<string>()
+    };
+
+
+static void ReflectionSceneReaderReadsScene()
+{
+    var reader = new ReflectionSceneReader();
+    AssertTrue(reader.IsAvailable);
+    AssertTrue(reader.TryRead(out var scene));
+    AssertEqual("OfcmTestScene", scene!.Name);
+    AssertEqual("Assets/OfcmTestScene.unity", scene.Path);
+    AssertEqual(7, scene.BuildIndex);
+}
+
+static void ReflectionPlayerStateReaderReadsState()
+{
+    var reader = new ReflectionPlayerStateReader();
+    AssertTrue(reader.IsAvailable);
+    AssertTrue(reader.TryRead(out var state));
+    AssertEqual(0.75f, state!.Energy);
+    AssertEqual(0.82f, state.Satiety);
+    AssertEqual(0.9f, state.Comfort);
+    AssertEqual(0.95f, state.Luck);
+}
+
+static void SafetyGateDeniesDisabledStartup()
+{
+    WithTempRoot(root =>
+    {
+        var decision = OfcmSafetyPolicy.Evaluate(false, "1", root, "Mods");
+        AssertTrue(!decision.Allowed);
+        AssertEqual(OfcmSafetyFailure.Disabled, decision.Failure);
+    });
+}
+
+static void SafetyGateRequiresAcknowledgement()
+{
+    WithTempRoot(root =>
+    {
+        var decision = OfcmSafetyPolicy.Evaluate(true, null, root, "Mods");
+        AssertTrue(!decision.Allowed);
+        AssertEqual(OfcmSafetyFailure.MissingPrivateServerAcknowledgement, decision.Failure);
+    });
+}
+
+static void SafetyGateRejectsEscapedModsDirectory()
+{
+    WithTempRoot(root =>
+    {
+        var decision = OfcmSafetyPolicy.Evaluate(true, "1", root, Path.Combine("..", "outside"));
+        AssertTrue(!decision.Allowed);
+        AssertEqual(OfcmSafetyFailure.InvalidModsDirectory, decision.Failure);
+    });
+}
+
+static void SafetyGateAllowsInRootModsDirectory()
+{
+    WithTempRoot(root =>
+    {
+        var decision = OfcmSafetyPolicy.Evaluate(true, "1", root, Path.Combine("Mods", "OFCM"));
+        AssertTrue(decision.Allowed);
+        AssertEqual(OfcmSafetyFailure.None, decision.Failure);
+        AssertEqual(
+            Path.GetFullPath(Path.Combine(root, "Mods", "OFCM")),
+            decision.ModsDirectory!);
+    });
+}
+
+static void ModControlFileTogglesMods()
+{
+    WithTempRoot(root =>
+    {
+        ModControlFile.SetEnabled(root, "example.control", false);
+        AssertTrue(ModControlFile.LoadDisabledModIds(root).Contains("example.control"));
+        ModControlFile.SetEnabled(root, "example.control", true);
+        AssertTrue(!ModControlFile.LoadDisabledModIds(root).Contains("example.control"));
+        AssertTrue(!File.Exists(Path.Combine(root, ModControlFile.FileName)));
+    });
+}
+
+static void HostHonorsDisabledControlFile()
+{
+    WithTempRoot(root =>
+    {
+        WriteSimpleMod(root, "example.enabled");
+        WriteSimpleMod(root, "example.disabled");
+        ModControlFile.SetEnabled(root, "example.disabled", false);
+
+        using var host = new OfcmHost(new OfcmHostOptions(root));
+        var result = host.Load();
+        AssertEqual(0, result.Issues.Count);
+        AssertSequence(new[] { "example.enabled" }, result.LoadOrder);
+    });
+}
+
+static void WriteSimpleMod(string root, string id)
+{
+    var directory = Path.Combine(root, id);
+    Directory.CreateDirectory(directory);
+    File.WriteAllText(Path.Combine(directory, "mod.json"), $$"""
+    {
+      "id": "{{id}}",
+      "version": "1.0.0",
+      "apiVersion": "0.1.0",
+      "gameVersion": "4.0.25034"
+    }
+    """);
+}
+
+static void ReflectionPlayerProfileReaderReadsProfile()
+{
+    var reader = new ReflectionPlayerProfileReader();
+    AssertTrue(reader.IsAvailable);
+    AssertTrue(reader.TryRead(out var profile));
+    AssertEqual("00000000-0000-0000-0000-000000000042", profile!.PlayerGuid);
+    AssertEqual("OfcmPlayer", profile.Nickname);
+    AssertEqual("avatar.png", profile.Avatar);
+    AssertEqual("level_test", profile.CurrentMapKey);
+}
+
+static void ReflectionRigStateReaderReadsState()
+{
+    var reader = new ReflectionRigStateReader();
+    AssertTrue(reader.IsAvailable);
+    AssertTrue(reader.SupportsFishingPhase);
+    AssertTrue(reader.TryRead(out var rig));
+    AssertEqual("RodRigFishingSet", rig!.RigType);
+    AssertEqual<float?>(0.012f, rig.CurrentLoad);
+    AssertEqual<float?>(0.02f, rig.Capacity);
+    AssertEqual<float?>(0.6f, rig.LoadRatio);
+    AssertEqual(FishingPhase.Fighting, rig.Phase);
+    AssertEqual<bool?>(true, rig.IsActive);
+}
+
+static void FishingDetectorEmitsOrderedSignals()
+{
+    var detector = new FishingEventDetector();
+    var startedAt = DateTimeOffset.UtcNow;
+    var waiting = RigSnapshot(FishingPhase.Waiting, 0f, 0.02f, 0f, startedAt);
+    var fighting = RigSnapshot(FishingPhase.Fighting, 0.012f, 0.02f, 0.6f, startedAt.AddSeconds(1));
+    var ended = RigSnapshot(FishingPhase.Waiting, 0f, 0.02f, 0f, startedAt.AddSeconds(3));
+
+    var first = detector.Observe(waiting);
+    var second = detector.Observe(fighting);
+    var third = detector.Observe(ended);
+
+    AssertSequence(
+        new[]
+        {
+            FishingSignalKind.PhaseChanged,
+            FishingSignalKind.PhaseChanged,
+            FishingSignalKind.Bite,
+            FishingSignalKind.FightStarted,
+            FishingSignalKind.PhaseChanged,
+            FishingSignalKind.RoundEnded
+        },
+        first.Concat(second).Concat(third).Select(signal => signal.Kind));
+    var roundEnded = third.Single(signal => signal.Kind == FishingSignalKind.RoundEnded);
+    AssertEqual<float?>(0.012f, roundEnded.PeakLoad);
+    AssertEqual<float?>(0.6f, roundEnded.PeakLoadRatio);
+    AssertEqual(TimeSpan.FromSeconds(2), roundEnded.Duration);
+}
+
+static void HostTracksSessionLifecycle()
+{
+    WithTempRoot(root =>
+    {
+        using var host = new OfcmHost(new OfcmHostOptions(root));
+        var load = host.Load();
+        AssertEqual(0, load.Issues.Count);
+
+        var first = new TestSession("session-1", "player-1");
+        host.StartSession(first);
+        AssertEqual("session-1", host.ActiveSession!.SessionId);
+        host.StartSession(first);
+        AssertEqual("session-1", host.ActiveSession!.SessionId);
+
+        var second = new TestSession("session-2", "player-2");
+        host.StartSession(second);
+        AssertEqual("session-2", host.ActiveSession!.SessionId);
+
+        host.EndSession();
+        AssertTrue(host.ActiveSession is null);
+        host.EndSession();
+        AssertTrue(host.ActiveSession is null);
+    });
+}
+
+static RigStateSnapshot RigSnapshot(
+    FishingPhase phase,
+    float load,
+    float capacity,
+    float ratio,
+    DateTimeOffset capturedAt) =>
+    new("RodRigFishingSet", load, capacity, null, capturedAt, ratio, phase, phase != FishingPhase.Idle);
+
+static void WriteManifest(string directory, string json) =>
+    File.WriteAllText(Path.Combine(directory, "mod.json"), json);
+
+static void AssetDependenciesEnterContentManifest()
+{
+    WithTempRoot(root =>
+    {
+        var mods = Path.Combine(root, "Mods");
+        var mod = Path.Combine(mods, "example.assets");
+        Directory.CreateDirectory(Path.Combine(mod, "content"));
+        File.WriteAllText(Path.Combine(mod, "content", "pack.json"), """
+        {
+          "content": [
+            {
+              "id": "example.assets.base",
+              "kind": "asset",
+              "assetKind": "AssetBundle",
+              "bundleFile": "assets/base.bundle",
+              "assetPath": "Assets/Base.prefab",
+              "properties": {
+                "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "unityVersion": "2022.3.62f3"
+              }
+            },
+            {
+              "id": "example.assets.rod",
+              "kind": "asset",
+              "assetKind": "AssetBundle",
+              "bundleFile": "assets/rod.bundle",
+              "assetPath": "Assets/Rod.prefab",
+              "dependencies": ["example.assets.base"],
+              "properties": {
+                "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "unityVersion": "2022.3.62f3"
+              }
+            }
+          ]
+        }
+        """);
+        File.WriteAllText(Path.Combine(mod, "mod.json"), """
+        {
+          "id": "example.assets",
+          "version": "1.0.0",
+          "apiVersion": "0.8.0",
+          "contentFiles": ["content/pack.json"]
+        }
+        """);
+
+        using var host = new OfcmHost(new OfcmHostOptions(mods));
+        var result = host.Load();
+        AssertEqual(0, result.Issues.Count);
+        AssertSequence(new[] { "example.assets.base" }, host.Content.Assets[1].Dependencies);
+        var manifest = host.CreateContentManifest();
+        var rod = manifest.Content.Single(entry => entry.Id == "example.assets.rod");
+        AssertEqual("example.assets.base", rod.Properties["dependencies"]);
+    });
+}
+
+static void HostExposesInjectedAssetService()
+{
+    var service = new FakeAssetService();
+    WithTempRoot(root =>
+    {
+        using var host = new OfcmHost(new OfcmHostOptions(root) { Assets = service });
+        AssertTrue(ReferenceEquals(service, host.Assets));
+    });
+}
+
+static void ManifestParsesLibraryPaths()
+{
+    WithTempRoot(root =>
+    {
+        WriteManifest(root, """
+        {
+          "id": "example.libraries",
+          "version": "1.0.0",
+          "apiVersion": "0.8.0",
+          "libraryPaths": ["lib", "plugins/managed"],
+          "nativeLibraryPaths": ["native"]
+        }
+        """);
+        var manifest = ManifestLoader.LoadFromDirectory(root);
+        AssertSequence(new[] { "lib", "plugins/managed" }, manifest.LibraryPaths);
+        AssertSequence(new[] { "native" }, manifest.NativeLibraryPaths);
+    });
+}
+
+static void ManifestRejectsEscapedLibraryPath()
+{
+    WithTempRoot(root =>
+    {
+        WriteManifest(root, """
+        {
+          "id": "example.escape",
+          "version": "1.0.0",
+          "apiVersion": "0.8.0",
+          "libraryPaths": ["../outside"]
+        }
+        """);
+        try
+        {
+            ManifestLoader.LoadFromDirectory(root);
+            throw new InvalidOperationException("Expected escaped library path to be rejected.");
+        }
+        catch (ManifestException)
+        {
+        }
+    });
+}
+static void ManifestParsesServerAndSharedParts()
+{
+    WithTempRoot(root =>
+    {
+        WriteManifest(root, """
+        {
+          "id": "example.dual",
+          "version": "1.0.0",
+          "apiVersion": "0.8.0",
+          "server": {
+            "enabled": true,
+            "required": true,
+            "protocol": "ofcm.mod.v1",
+            "entry": "server/Example.Server.exe",
+            "contentFiles": ["shared/items.json", "server/shops.json"],
+            "capabilities": ["content.items", "items.grant"],
+            "stateSchemaVersion": 2
+          },
+          "shared": {
+            "contractFile": "shared/contract.json",
+            "contractVersion": 3
+          }
+        }
+        """);
+        var manifest = ManifestLoader.LoadFromDirectory(root);
+        AssertTrue(manifest.Server is not null);
+        AssertEqual("ofcm.mod.v1", manifest.Server!.Protocol);
+        AssertEqual("server/Example.Server.exe", manifest.Server.Entry);
+        AssertSequence(new[] { "content.items", "items.grant" }, manifest.Server.Capabilities);
+        AssertEqual(2, manifest.Server.StateSchemaVersion);
+        AssertTrue(manifest.Shared is not null);
+        AssertEqual("shared/contract.json", manifest.Shared!.ContractFile);
+        AssertEqual(3, manifest.Shared.ContractVersion);
+    });
+}
+
+static void ManifestParsesNativeRuntimeAndHooks()
+{
+    WithTempRoot(root =>
+    {
+        WriteManifest(root, """
+        {
+          "id": "example.native",
+          "version": "1.0.0",
+          "apiVersion": "0.8.0",
+          "scope": "player",
+          "client": {
+            "runtime": "native",
+            "nativeEntry": "client/example.dll",
+            "capabilities": ["hook.install", "rpc.call"],
+            "hooks": [
+              {
+                "id": "fish-bite",
+                "module": "GameAssembly.dll",
+                "pattern": "48 8B ?? ?? ??",
+                "prologue": "48 8B 05 ?? ?? ?? ??",
+                "mode": "inline"
+              }
+            ]
+          }
+        }
+        """);
+        var manifest = ManifestLoader.LoadFromDirectory(root);
+        AssertEqual(ModScopes.Player, manifest.Scope);
+        AssertEqual(ModRuntimeKinds.Native, manifest.Runtime);
+        AssertEqual("client/example.dll", manifest.NativeEntry);
+        AssertTrue(manifest.Client is not null);
+        AssertEqual(1, manifest.Client!.Hooks.Count);
+        AssertEqual("fish-bite", manifest.Client.Hooks[0].Id);
+        AssertEqual("inline", manifest.Client.Hooks[0].Mode);
+    });
+}
+
+static void ManifestRequiresHookCapability()
+{
+    WithTempRoot(root =>
+    {
+        WriteManifest(root, """
+        {
+          "id": "example.hook-capability",
+          "version": "1.0.0",
+          "apiVersion": "0.8.0",
+          "client": {
+            "runtime": "native",
+            "nativeEntry": "client/example.dll",
+            "hooks": [{ "id": "hook-a", "module": "GameAssembly.dll", "export": "il2cpp_init" }]
+          }
+        }
+        """);
+        try
+        {
+            ManifestLoader.LoadFromDirectory(root);
+            throw new InvalidOperationException("Expected hook.install capability requirement.");
+        }
+        catch (ManifestException)
+        {
+        }
+    });
+}
+
+static void ManifestRejectsManagedHooks()
+{
+    WithTempRoot(root =>
+    {
+        WriteManifest(root, """
+        {
+          "id": "example.managed-hook",
+          "version": "1.0.0",
+          "apiVersion": "0.8.0",
+          "client": {
+            "runtime": "managed",
+            "entry": "client/example.dll",
+            "capabilities": ["hook.install"],
+            "hooks": [{ "id": "hook-a", "module": "GameAssembly.dll", "export": "il2cpp_init" }]
+          }
+        }
+        """);
+        try
+        {
+            ManifestLoader.LoadFromDirectory(root);
+            throw new InvalidOperationException("Expected managed runtime hooks to be rejected.");
+        }
+        catch (ManifestException)
+        {
+        }
+    });
+}
+
+static void ManifestRejectsNativeHookWithoutTarget()
+{
+    WithTempRoot(root =>
+    {
+        WriteManifest(root, """
+        {
+          "id": "example.bad-hook",
+          "version": "1.0.0",
+          "apiVersion": "0.8.0",
+          "client": {
+            "runtime": "native",
+            "nativeEntry": "client/example.dll",
+            "hooks": [{ "id": "missing-target", "module": "GameAssembly.dll" }]
+          }
+        }
+        """);
+        try
+        {
+            ManifestLoader.LoadFromDirectory(root);
+            throw new InvalidOperationException("Expected hook without target to be rejected.");
+        }
+        catch (ManifestException)
+        {
+        }
+    });
+}
+
+static void NativeHookPatternParsesAndMatches()
+{
+    AssertTrue(HookPattern.TryParse("48 8B ?? 05 ?", out var pattern, out var error));
+    AssertEqual(string.Empty, error);
+    AssertEqual(5, pattern.Length);
+    AssertTrue(pattern.Matches(new byte[] { 0x48, 0x8B, 0x12, 0x05, 0x9A }, 0));
+    AssertTrue(!pattern.Matches(new byte[] { 0x48, 0x8B, 0x12, 0x06, 0x9A }, 0));
+    AssertTrue(!HookPattern.TryParse("?? ??", out _, out var wildcardError));
+    AssertEqual("pattern_has_no_fixed_bytes", wildcardError);
+}
+
+static void NativeHookResolverResolvesExport()
+{
+    var logger = new CollectingOfcmLogger();
+    var reports = new List<NativeHookReport>();
+    var resolver = new NativeHookResolver(new[]
+    {
+        new HookDescriptor
+        {
+            Id = "get-current-process",
+            Module = "kernel32.dll",
+            Export = "GetCurrentProcess",
+            Mode = "execute"
+        }
+    }, logger, reports.Add);
+    AssertTrue(resolver.TryResolve("get-current-process", out var address, out var error));
+    AssertEqual(string.Empty, error);
+    AssertTrue(address != IntPtr.Zero);
+    AssertTrue(resolver.Report("get-current-process", 1, "test-installed"));
+    AssertTrue(!resolver.Report("undeclared", 1, null));
+    AssertEqual(2, reports.Count);
+    AssertEqual("resolved", reports[0].State);
+    AssertEqual("installed", reports[1].State);
+    AssertTrue(reports[0].Address.StartsWith("0x", StringComparison.Ordinal));
+}
+
+static void NativeHookResolverRejectsAmbiguousPattern()
+{
+    var resolver = new NativeHookResolver(new[]
+    {
+        new HookDescriptor
+        {
+            Id = "ambiguous",
+            Module = "kernel32.dll",
+            Pattern = "CC",
+            Mode = "inline"
+        }
+    }, new CollectingOfcmLogger());
+    AssertTrue(!resolver.TryResolve("ambiguous", out _, out var error));
+    AssertEqual("pattern_not_unique", error);
+}
+
+static void ManifestRejectsInvalidScope()
+{
+    WithTempRoot(root =>
+    {
+        WriteManifest(root, """
+        {
+          "id": "example.bad-scope",
+          "version": "1.0.0",
+          "apiVersion": "0.8.0",
+          "scope": "everyone"
+        }
+        """);
+        try
+        {
+            ManifestLoader.LoadFromDirectory(root);
+            throw new InvalidOperationException("Expected invalid scope to be rejected.");
+        }
+        catch (ManifestException)
+        {
+        }
+    });
+}
+
+static void ManifestRejectsEscapedServerEntry()
+{
+    WithTempRoot(root =>
+    {
+        WriteManifest(root, """
+        {
+          "id": "example.escape.server",
+          "version": "1.0.0",
+          "apiVersion": "0.8.0",
+          "server": {
+            "entry": "../outside.exe"
+          }
+        }
+        """);
+        try
+        {
+            ManifestLoader.LoadFromDirectory(root);
+            throw new InvalidOperationException("Expected escaped server entry to be rejected.");
+        }
+        catch (ManifestException)
+        {
+        }
+    });
+}
+
+static void ContractHashMatchesServerVector()
+{
+    WithTempRoot(root =>
+    {
+        var shared = Path.Combine(root, "shared");
+        Directory.CreateDirectory(shared);
+        File.WriteAllText(Path.Combine(shared, "contract.json"), """{"schema":1}""");
+        File.WriteAllText(Path.Combine(shared, "items.json"), """{"content":[]}""");
+        WriteManifest(root, """
+        {
+          "id": "community.example.contract",
+          "version": "1.0.0",
+          "apiVersion": "0.8.0",
+          "shared": {
+            "contractFile": "shared/contract.json",
+            "contractVersion": 1,
+            "files": ["shared/items.json"]
+          }
+        }
+        """);
+        var manifest = ManifestLoader.LoadFromDirectory(root);
+        var hash = ContractHasher.ComputeContractHash(manifest);
+        AssertEqual(
+            "f1665239b5942f4407db5938416eb3ecd10a6b4716d19fc5db042799fcf85885",
+            hash);
+    });
+}
+
+static void MapRuntimeEmitsSceneReadyWithPoints()
+{
+    WithTempRoot(root =>
+    {
+        var mod = Path.Combine(root, "community.map");
+        Directory.CreateDirectory(Path.Combine(mod, "content"));
+        File.WriteAllText(Path.Combine(mod, "content", "map.json"), """
+        {
+          "content": [
+            {
+              "id": "community.map.lake",
+              "kind": "map",
+              "displayName": "Community Lake",
+              "mapKey": "community_lake",
+              "sceneName": "community_lake_scene",
+              "data": {
+                "pointsOfInterest": [
+                  {
+                    "id": "dock",
+                    "kind": "spawn",
+                    "position": [1.5, 2, 3.5],
+                    "interaction": "community.map.dock",
+                    "properties": { "safe": true }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+        """);
+        File.WriteAllText(Path.Combine(mod, "mod.json"), """
+        {
+          "id": "community.map",
+          "version": "1.0.0",
+          "apiVersion": "0.8.0",
+          "contentFiles": ["content/map.json"]
+        }
+        """);
+
+        using var host = new OfcmHost(new OfcmHostOptions(root));
+        var result = host.Load();
+        AssertEqual(0, result.Issues.Count);
+        var points = host.Maps.GetPointsOfInterest("community_lake");
+        AssertEqual(1, points.Count);
+        AssertEqual("dock", points[0].Id);
+        AssertEqual(1.5, points[0].PositionX);
+
+        MapSceneReadyContext? received = null;
+        using var subscription = host.Maps.RegisterSceneReadyHandler(
+            "community_lake",
+            context => received = context);
+        host.Publish(new SceneChangedEvent(new SceneSnapshot("community_lake_scene", "", -1)));
+        AssertTrue(received is not null);
+        AssertEqual("community.map.lake", received!.Map.Id);
+        AssertEqual(1, received.PointsOfInterest.Count);
+    });
+}
+
+static void OfcmRpcClientPostsAuthenticatedRequest()
+{
+    var handler = new RpcTestHandler(request =>
+    {
+        AssertEqual("Bearer test-token", request.Headers.Authorization?.ToString());
+        return RpcTestHandler.JsonResponse("""{"ok":true,"result":{"pong":true}}""");
+    });
+    using var http = new HttpClient(handler);
+    using var client = new OfcmRpcClient(
+        new Uri("https://ofcm.test/ofcm/v1/handshake"),
+        () => "test-token",
+        http);
+
+    var result = client.CallAsync(
+        "community.test",
+        "ofcm.ping",
+        """{"value":42}""",
+        CancellationToken.None).GetAwaiter().GetResult();
+
+    AssertTrue(result.Ok);
+    AssertTrue(result.ResultJson.Contains("\"pong\":true", StringComparison.Ordinal));
+    AssertEqual("/ofcm/v1/rpc", handler.LastPath);
+    using var document = JsonDocument.Parse(handler.LastBody);
+    AssertEqual("ofcm.v1", document.RootElement.GetProperty("apiVersion").GetString());
+    AssertEqual("community.test", document.RootElement.GetProperty("modId").GetString());
+    AssertEqual("ofcm.ping", document.RootElement.GetProperty("method").GetString());
+    AssertEqual(42, document.RootElement.GetProperty("payload").GetProperty("value").GetInt32());
+    AssertTrue(!string.IsNullOrWhiteSpace(document.RootElement.GetProperty("requestId").GetString()));
+}
+
+static void OfcmRpcClientDispatchesFilteredSseEvents()
+{
+    var handler = new RpcTestHandler(request =>
+    {
+        if (!string.Equals(request.RequestUri?.AbsolutePath, "/ofcm/v1/events", StringComparison.Ordinal))
+        {
+            return RpcTestHandler.JsonResponse("""{"ok":true,"result":{}}""");
+        }
+
+        const string stream = """
+event: ready
+data: {}
+
+event: ofcm
+data: {"eventId":"evt-other-mod","modId":"community.other","event":"ofcm.shop.open","payload":{"shopId":"ignored"},"serverTime":1}
+
+event: ofcm
+data: {"eventId":"evt-other-event","modId":"community.test","event":"ofcm.map.teleport","payload":{"mapId":"ignored"},"serverTime":2}
+
+event: ofcm
+data: {"eventId":"evt-match","modId":"community.test","event":"ofcm.shop.open","payload":{"shopId":"bait_shop"},"serverTime":3}
+
+""";
+        return new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(stream + "\n", System.Text.Encoding.UTF8, "text/event-stream")
+        };
+    });
+    var errors = new List<string>();
+    using var http = new HttpClient(handler);
+    using var client = new OfcmRpcClient(
+        new Uri("https://ofcm.test/ofcm/v1/handshake"),
+        () => "test-token",
+        http,
+        message =>
+        {
+            lock (errors)
+            {
+                errors.Add(message);
+            }
+        });
+    using var signal = new ManualResetEventSlim();
+    var received = new List<ModRpcEvent>();
+    using var subscription = client.Subscribe(
+        "community.test",
+        "ofcm.shop.open",
+        value =>
+        {
+            lock (received)
+            {
+                received.Add(value);
+            }
+            signal.Set();
+        });
+
+    if (!signal.Wait(TimeSpan.FromSeconds(5)))
+    {
+        string errorText;
+        lock (errors)
+        {
+            errorText = string.Join(" | ", errors);
+        }
+        throw new InvalidOperationException(
+            $"Timed out waiting for SSE event. path={handler.LastPath}, errors={errorText}");
+    }
+    lock (received)
+    {
+        AssertEqual(1, received.Count);
+        AssertEqual("evt-match", received[0].EventId);
+        AssertEqual("community.test", received[0].ModId);
+        AssertEqual("ofcm.shop.open", received[0].EventName);
+        AssertEqual(3L, received[0].ServerTime);
+        AssertTrue(received[0].PayloadJson.Contains("\"bait_shop\"", StringComparison.Ordinal));
+    }
+}
+
+static void OfcmUiPresentationParsesServerPayloads()
+{
+    var shop = OfcmUiPresentationParser.ParseShop(
+        """{"shopId":"bait_shop","displayName":"Bait Shop","data":{"items":[{"id":"worm","displayName":"Worm","price":12,"currency":"coin"}]}}""");
+    AssertTrue(shop is not null);
+    AssertEqual("Bait Shop", shop!.Title);
+    AssertEqual(1, shop.Items.Count);
+    AssertTrue(shop.Items[0].Detail.Contains("12", StringComparison.Ordinal));
+
+    var prompt = OfcmUiPresentationParser.ParseInteraction(
+        """{"mapId":"community.map.lake","poiId":"dock","kind":"shop","interaction":"community.shop.dock","properties":{"displayName":"Dock Shop","prompt":"Press E to trade"}}""");
+    AssertTrue(prompt is not null);
+    AssertEqual("Dock Shop", prompt!.Title);
+    AssertTrue(prompt.Detail.Contains("Press E to trade", StringComparison.Ordinal));
+    AssertTrue(prompt.Detail.Contains("community.shop.dock", StringComparison.Ordinal));
+
+    var notification = OfcmUiPresentationParser.ParseNotification(
+        """{"message":"Quest updated","durationSeconds":7}""");
+    AssertTrue(notification is not null);
+    AssertEqual(7d, notification!.DurationSeconds);
+    AssertEqual("Quest updated", notification.Message);
+}
+
+static void ContentTypeSuggestionCatchesTypo()
+{
+    var suggestion = ContentNameMatcher.SuggestClosest(
+        "njfhkpgdkn",
+        new[] { "jjpfbijlcgl", "njfihkpgdkn", "ladpmfbekhn" });
+    AssertEqual("njfihkpgdkn", suggestion);
+}
+
+static void HostBuiltinsDoNotChangeContentHash()
+{
+    WithTempRoot(root =>
+    {
+        using var host = new OfcmHost(new OfcmHostOptions(root));
+        host.Load();
+        var before = host.CreateContentManifest();
+        using var registration = host.Chat.Register(
+            "ofcm",
+            _ => ChatCommandResult.HandledLocal("builtin"),
+            description: "loader builtin");
+        var after = host.CreateContentManifest();
+        AssertEqual(before.Sha256, after.Sha256);
+        AssertEqual(0, after.ChatCommands.Count);
+    });
+}
+
+static void NegotiationClientPostsManifest()
+{
+    WithTempRoot(root =>
+    {
+        var mod = Path.Combine(root, "community.test");
+        Directory.CreateDirectory(mod);
+        File.WriteAllText(Path.Combine(mod, "mod.json"), """
+        {
+          "id": "community.test",
+          "version": "1.0.0",
+          "apiVersion": "0.8.0"
+        }
+        """);
+        using var host = new OfcmHost(new OfcmHostOptions(root));
+        host.Load();
+        var manifest = host.CreateContentManifest();
+        var handler = new RecordingHandler();
+        using var client = new OfcmContentNegotiationClient(new HttpClient(handler));
+        var token = new OfcmTokenCandidate(
+            "test.token",
+            "local|aabbccddeeff|1000001|0011223344556677");
+        var attempt = client.NegotiateAsync(
+            new Uri("https://ofcm.test/ofcm/v1/handshake"),
+            token,
+            manifest,
+            "Rf4.Ofcm.Tests",
+            CancellationToken.None).GetAwaiter().GetResult();
+
+        AssertEqual(HttpStatusCode.OK, attempt.StatusCode);
+        AssertTrue(attempt.Response!.Accepted);
+        AssertEqual("Bearer " + token.Value, handler.Authorization);
+        AssertTrue(handler.Body.Contains(manifest.Sha256, StringComparison.Ordinal));
+        AssertTrue(handler.Body.Contains("\"contentHash\":\"", StringComparison.Ordinal));
+        AssertTrue(handler.Body.Contains("\"contractHash\":\"", StringComparison.Ordinal));
+        AssertTrue(handler.Body.Contains("\"sides\":[\"client\"]", StringComparison.Ordinal));
+        AssertTrue(handler.Body.Contains("\"capabilities\":[]", StringComparison.Ordinal));
+        AssertTrue(handler.Body.Contains("Rf4.Ofcm.Tests", StringComparison.Ordinal));
+        var binding = client.SubmitItemBindingsAsync(
+            new Uri("https://ofcm.test/ofcm/v1/handshake"),
+            token,
+            manifest.Sha256,
+            new Dictionary<string, int> { ["ofcm_sample_item"] = 16434 },
+            CancellationToken.None).GetAwaiter().GetResult();
+        AssertEqual(HttpStatusCode.OK, binding.StatusCode);
+        AssertEqual("/ofcm/v1/item-bindings", handler.LastPath);
+        AssertTrue(handler.Body.Contains("\"numericId\":16434", StringComparison.Ordinal));
+    });
+}
+
+static void AssetBundleMetadataParses()
+{
+    var metadata = AssetBundleMetadata.FromProperties(new Dictionary<string, string>
+    {
+        ["sha256"] = new string('A', 64),
+        ["unityVersion"] = "2022.3.62f3",
+        ["allowMonoBehaviour"] = "true",
+        ["bundleDependencies"] = "base.bundle, dlc.bundle"
+    });
+
+    AssertEqual(new string('a', 64), metadata.Sha256);
+    AssertEqual("2022.3.62f3", metadata.UnityVersion);
+    AssertTrue(metadata.AllowMonoBehaviour);
+    AssertSequence(new[] { "base.bundle", "dlc.bundle" }, metadata.BundleDependencies);
+}
+
+static void AssetBundleIntegrityVerifiesMatchingHash()
+{
+    WithTempRoot(root =>
+    {
+        var path = Path.Combine(root, "test.bundle");
+        File.WriteAllBytes(path, new byte[] { 1, 2, 3, 4 });
+        var sha256 = AssetBundleIntegrityVerifier.ComputeSha256(path);
+        var metadata = AssetBundleMetadata.FromProperties(new Dictionary<string, string>
+        {
+            ["sha256"] = sha256,
+            ["unityVersion"] = "2022.3.62f3"
+        });
+
+        var result = AssetBundleIntegrityVerifier.Verify(path, metadata, "2022.3.62f3");
+        AssertTrue(result.IsValid);
+        AssertEqual(sha256, result.ActualSha256);
+    });
+}
+
+static void AssetBundleIntegrityRejectsChangedBytes()
+{
+    WithTempRoot(root =>
+    {
+        var path = Path.Combine(root, "test.bundle");
+        File.WriteAllBytes(path, new byte[] { 1, 2, 3, 4 });
+        var metadata = AssetBundleMetadata.FromProperties(new Dictionary<string, string>
+        {
+            ["sha256"] = new string('0', 64),
+            ["unityVersion"] = "2022.3.62f3"
+        });
+
+        var result = AssetBundleIntegrityVerifier.Verify(path, metadata, "2022.3.62f3");
+        AssertTrue(!result.IsValid);
+        AssertTrue(result.Error!.Contains("mismatch", StringComparison.OrdinalIgnoreCase));
+    });
+}
+
+static void BundleContentRequiresIntegrityMetadata()
+{
+    WithTempRoot(root =>
+    {
+        var mods = Path.Combine(root, "Mods");
+        var mod = Path.Combine(mods, "example.assets");
+        Directory.CreateDirectory(Path.Combine(mod, "content"));
+        File.WriteAllText(Path.Combine(mod, "content", "assets.json"), """
+        {
+          "content": [
+            {
+              "id": "example.assets.bundle",
+              "kind": "asset",
+              "assetKind": "AssetBundle",
+              "bundleFile": "assets/example.bundle",
+              "assetPath": "Assets/Example.prefab"
+            }
+          ]
+        }
+        """);
+        File.WriteAllText(Path.Combine(mod, "mod.json"), """
+        {
+          "id": "example.assets",
+          "version": "1.0.0",
+          "apiVersion": "0.8.0",
+          "contentFiles": ["content/assets.json"]
+        }
+        """);
+
+        using var host = new OfcmHost(new OfcmHostOptions(mods));
+        var result = host.Load();
+        AssertTrue(result.Issues.Count > 0);
+        AssertEqual(0, host.Content.Assets.Count);
+    });
+}
+
+static void ManifestParsesDeclaredCapabilities()
+{
+    WithTempRoot(root =>
+    {
+        WriteManifest(root, """
+        {
+          "id": "community.capabilities",
+          "version": "1.0.0",
+          "apiVersion": "0.8.0",
+          "capabilities": ["state.read", "state.write", "ui.native-panels"]
+        }
+        """);
+        using var host = new OfcmHost(new OfcmHostOptions(root));
+        var result = host.Load();
+        AssertEqual(0, result.Issues.Count);
+        var manifest = host.CreateContentManifest();
+        AssertSequence(
+            new[] { "state.read", "state.write", "ui.native-panels" },
+            manifest.Capabilities);
+    });
+}
+
+static void NativePanelDescriptorParses()
+{
+    using var valid = JsonDocument.Parse(
+        """{"nativePanel":{"kind":"shop","gameObjectId":"fishing_store_01"}}""");
+    AssertTrue(NativePanelRequest.TryParse(
+        valid.RootElement,
+        "nativePanel",
+        out var request,
+        out var error));
+    AssertEqual<string?>(null, error);
+    AssertTrue(request is not null);
+    AssertEqual(NativePanelKind.Shop, request!.Kind);
+    AssertEqual("fishing_store_01", request.GameObjectId);
+
+    using var invalid = JsonDocument.Parse(
+        """{"nativePanel":{"kind":"unknown","gameObjectId":"x"}}""");
+    AssertTrue(!NativePanelRequest.TryParse(
+        invalid.RootElement,
+        "nativePanel",
+        out _,
+        out var parseError));
+    AssertTrue(parseError?.Contains("unsupported", StringComparison.Ordinal) == true);
+}
+
+static void NativePanelOpensMatchingObject()
+{
+    var interop = new FakeNativePanelInterop();
+    var service = new NativePanelService(
+        interop,
+        UnavailableGameReadOnlyApi.Instance,
+        NullOfcmLogger.Instance);
+    var result = service.OpenAsync(
+        new NativePanelRequest(NativePanelKind.Shop, "fishing_store_01"))
+        .GetAwaiter()
+        .GetResult();
+    AssertTrue(result.Opened);
+    AssertEqual("RF4.Client.FishingScene.Shop", result.OpenedTypeName);
+    AssertTrue(interop.Shop.Opened);
+}
+
+static void NativeCafeUsesStaticAction()
+{
+    var interop = new FakeNativePanelInterop();
+    var service = new NativePanelService(
+        interop,
+        UnavailableGameReadOnlyApi.Instance,
+        NullOfcmLogger.Instance);
+    var result = service.OpenAsync(
+        new NativePanelRequest(NativePanelKind.Cafe, "fmarket_01"))
+        .GetAwaiter()
+        .GetResult();
+    AssertTrue(result.Opened);
+    AssertTrue(interop.CafeAction.Opened);
+}
+static void ModStateRefreshAndCasUpdate()
+{
+    var transport = new FakeStateTransport();
+    using var service = new ScopedModStateService(
+        transport,
+        "community.example",
+        NullOfcmLogger.Instance);
+    ModStateSnapshot? changed = null;
+    service.Changed += snapshot => changed = snapshot;
+
+    var initial = service.RefreshAsync().GetAwaiter().GetResult();
+    AssertTrue(initial is not null);
+    AssertEqual(0L, initial!.Revision);
+
+    var update = service.UpdateAsync("""{"enabled":true,"level":3}""")
+        .GetAwaiter()
+        .GetResult();
+    AssertTrue(update.Ok);
+    AssertEqual(1L, update.Snapshot!.Revision);
+    AssertTrue(transport.LastStateSetPayload.Contains("\"expectedRevision\":0", StringComparison.Ordinal));
+
+    transport.Emit(
+        "ofcm.state.snapshot",
+        """{"modId":"community.example","revision":2,"state":{"enabled":false},"updatedAt":1}""");
+    AssertEqual(2L, service.Revision);
+    AssertEqual(null, changed);
+    service.DrainMainThread();
+    AssertEqual(2L, changed!.Revision);
+
+    transport.Emit(
+        "ofcm.state.snapshot",
+        """{"modId":"community.example","revision":1,"state":{"enabled":true},"updatedAt":1}""");
+    service.DrainMainThread();
+    AssertEqual(2L, service.Revision);
+}
+static void WithTempRoot(Action<string> action)
+{
+    var root = Path.Combine(Path.GetTempPath(), "rf4-ofcm-tests", Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(root);
+    try
+    {
+        action(root);
+    }
+    finally
+    {
+        var full = Path.GetFullPath(root);
+        var temp = Path.GetFullPath(Path.GetTempPath());
+        if (full.StartsWith(temp, StringComparison.OrdinalIgnoreCase))
+        {
+            Directory.Delete(full, recursive: true);
+        }
+    }
+}
+
+static void AssertTrue(bool condition)
+{
+    if (!condition)
+    {
+        throw new InvalidOperationException("Assertion failed.");
+    }
+}
+
+static void AssertEqual<T>(T expected, T actual)
+{
+    if (!EqualityComparer<T>.Default.Equals(expected, actual))
+    {
+        throw new InvalidOperationException($"Expected '{expected}', got '{actual}'.");
+    }
+}
+
+static void AssertSequence<T>(IEnumerable<T> expected, IEnumerable<T> actual)
+{
+    var expectedArray = expected.ToArray();
+    var actualArray = actual.ToArray();
+    if (!expectedArray.SequenceEqual(actualArray))
+    {
+        throw new InvalidOperationException(
+            $"Expected [{string.Join(", ", expectedArray)}], got [{string.Join(", ", actualArray)}].");
+    }
+}
+
+internal sealed class FakeGameApi : IGameReadOnlyApi
+{
+    public GameApiState State => GameApiState.Available;
+    public OfcmGameCapabilities Capabilities => OfcmGameCapabilities.PlayerState | OfcmGameCapabilities.Scene;
+    public string StatusMessage => "fake";
+
+    public bool TryGetPlayerState(out PlayerStateSnapshot? snapshot)
+    {
+        snapshot = new PlayerStateSnapshot(0.75f, 0.8f, 1f, 1f, DateTimeOffset.UtcNow);
+        return true;
+    }
+
+    public bool TryGetPlayerProfile(out PlayerProfileSnapshot? snapshot)
+    {
+        snapshot = new PlayerProfileSnapshot(
+            "00000000-0000-0000-0000-000000000001",
+            "TestPlayer",
+            "avatar",
+            "level_test",
+            DateTimeOffset.UtcNow);
+        return true;
+    }
+
+    public bool TryGetRigState(out RigStateSnapshot? snapshot)
+    {
+        snapshot = null;
+        return false;
+    }
+
+    public bool TryGetScene(out SceneSnapshot? snapshot)
+    {
+        snapshot = new SceneSnapshot("TestScene", "Assets/TestScene.unity", 1);
+        return true;
+    }
+}
+
+namespace UnityEngine.SceneManagement
+{
+    public readonly struct Scene
+    {
+        public Scene(string name, string path, int buildIndex)
+        {
+            this.name = name;
+            this.path = path;
+            this.buildIndex = buildIndex;
+        }
+
+        public string name { get; }
+        public string path { get; }
+        public int buildIndex { get; }
+    }
+
+    public static class SceneManager
+    {
+        public static Scene GetActiveScene() =>
+            new("OfcmTestScene", "Assets/OfcmTestScene.unity", 7);
+    }
+}
+internal static class nnfmkefpbdi
+{
+    public static hncnmlgnhjm dkbkbgdpfkk { get; set; } = new();
+}
+
+internal sealed class hncnmlgnhjm
+{
+    public gnjdcldedba dpccpdkjhjm { get; } = new();
+    public Guid nldijppcekm { get; } = Guid.Parse("00000000-0000-0000-0000-000000000042");
+    public string bfgognhplgk { get; } = "OfcmPlayer";
+    public string dojionhocjg { get; } = "avatar.png";
+    public string bjcafkfpjkp { get; } = "level_test";
+}
+
+internal sealed class gnjdcldedba
+{
+    public float odbiihjlfop => 0.75f;
+    public float odmpgbjjlnc => 0.82f;
+    public float pfmkddjjegc => 0.9f;
+    public float clccbkjffpd => 0.05f;
+}
+internal sealed class RUILoadIndicator : UnityEngine.Object
+{
+    public object state = new RodRigFishingSet();
+}
+
+internal sealed class RodRigFishingSet
+{
+    public int opmmalbglpl = 3;
+    public float fackmclpcoh => 0.012f;
+    public float ongpajdanel => 0.02f;
+    public float mfejlichkdj => 0.6f;
+    public bool kcfbnmeplil => true;
+}
+
+internal sealed class TestSession : ISessionContext
+{
+    public TestSession(string sessionId, string playerId)
+    {
+        SessionId = sessionId;
+        PlayerId = playerId;
+    }
+
+    public string SessionId { get; }
+    public string PlayerId { get; }
+    public string ServerEndpoint => "test";
+    public bool IsPrivateServer => true;
+}
+
+namespace UnityEngine
+{
+    public class Object
+    {
+        public static Object FindObjectOfType(Type type) =>
+            type == typeof(RUILoadIndicator) ? new RUILoadIndicator() : null!;
+    }
+}
+
+sealed class FakeAssetService : IAssetService
+{
+    public bool TryLoadAsset(string contentId, out object? asset)
+    {
+        asset = LoadAsset(contentId);
+        return asset is not null;
+    }
+
+    public object? LoadAsset(string contentId) => contentId;
+
+    public IReadOnlyList<object> LoadAllAssets(string contentId) => new[] { (object)contentId };
+}
+
+sealed class RpcTestHandler : HttpMessageHandler
+{
+    private readonly Func<HttpRequestMessage, HttpResponseMessage> _responder;
+
+    public RpcTestHandler(Func<HttpRequestMessage, HttpResponseMessage> responder)
+    {
+        _responder = responder;
+    }
+
+    public string LastPath { get; private set; } = string.Empty;
+    public string LastBody { get; private set; } = string.Empty;
+
+    protected override async Task<HttpResponseMessage> SendAsync(
+        HttpRequestMessage request,
+        CancellationToken cancellationToken)
+    {
+        LastPath = request.RequestUri?.AbsolutePath ?? string.Empty;
+        LastBody = request.Content is null
+            ? string.Empty
+            : await request.Content.ReadAsStringAsync(cancellationToken);
+        return _responder(request);
+    }
+
+    public static HttpResponseMessage JsonResponse(string json) =>
+        new(HttpStatusCode.OK)
+        {
+            Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json")
+        };
+}
+
+sealed class RecordingHandler : HttpMessageHandler
+{
+    public string? Authorization { get; private set; }
+    public string Body { get; private set; } = string.Empty;
+    public string LastPath { get; private set; } = string.Empty;
+
+    protected override async Task<HttpResponseMessage> SendAsync(
+        HttpRequestMessage request,
+        CancellationToken cancellationToken)
+    {
+        Authorization = request.Headers.Authorization?.ToString();
+        LastPath = request.RequestUri?.AbsolutePath ?? string.Empty;
+        Body = request.Content is null
+            ? string.Empty
+            : await request.Content.ReadAsStringAsync(cancellationToken);
+        return new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(
+                """{"accepted":true,"apiVersion":"ofcm.v1","contentHash":"x","requiredCapabilities":[],"serverTime":1}""",
+                System.Text.Encoding.UTF8,
+                "application/json")
+        };
+    }
+}
+
+
+internal sealed class FakeCafePanel
+{
+    public string marketID { get; init; } = "fmarket_01";
+}
+
+internal sealed class FakeCafeAction
+{
+    public static FakeCafeAction __9 { get; } = new();
+    public bool Opened { get; private set; }
+    public void eogglkmaamn() => Opened = true;
+}
+
+internal sealed class FakeShopPanel
+{
+    public string storeID { get; init; } = "fishing_store_01";
+    public bool Opened { get; private set; }
+
+    public void mhpbpfjpnkh()
+    {
+        Opened = true;
+    }
+}
+
+internal sealed class CollectingOfcmLogger : IOfcmLogger
+{
+    public List<string> Messages { get; } = new();
+
+    public void Log(OfcmLogLevel level, string message, Exception? exception = null)
+    {
+        Messages.Add($"{level}: {message}");
+    }
+}
+
+internal sealed class FakeNativePanelInterop : IGameInteropApi
+{
+    public FakeShopPanel Shop { get; } = new();
+    public FakeCafePanel Cafe { get; } = new();
+    public FakeCafeAction CafeAction => FakeCafeAction.__9;
+    public bool IsAvailable => true;
+    public string StatusMessage => "fake native interop";
+
+    public IReadOnlyList<GameTypeDescriptor> FindTypes(
+        string query,
+        int limit = 100,
+        bool includeUnity = false) => Array.Empty<GameTypeDescriptor>();
+
+    public GameTypeDescriptor? GetType(string fullName) =>
+        string.Equals(fullName, "RF4.Client.FishingScene.Shop", StringComparison.Ordinal)
+            ? new GameTypeDescriptor(
+                fullName,
+                "Shop",
+                "Assembly-CSharp",
+                "FishingBaseObject",
+                isValueType: false,
+                isEnum: false,
+                isObfuscated: false)
+            : null;
+
+    public IReadOnlyList<GameMemberDescriptor> GetMembers(string fullName) =>
+        Array.Empty<GameMemberDescriptor>();
+
+    public RawGameObjectRef? FindObject(string fullName, bool includeInactive = false) =>
+        FindObjects(fullName, includeInactive).FirstOrDefault();
+
+    public IReadOnlyList<RawGameObjectRef> FindObjects(string fullName, bool includeInactive = false) =>
+        fullName switch
+        {
+            "RF4.Client.FishingScene.Shop" => new[]
+            {
+                new RawGameObjectRef(
+                    "RF4.Client.FishingScene.Shop",
+                    "Shop",
+                    pointer: 1,
+                    Shop)
+            },
+            "RF4.Client.FishingScene.Cafe" => new[]
+            {
+                new RawGameObjectRef(
+                    "RF4.Client.FishingScene.Cafe",
+                    "Cafe",
+                    pointer: 2,
+                    Cafe)
+            },
+            _ => Array.Empty<RawGameObjectRef>()
+        };
+
+    public object? GetStaticMember(string typeName, string memberName) =>
+        TryGetStaticMember(typeName, memberName, out var value) ? value : null;
+
+    public bool TryGetStaticMember(string typeName, string memberName, out object? value)
+    {
+        if (string.Equals(typeName, "RF4.Client.FishingScene.Cafe+__c", StringComparison.Ordinal) &&
+            memberName is "__9" or "<>9")
+        {
+            value = FakeCafeAction.__9;
+            return true;
+        }
+        value = null;
+        return false;
+    }
+
+    public bool TrySetStaticMember(string typeName, string memberName, object? value) => false;
+    public object? InvokeStatic(string typeName, string methodName, params object?[] arguments) => null;
+    public bool TryInvokeStatic(string typeName, string methodName, out object? result, params object?[] arguments)
+    {
+        result = null;
+        return false;
+    }
+
+    public object? GetMember(RawGameObjectRef target, string memberName) =>
+        TryGetMember(target, memberName, out var value) ? value : null;
+
+    public bool TryGetMember(RawGameObjectRef target, string memberName, out object? value)
+    {
+        var type = target.UnderlyingObject.GetType();
+        var property = type.GetProperty(memberName);
+        if (property is not null)
+        {
+            value = property.GetValue(target.UnderlyingObject);
+            return true;
+        }
+        var field = type.GetField(memberName);
+        if (field is not null)
+        {
+            value = field.GetValue(target.UnderlyingObject);
+            return true;
+        }
+        value = null;
+        return false;
+    }
+
+    public bool TrySetMember(RawGameObjectRef target, string memberName, object? value) => false;
+    public object? Invoke(RawGameObjectRef target, string methodName, params object?[] arguments) =>
+        TryInvoke(target, methodName, out var result, arguments) ? result : null;
+
+    public bool TryInvoke(
+        RawGameObjectRef target,
+        string methodName,
+        out object? result,
+        params object?[] arguments)
+    {
+        var method = target.UnderlyingObject.GetType().GetMethod(methodName);
+        if (method is null)
+        {
+            result = null;
+            return false;
+        }
+        result = method.Invoke(target.UnderlyingObject, arguments);
+        return true;
+    }
+}
+
+internal sealed class FakeStateTransport : IModRpcTransport, IDisposable
+{
+    private readonly List<(string EventName, Action<ModRpcEvent> Handler)> _subscriptions = new();
+    public string LastStateSetPayload { get; private set; } = string.Empty;
+
+    public Task<ModRpcResult> CallAsync(
+        string modId,
+        string method,
+        string payloadJson,
+        CancellationToken cancellationToken)
+    {
+        if (string.Equals(method, "ofcm.state.get", StringComparison.Ordinal))
+        {
+            return Task.FromResult(new ModRpcResult(
+                true,
+                """{"modId":"community.example","revision":0,"state":{},"updatedAt":0}"""));
+        }
+        if (string.Equals(method, "ofcm.state.set", StringComparison.Ordinal))
+        {
+            LastStateSetPayload = payloadJson;
+            return Task.FromResult(new ModRpcResult(
+                true,
+                """{"modId":"community.example","revision":1,"state":{"enabled":true,"level":3},"updatedAt":1}"""));
+        }
+        return Task.FromResult(new ModRpcResult(false, "{}", "unexpected method"));
+    }
+
+    public IDisposable Subscribe(
+        string modId,
+        string eventName,
+        Action<ModRpcEvent> handler)
+    {
+        var item = (eventName, handler);
+        _subscriptions.Add(item);
+        return new Subscription(() => _subscriptions.Remove(item));
+    }
+
+    public void Emit(string eventName, string payloadJson)
+    {
+        var value = new ModRpcEvent("evt-state", "community.example", eventName, payloadJson, 1);
+        foreach (var subscription in _subscriptions.ToArray())
+        {
+            if (string.Equals(subscription.EventName, eventName, StringComparison.Ordinal))
+            {
+                subscription.Handler(value);
+            }
+        }
+    }
+
+    public void Dispose() => _subscriptions.Clear();
+
+    private sealed class Subscription : IDisposable
+    {
+        private readonly Action _dispose;
+        public Subscription(Action dispose) => _dispose = dispose;
+        public void Dispose() => _dispose();
+    }
+}

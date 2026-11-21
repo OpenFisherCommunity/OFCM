@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OFCM Mod Manager</title>
+<style>
+:root{color-scheme:dark;--bg:#07101a;--panel:#101d2c;--panel2:#15263a;--line:#243b52;--text:#e8f1fb;--muted:#8da4ba;--accent:#42b8ff;--ok:#43d89b;--warn:#ffbf5b;--bad:#ff7188}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 15% 0%,#14304a 0,transparent 35%),var(--bg);color:var(--text);font:14px/1.55 "Segoe UI","Microsoft YaHei",sans-serif}
+header{padding:24px 28px 18px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:18px}header h1{font-size:22px;margin:0}header p{margin:3px 0 0;color:var(--muted)}.grow{flex:1}.badge{padding:5px 9px;border:1px solid var(--line);border-radius:999px;color:var(--muted);font-size:12px}.badge.ok{color:var(--ok);border-color:#245744}.badge.warn{color:var(--warn);border-color:#654d23}
+main{padding:22px 28px 50px;max-width:1500px;margin:auto}.grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:14px}.card{background:linear-gradient(160deg,var(--panel),#0d1826);border:1px solid var(--line);border-radius:14px;padding:16px}.metric b{display:block;font-size:26px}.metric span{color:var(--muted)}section{margin-top:22px}.section-head{display:flex;align-items:center;gap:12px;margin-bottom:10px}.section-head h2{font-size:17px;margin:0}.search{margin-left:auto;background:#07131f;border:1px solid var(--line);color:var(--text);border-radius:9px;padding:9px 12px;min-width:260px;outline:none}.search:focus{border-color:var(--accent)}.install{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.install input[type=file]{max-width:230px;color:var(--muted)}.install label{font-size:12px;color:var(--muted)}.trust-editor{width:100%;min-height:260px;background:#07131f;border:1px solid var(--line);color:var(--text);border-radius:10px;padding:12px;font:12px/1.5 Consolas,monospace;resize:vertical}.trust-actions{display:flex;align-items:center;gap:10px;margin-top:10px}
+.banner{display:none;margin:16px 0;padding:12px 14px;border:1px solid #6b5120;background:#362913;color:#ffe2a6;border-radius:10px}.banner.on{display:block}.mods{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.mod h3{margin:0;font-size:16px}.mod-id{font:11px Consolas,monospace;color:var(--muted);word-break:break-all}.tags{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0}.tag{font-size:11px;padding:3px 7px;border-radius:6px;background:#172a3e;border:1px solid var(--line);color:#abc4dc}.tag.client{color:#7cc4ff}.tag.server{color:#67e8b6}.tag.shared{color:#d6a6ff}.tag.off{color:#ff8293}.tag.scope-player{color:#ffd479;border-color:#655126}.tag.scope-global{color:#ff9b78;border-color:#6e3d31;background:#31201c}.tag.runtime{color:#c9b6ff}.tag.native{color:#7ef0d2;border-color:#235c50}.mod.global{border-color:#684034;box-shadow:inset 0 0 0 1px #3f2822}.mod-foot{display:flex;align-items:center;gap:10px;margin-top:12px}.toggle{margin-left:auto;border:1px solid var(--line);background:#132338;color:var(--text);padding:7px 12px;border-radius:8px;cursor:pointer}.toggle:hover{border-color:var(--accent)}.toggle.on{background:#12382c;color:#70efb8}.toggle.danger{color:#ff9aac;border-color:#67303b}.toggle.danger:hover{border-color:#c34d64;background:#351821}.muted{color:var(--muted)}.mono{font-family:Consolas,monospace;font-size:11px}.table-wrap{overflow:auto;border:1px solid var(--line);border-radius:12px}table{width:100%;border-collapse:collapse}th,td{padding:10px 12px;border-bottom:1px solid #1d3146;text-align:left;white-space:nowrap}th{background:#0d1a28;color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.06em}tr:last-child td{border-bottom:0}.empty{padding:24px;color:var(--muted);text-align:center}.error{color:var(--bad)}@media(max-width:1250px){.grid{grid-template-columns:repeat(3,1fr)}}@media(max-width:1050px){.grid{grid-template-columns:repeat(2,1fr)}.mods{grid-template-columns:1fr}}@media(max-width:640px){header{padding:18px}main{padding:16px}.grid{grid-template-columns:1fr}.search{min-width:0;width:100%} .section-head{flex-wrap:wrap}}
+</style>
+</head>
+<body>
+<header>
+  <div><h1>OFCM Mod Manager</h1><p>OpenFisherCommunityMods · 服务端 Mod、内容绑定与运行态概览</p></div>
+  <div class="grow"></div>
+  <span id="health" class="badge">连接中</span>
+</header>
+<main>
+  <div id="banner" class="banner">Mod 启停已修改。重启 <b>ofcm-gameserver</b> 后生效。</div>
+  <div class="grid">
+    <div class="card metric"><b id="modCount">-</b><span>Mod 总数</span></div>
+    <div class="card metric"><b id="bindingCount">-</b><span>在线/最近绑定</span></div>
+    <div class="card metric"><b id="contentCount">-</b><span>内容定义</span></div>
+    <div class="card metric"><b id="poiCount">-</b><span>商店 / POI</span></div>
+    <div class="card metric"><b id="itemCount">-</b><span>物品定义</span></div>
+  </div>
+  <div class="grid" style="margin-top:14px">
+    <div class="card metric"><b id="numericBindingCount">-</b><span>玩家 numericId 绑定</span></div>
+    <div class="card metric"><b id="itemOriginCount">-</b><span>物品来源记录</span></div>
+    <div class="card metric"><b id="nativeModCount">-</b><span>Native Mod</span></div>
+    <div class="card metric"><b id="hookCount">-</b><span>声明 Hook</span></div>
+    <div class="card metric"><b id="globalModCount">-</b><span>全局 Mod</span></div>
+  </div>
+
+  <section>
+    <div class="section-head"><h2>Mod 与运行端</h2><div class="install"><input id="packageFile" type="file" accept=".zip,application/zip"><label><input id="overwritePackage" type="checkbox"> 覆盖同 ID</label><button id="installButton" class="toggle">安装 ZIP</button></div><input id="search" class="search" placeholder="搜索 ID、scope、runtime、能力..."></div>
+    <div id="mods" class="mods"></div>
+    <div id="modsError" class="error"></div>
+  </section>
+
+  <section>
+    <div class="section-head"><h2>客户端内容绑定</h2></div>
+    <div class="table-wrap"><table><thead><tr><th>User ID</th><th>Client</th><th>状态</th><th>内容哈希</th><th>Mods</th><th>Capabilities</th><th>过期时间</th></tr></thead><tbody id="bindings"></tbody></table></div>
+  </section>
+
+  <section>
+    <div class="section-head"><h2>Trust Store</h2><span class="muted">Ed25519 发布者公钥、强制签名与撤销</span></div>
+    <textarea id="trustJson" class="trust-editor" spellcheck="false"></textarea>
+    <div class="trust-actions"><button id="saveTrustButton" class="toggle">保存 Trust Store</button><span id="trustMessage" class="muted"></span></div>
+  </section>
+
+  <section>
+    <div class="section-head"><h2>隔离区</h2><span class="muted">已卸载但可恢复或被永久清理的 Mod</span></div>
+    <div class="table-wrap"><table><thead><tr><th>目录</th><th>Mod</th><th>版本</th><th>大小</th><th>时间</th><th>操作</th></tr></thead><tbody id="quarantineEntries"></tbody></table></div>
+  </section>
+
+  <section>
+    <div class="section-head"><h2>Native Hook 状态</h2><span class="muted">最近 200 条客户端上报</span></div>
+    <div class="table-wrap"><table><thead><tr><th>User ID</th><th>Mod</th><th>Hook</th><th>状态</th><th>地址</th><th>详情</th><th>更新时间</th></tr></thead><tbody id="hookStatuses"></tbody></table></div>
+  </section>
+
+  <section>
+    <div class="section-head"><h2>内容分布</h2></div>
+    <div id="contentKinds" class="mods"></div>
+  </section>
+</main>
+<script>
+let state=null;
+const el=id=>document.getElementById(id);
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+async function api(path,opt){const r=await fetch(path,opt);if(!r.ok)throw new Error(await r.text()||('HTTP '+r.status));return r.json()}
+async function load(){
+  try{
+    state=await api('/ofcm/v1/admin/status');
+    el('health').textContent='已连接'; el('health').className='badge ok';
+    render(); el('modsError').textContent='';
+  }catch(e){el('health').textContent='连接失败';el('health').className='badge warn';el('modsError').textContent=e.message}
+}
+function render(){
+  if(!state)return;
+  el('banner').className='banner'+(state.restartRequired?' on':'');
+  el('modCount').textContent=state.mods.length;
+  el('bindingCount').textContent=state.bindings.length;
+  el('contentCount').textContent=Object.values(state.contentKinds).reduce((a,b)=>a+b,0);
+  el('poiCount').textContent=`${state.shops} / ${state.pointsOfInterest}`;
+  el('itemCount').textContent=state.itemDefinitions||0;
+  el('numericBindingCount').textContent=state.numericBindings||0;
+  el('itemOriginCount').textContent=state.itemOrigins||0;
+  el('nativeModCount').textContent=state.mods.filter(m=>m.runtime==='native'||m.clientRuntime==='native'||m.serverRuntime==='native').length;
+  el('hookCount').textContent=state.mods.reduce((n,m)=>n+(m.hookCount||0),0);
+  el('globalModCount').textContent=state.mods.filter(m=>m.scope==='global').length;
+  const q=el('search').value.trim().toLowerCase();
+  const mods=state.mods.filter(m=>!q||[m.id,m.name,m.version,m.scope,m.runtime,m.clientRuntime,m.serverRuntime,m.nativeEntry,m.publisherId,m.signerKeyId,...(m.capabilities||[])].join(' ').toLowerCase().includes(q));
+  el('mods').innerHTML=mods.length?mods.map(m=>{
+    const tags=[
+      m.scope==='global'?'<span class="tag scope-global">global</span>':'<span class="tag scope-player">player</span>',
+      m.runtime?`<span class="tag runtime">${esc(m.runtime)}</span>`:'',
+      m.client?'<span class="tag client">client</span>':'',
+      m.server?`<span class="tag server">server${m.serverRuntime&&m.serverRuntime!=='none'?' · '+esc(m.serverRuntime):''}</span>`:'',
+      m.shared?'<span class="tag shared">shared</span>':'',
+      m.clientRuntime==='native'||m.runtime==='native'?'<span class="tag native">native</span>':'',
+      m.hookCount?`<span class="tag native">${m.hookCount} hooks</span>`:'',
+      m.signatureState?`<span class="tag ${m.signatureState==='signed-valid'?'native':m.signatureState==='invalid'?'off':'runtime'}">${esc(m.signatureState)}</span>`:'',
+      !m.enabled?'<span class="tag off">disabled</span>':''
+    ].join('');
+    const entry=m.nativeEntry||m.clientEntry||m.serverEntry||'declarative / data-only';
+    return `<article class="card mod ${m.scope==='global'?'global':''}"><h3>${esc(m.name||m.id)}</h3><div class="mod-id">${esc(m.id)} · ${esc(m.version)}</div><div class="tags">${tags}${(m.capabilities||[]).map(c=>`<span class="tag">${esc(c)}</span>`).join('')}</div><div class="mod-foot"><span class="muted mono">${esc(entry)}</span><button class="toggle danger" onclick="uninstallMod('${esc(m.id)}')">卸载</button><button class="toggle ${m.enabled?'on':''}" onclick="toggleMod('${esc(m.id)}',${!m.enabled})">${m.enabled?'禁用':'启用'}</button></div></article>`;
+  }).join(''):'<div class="empty">没有匹配的 Mod</div>';
+  el('bindings').innerHTML=state.bindings.length?state.bindings.map(b=>`<tr><td>${b.userId}</td><td>${esc(b.clientId)}</td><td>${b.accepted?'<span class="tag server">accepted</span>':'<span class="tag off">rejected</span>'}</td><td class="mono">${esc(b.contentHash.slice(0,16))}…</td><td class="mono">${esc((b.mods||[]).map(m=>m.id||m).join(', '))}</td><td class="mono">${esc((b.capabilities||[]).join(', '))}</td><td>${esc(b.expiresAt)}</td></tr>`).join(''):'<tr><td colspan="7" class="empty">暂无绑定</td></tr>';
+  const hookStatuses=state.hookStatuses||[];
+  el('hookStatuses').innerHTML=hookStatuses.length?hookStatuses.map(h=>{
+    const cls=h.state==='installed'?'server':h.state==='failed'?'off':h.state==='resolved'?'client':'';
+    return `<tr><td>${h.userId}</td><td class="mono">${esc(h.modId)}</td><td class="mono">${esc(h.hookId)}</td><td><span class="tag ${cls}">${esc(h.state)}</span></td><td class="mono">${esc(h.address||'-')}</td><td>${esc(h.detail||'-')}</td><td>${esc(h.updatedAt)}</td></tr>`;
+  }).join(''):'<tr><td colspan="7" class="empty">暂无 Native Hook 上报</td></tr>';
+  const kinds=Object.entries(state.contentKinds||{});
+  el('contentKinds').innerHTML=kinds.length?kinds.map(([k,v])=>`<div class="card metric"><b>${v}</b><span>${esc(k)}</span></div>`).join(''):'<div class="empty">暂无 OFCM 内容定义</div>';
+}
+async function toggleMod(id,enabled){
+  if(!confirm(`${enabled?'启用':'禁用'} ${id}？修改将在重启 gameserver 后生效。`))return;
+  try{await api(`/ofcm/v1/admin/mods/${encodeURIComponent(id)}/enabled`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled})});await load()}catch(e){alert(e.message)}
+}
+function formatBytes(n){if(n<1024)return n+' B';if(n<1048576)return (n/1024).toFixed(1)+' KB';return (n/1048576).toFixed(1)+' MB'}
+async function loadQuarantine(){
+  try{const result=await api('/ofcm/v1/admin/quarantine');const entries=result.entries||[];el('quarantineEntries').innerHTML=entries.length?entries.map(q=>`<tr><td class="mono">${esc(q.name)}</td><td class="mono">${esc(q.modId||'-')}</td><td>${esc(q.version||'-')}</td><td>${formatBytes(q.size||0)}</td><td>${esc(q.modifiedAt)}</td><td><button class="toggle" onclick="restoreQuarantine('${esc(q.name)}')">恢复</button> <button class="toggle danger" onclick="purgeQuarantine('${esc(q.name)}')">永久删除</button></td></tr>`).join(''):'<tr><td colspan="6" class="empty">隔离区为空</td></tr>';}
+  catch(e){el('quarantineEntries').innerHTML=`<tr><td colspan="6" class="error">${esc(e.message)}</td></tr>`}
+}
+async function restoreQuarantine(name){if(!confirm(`恢复 ${name}？重启 ofcm-gameserver 后生效。`))return;try{await api(`/ofcm/v1/admin/quarantine/${encodeURIComponent(name)}/restore`,{method:'POST'});await Promise.all([load(),loadQuarantine()]);el('banner').className='banner on'}catch(e){alert(e.message)}}
+async function purgeQuarantine(name){if(!confirm(`永久删除 ${name}？此操作无法撤销。`))return;try{await api(`/ofcm/v1/admin/quarantine/${encodeURIComponent(name)}?confirm=purge`,{method:'DELETE'});await loadQuarantine()}catch(e){alert(e.message)}}
+async function loadTrust(){
+  try{const trust=await api('/ofcm/v1/admin/trust');el('trustJson').value=JSON.stringify(trust,null,2);el('trustMessage').textContent='';}
+  catch(e){el('trustMessage').textContent=e.message}
+}
+async function saveTrust(){
+  let trust; try{trust=JSON.parse(el('trustJson').value)}catch(e){el('trustMessage').textContent='JSON 格式错误: '+e.message;return}
+  el('saveTrustButton').disabled=true; el('trustMessage').textContent='正在保存...';
+  try{const result=await api('/ofcm/v1/admin/trust',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(trust)});el('trustJson').value=JSON.stringify(result.trust,null,2);el('trustMessage').textContent='已保存并立即应用';await load();}
+  catch(e){el('trustMessage').textContent=e.message}
+  finally{el('saveTrustButton').disabled=false}
+}
+async function installPackage(){
+  const file=el('packageFile').files[0]; if(!file){alert('请选择 .zip Mod 包');return}
+  const form=new FormData(); form.append('package',file); form.append('overwrite',el('overwritePackage').checked?'1':'0');
+  el('installButton').disabled=true; el('modsError').textContent='正在校验并安装...';
+  try{
+    const result=await api('/ofcm/v1/admin/mods/install',{method:'POST',body:form});
+    el('modsError').textContent=`已安装 ${result.modId} ${result.version}，重启 ofcm-gameserver 后生效。`;
+    el('packageFile').value=''; el('overwritePackage').checked=false; await load(); el('banner').className='banner on';
+  }catch(e){el('modsError').textContent=e.message}
+  finally{el('installButton').disabled=false}
+}
+async function uninstallMod(id){
+  if(!confirm(`卸载 ${id}？Mod 会移入可恢复的 .ofcm-uninstalled 隔离区，重启 ofcm-gameserver 后生效。`))return;
+  try{await api(`/ofcm/v1/admin/mods/${encodeURIComponent(id)}/uninstall`,{method:'POST'});await load();el('banner').className='banner on'}catch(e){alert(e.message)}
+}
+el('saveTrustButton').addEventListener('click',saveTrust);
+el('installButton').addEventListener('click',installPackage);
+el('search').addEventListener('input',render);
+load();loadTrust();loadQuarantine();setInterval(load,15000);
+</script>
+</body>
+</html>

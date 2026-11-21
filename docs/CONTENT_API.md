@@ -1,0 +1,156 @@
+# 内容与聊天 API
+
+## 声明式内容文件
+
+内容文件使用 `content` 数组：
+
+```json
+{
+  "content": [
+    {
+      "id": "community.example.lake.float",
+      "kind": "item",
+      "displayName": "Lake Float",
+      "systemId": "community_example_lake_float",
+      "categoryId": 5,
+      "numericId": 16001,
+      "configType": "FloatConfig",
+      "configFields": {
+        "weightG": "8.5"
+      },
+      "properties": {
+        "buoyancy": "floating"
+      },
+      "serverAttributes": {
+        "tradeable": false
+      }
+    }
+  ]
+}
+```
+
+`kind=item` 的必填字段是 `systemId`、`displayName`、`categoryId` 和合法 `numericId`。`configType` 必须是客户端存在的 IL2CPP 配置类型，服务端不会猜测配置结构。
+
+## 地图和 POI
+
+```json
+{
+  "content": [
+    {
+      "id": "community.example.lake.map",
+      "kind": "map",
+      "displayName": "Community Lake",
+      "mapKey": "community_example_lake",
+      "sceneName": "community_example_lake",
+      "assetBundleFile": "assets/lake.bundle",
+      "sceneAssetPath": "Assets/OFCM/Lake.unity",
+      "serverLocationKey": "community_example_lake",
+      "data": {
+        "spawn": {
+          "position": [0.0, 1.2, 0.0],
+          "rotation": [0.0, 0.0, 0.0, 1.0]
+        },
+        "pointsOfInterest": [
+          {
+            "id": "main_dock",
+            "kind": "shop",
+            "position": [12.5, 1.0, -8.25],
+            "interaction": "community.example.lake.shop"
+          }
+        ]
+      }
+    }
+  ]
+}
+```
+
+`data` 是稳定信封，不等于 OFCM 已实现所有玩法。碰撞、鱼群、交互组件和碰撞体仍由 Mod 或服务端解释器实现。
+
+## AssetBundle
+
+Bundle 必须带有完整性属性：
+
+```json
+{
+  "sha256": "<64-char lowercase SHA-256>",
+  "unityVersion": "2022.3.62f3",
+  "allowMonoBehaviour": false,
+  "bundleDependencies": ["shared-assets.bundle"]
+}
+```
+
+运行时加载前会重新计算 SHA-256，检查 Unity 版本、依赖顺序和 PPtr；默认拒绝 MonoBehaviour。使用 `client/tools/bundle/ofcm_bundle.py` 检查和生成元数据。
+
+## C# 内容注册
+
+```csharp
+context.Content.Register(
+    "community.example.lake.note",
+    "note",
+    "Lake Note",
+    new Dictionary<string, string> { ["category"] = "lore" },
+    "{\"text\":\"The lake is calm.\"}");
+
+context.Content.RegisterItem(item);
+context.Content.RegisterGear(gear);
+context.Content.RegisterMap(map);
+context.Content.RegisterAsset(asset);
+```
+
+注册内容必须使用该 Mod 的命名空间。内容在 Mod 作用域内可查询、哈希和回滚。
+
+## 地图运行服务
+
+```csharp
+foreach (var poi in context.Maps.GetPointsOfInterest("community_example_lake"))
+{
+    context.Logger.Info($"{poi.Kind}: {poi.Id}");
+}
+
+using var ready = context.Maps.RegisterSceneReadyHandler(
+    "community_example_lake",
+    scene => context.Logger.Info($"Scene ready: {scene.Scene.SceneName}"));
+
+var teleport = await context.Maps.TeleportAsync("community_example_lake");
+```
+
+`TeleportAsync` 和 `InteractAsync` 通过服务端 RPC 返回意图结果；客户端不会自行修改权威位置或库存。
+
+## 聊天命令
+
+```csharp
+context.Chat.Register(
+    "hello",
+    command => ChatCommandResult.HandledLocal(
+        $"Hello {string.Join(' ', command.Arguments)}"),
+    description: "Example OFCM command",
+    aliases: new[] { "hi" },
+    usage: "!hello [text]");
+```
+
+命令默认吞掉原文；返回 `HandledAndForward` 时保留原聊天。注册随 Mod 卸载自动注销。
+
+## RPC 与 SSE
+
+```csharp
+var result = await context.Rpc.CallAsync(
+    "community.example.lake.status",
+    "{}");
+
+using var subscription = context.Rpc.Subscribe(
+    "ofcm.shop.open",
+    evt => context.Logger.Info($"{evt.ModId}: {evt.PayloadJson}"));
+```
+
+RPC 只接受已绑定登录 token、已协商的内容哈希和已批准的能力。SSE 事件按用户和 Mod 过滤。
+
+服务端推送示例包括：
+
+- `ofcm.notification`
+- `ofcm.shop.open`
+- `ofcm.map.teleport`
+- `ofcm.interaction.prompt`
+- `ofcm.state.snapshot`
+- `ofcm.chat.message`
+
+客户端 UI 默认只提供回退面板；原生商店/鱼市/咖啡厅/工坊页面需要客户端版本能力探测，不能依赖固定混淆字段。

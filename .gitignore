@@ -1,0 +1,43 @@
+# Build and dependency caches
+**/bin/
+**/obj/
+**/.deps/
+**/.vs/
+**/TestResults/
+**/artifacts/
+**/build/
+**/dist/
+
+# Local game/build inputs
+GameAssembly.dll
+global-metadata.dat
+global-metadata*.dat
+*.metadata
+*.assets
+*.bundle
+*.unity3d
+
+# Runtime data and secrets
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.log
+*.pem
+*.key
+*.pfx
+*.p12
+config.yaml
+config.local.yaml
+server_data/
+.ofcm-uninstalled/
+.ofcm-trust.json
+
+# Editor and OS files
+.vscode/
+.idea/
+*.user
+*.suo
+.DS_Store
+Thumbs.db

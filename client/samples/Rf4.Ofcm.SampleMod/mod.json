@@ -1,0 +1,23 @@
+{
+  "id": "community.ofcm.sample",
+  "name": "OFCM Sample Mod",
+  "version": "1.0.0",
+  "apiVersion": "0.8.0",
+  "gameVersion": "4.0.25034",
+  "scope": "player",
+  "enabled": true,
+  "dependencies": [],
+  "loadAfter": [],
+  "client": {
+    "enabled": true,
+    "runtime": "managed",
+    "entry": "Rf4.Ofcm.SampleMod.dll",
+    "entryType": "Rf4.Ofcm.SampleMod.SampleMod",
+    "contentFiles": ["content/items.json"],
+    "capabilities": ["state.read", "state.write", "ui.native-panels"],
+    "hooks": []
+  },
+  "settings": {
+    "debug": "true"
+  }
+}
