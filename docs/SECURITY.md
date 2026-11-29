@@ -2,7 +2,7 @@
 
 ## 允许的使用范围
 
-- 自建 RF4 私服；
+- 自建 RF4 单机模拟器；
 - `rf4mock`；
 - 离线研究环境；
 - 仅在拥有合法客户端副本的情况下做本地构建和测试。
@@ -35,7 +35,7 @@ Native Mod 必须：
 
 - OFCM HTTP 端点要求 HTTPS。
 - 除 policy 外的请求要求 Bearer token。
-- 远程私服应固定证书 SHA-256 指纹。
+- 远程部署应固定证书 SHA-256 指纹。
 - Web Manager 只接受 loopback。
 - 客户端不信任自己提交的 server hash。
 - SSE 不保证可靠补发，写操作必须幂等或带请求回执。

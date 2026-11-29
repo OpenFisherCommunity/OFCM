@@ -1,6 +1,6 @@
 # 安装与运行
 
-> 仅在一次性游戏副本、`rf4mock` 或自有私服中使用。不要连接官方服务器。
+> 仅在一次性游戏副本、`rf4mock` 或单机模拟器中使用。不要连接官方服务器。
 
 ## 客户端
 
@@ -10,7 +10,7 @@
    - `BepInEx/interop/`
    - `BepInEx/config/community.ofcm.loader.cfg`
    - `Mods/OFCM/`
-3. 在启动游戏前设置私服确认变量：
+3. 在启动游戏前设置模拟器确认变量：
 
 ```powershell
 $env:RF4_OFCM_PRIVATE_SERVER_ONLY = '1'
@@ -39,7 +39,7 @@ ServerCertificateSha256 =
 AllowUntrustedServerCertificate = false
 ```
 
-`HandshakeUrl` 没有默认生产地址。启用协商前必须明确配置自己的私服。Loopback 调试可使用自签名证书；远程地址应固定证书指纹，除非你明确接受风险。
+`HandshakeUrl` 没有默认生产地址。启用协商前必须明确配置自己的模拟器地址。Loopback 调试可使用自签名证书；远程地址应固定证书指纹，除非你明确接受风险。
 
 ## 服务端
 

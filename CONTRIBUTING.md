@@ -41,7 +41,7 @@ dotnet run --project .\client\tests\Rf4.Ofcm.Tests\Rf4.Ofcm.Tests.csproj -c Debu
 - 内容 ID 必须属于 Mod 命名空间。
 - 不提交真实玩家数据。
 - 不在代码中硬编码官方服务器地址或私有 token。
-- 示例只能连接 `rf4mock`、loopback 或显式配置的私服。
+- 示例只能连接 `rf4mock`、loopback 或显式配置的模拟器地址。
 - 文档只记录最终操作方式，不提交一次性事故日志和反复决策记录。
 
 ## 提交

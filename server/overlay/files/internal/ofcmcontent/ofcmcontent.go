@@ -1,4 +1,4 @@
-// Package ofcmcontent 定义 OFCM 客户端与私服之间的独立内容协商契约。
+// Package ofcmcontent 定义 OFCM 客户端与模拟器之间的独立内容协商契约。
 //
 // 本包只处理纯数据与策略校验，不依赖网关、SQLite 或 RF4 Hermes 协议。
 package ofcmcontent
@@ -51,7 +51,7 @@ type ModRequirement struct {
 	Required          bool     `json:"required"`
 }
 
-// HandshakeRequest 是 OFCM 客户端提交给私服的内容声明。
+// HandshakeRequest 是 OFCM 客户端提交给模拟器的内容声明。
 type HandshakeRequest struct {
 	APIVersion   string              `json:"apiVersion"`
 	ClientID     string              `json:"clientId"`

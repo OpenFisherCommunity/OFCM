@@ -9,7 +9,7 @@
 | `ofcm_native_api_version` | 返回 `OFCM_NATIVE_ABI_VERSION` |
 | `ofcm_native_load` | 接收 `OfcmNativeHostApiV1`，返回 0 表示成功 |
 | `ofcm_native_game_ready` | Unity 游戏进入可访问状态 |
-| `ofcm_native_session_started` | 私服会话开始，带玩家 ID、端点、私服标记 |
+| `ofcm_native_session_started` | 模拟器会话开始，带玩家 ID、端点、单机标记 |
 | `ofcm_native_session_ended` | 会话结束 |
 | `ofcm_native_shutdown` | 插件卸载或进程关闭 |
 

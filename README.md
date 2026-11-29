@@ -1,10 +1,10 @@
 # OFCM
 
-**OpenFisherCommunityMods（OFCM）** 是面向 **RF4 私服 / rf4mock / 离线研究环境** 的 Mod 宿主、治理层和双端内容扩展平台。
+**OpenFisherCommunityMods（OFCM）** 是面向 **RF4 单机模拟器 / rf4mock / 离线研究环境** 的 Mod 宿主、治理层和双端内容扩展平台。
 
 OFCM 不把 RF4 的混淆内部结构伪装成一套永久稳定的游戏 API。它提供的是可重复的接入与治理手段：Mod 可以走托管代码、Native Hook、声明式内容或服务端 sidecar，OFCM 负责发现、排序、启停、失败隔离、内容哈希、签名、玩家级隔离、RPC/SSE 和服务端准入。
 
-> OFCM 只能用于你控制的私服或离线环境。项目不连接官方服务器，不修改或分发 `GameAssembly.dll`，也不承诺 Mod 代码是安全的沙箱。
+> OFCM 只能用于单机模拟器或离线环境。项目不连接官方服务器，不修改或分发 `GameAssembly.dll`，也不承诺 Mod 代码是安全的沙箱。
 
 ## 能力
 
@@ -105,7 +105,7 @@ community.example.lake/
 - `server-only`：只注册服务端规则或后台任务。
 - `both`：最高优先级；两端 contract 必须匹配。
 
-客户端不是权威数据源。库存、鱼获、价格、结算和奖励必须由私服确认；客户端 Mod 提交请求，服务端 Mod 返回动作意图，由 OFCM host 校验并执行。
+客户端不是权威数据源。库存、鱼获、价格、结算和奖励必须由模拟器确认；客户端 Mod 提交请求，服务端 Mod 返回动作意图，由 OFCM host 校验并执行。
 
 ## 示例与社区 Mod
 

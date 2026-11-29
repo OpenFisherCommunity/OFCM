@@ -77,7 +77,7 @@ public sealed class RemoteShopMod : Rf4ModBase
         catch (Exception ex)
         {
             context.Logger.Warn($"Remote shop open error: {ex.Message}");
-            context.Ui.Notify("远程商店不可用（未完成私服内容协商？）", 6);
+            context.Ui.Notify("远程商店不可用（未完成内容协商？）", 6);
         }
     }
 }
