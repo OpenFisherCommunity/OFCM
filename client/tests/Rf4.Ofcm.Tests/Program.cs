@@ -26,6 +26,8 @@ var tests = new (string Name, Action Run)[]
     ("safety gate rejects escaped mods directory", SafetyGateRejectsEscapedModsDirectory),
     ("safety gate allows in-root mods directory", SafetyGateAllowsInRootModsDirectory),
     ("mod control file toggles mods", ModControlFileTogglesMods),
+    ("mod control file reads legacy disabled file", ModControlFileReadsLegacyDisabledFile),
+    ("mod control file migrates legacy file on write", ModControlFileMigratesLegacyFileOnWrite),
     ("host honors disabled control file", HostHonorsDisabledControlFile),
     ("negotiation client posts manifest", NegotiationClientPostsManifest),
     ("host builtins do not change content hash", HostBuiltinsDoNotChangeContentHash),
@@ -487,6 +489,37 @@ static void ModControlFileTogglesMods()
         ModControlFile.SetEnabled(root, "example.control", true);
         AssertTrue(!ModControlFile.LoadDisabledModIds(root).Contains("example.control"));
         AssertTrue(!File.Exists(Path.Combine(root, ModControlFile.FileName)));
+    });
+}
+
+static void ModControlFileReadsLegacyDisabledFile()
+{
+    WithTempRoot(root =>
+    {
+        File.WriteAllText(
+            Path.Combine(root, ModControlFile.LegacyFileName),
+            "# legacy disabled mods\nexample.legacy\n");
+        AssertTrue(ModControlFile.LoadDisabledModIds(root).Contains("example.legacy"));
+
+        ModControlFile.SetEnabled(root, "example.legacy", true);
+        AssertTrue(!ModControlFile.LoadDisabledModIds(root).Contains("example.legacy"));
+        AssertTrue(!File.Exists(Path.Combine(root, ModControlFile.LegacyFileName)));
+    });
+}
+
+static void ModControlFileMigratesLegacyFileOnWrite()
+{
+    WithTempRoot(root =>
+    {
+        File.WriteAllText(
+            Path.Combine(root, ModControlFile.LegacyFileName),
+            "# legacy disabled mods\nexample.legacy\n");
+
+        ModControlFile.SetEnabled(root, "example.other", false);
+        AssertTrue(ModControlFile.LoadDisabledModIds(root).Contains("example.legacy"));
+        AssertTrue(ModControlFile.LoadDisabledModIds(root).Contains("example.other"));
+        AssertTrue(!File.Exists(Path.Combine(root, ModControlFile.LegacyFileName)));
+        AssertTrue(File.Exists(Path.Combine(root, ModControlFile.FileName)));
     });
 }
 

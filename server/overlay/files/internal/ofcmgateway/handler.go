@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"rf4server/internal/config"
@@ -31,12 +32,14 @@ type TokenStore interface {
 }
 
 type Handler struct {
-	cfg          config.OFCM
-	db           *Persistence
-	tokens       TokenStore
-	log          *slog.Logger
-	rpc          *RPCService
-	contentFiles map[string]string
+	cfg              config.OFCM
+	db               *Persistence
+	tokens           TokenStore
+	log              *slog.Logger
+	rpc              *RPCService
+	contentFiles     map[string]string
+	modChangeMu      sync.Mutex
+	modChangePending bool
 }
 
 func New(cfg config.OFCM, db *Persistence, tokens TokenStore, log *slog.Logger) (*Handler, error) {

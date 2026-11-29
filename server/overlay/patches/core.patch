@@ -2,7 +2,7 @@ diff --git a/config.example.yaml b/config.example.yaml
 index d3b9278..8b28d31 100644
 --- a/config.example.yaml
 +++ b/config.example.yaml
-@@ -35,6 +35,20 @@ gateway:
+@@ -35,6 +35,22 @@ gateway:
      addr: "127.0.0.1:9401"                          # gameserver 内部隧道地址。
      psk: "replace-with-shared-random-secret"        # 必须与 game.tunnel.psk 一致。
  
@@ -14,6 +14,8 @@ index d3b9278..8b28d31 100644
 +    mods_directory: ""              # Server Mod 包目录；为空则不校验 per-Mod contract
 +    required_content_hash: ""       # 64 位 SHA-256；留空表示只要求完成协商
 +    required_capabilities: []        # 例如 ["content.items", "chat.commands"]
++    required_api_version: ""        # Mod 包 apiVersion 准入（ZIP 安装时校验）；留空不校验
++    required_game_version: ""       # Mod 包 gameVersion 准入（ZIP 安装时校验）；留空不校验
 +    handshake_ttl_hours: 24          # 协商绑定有效期；重连需在此窗口内
 +    handshake_grace_sec: 0           # realtime 等待客户端异步协商的宽限秒数（0..30）
 +    max_request_bytes: 65536         # 握手/RPC JSON 最大字节数
@@ -23,7 +25,7 @@ index d3b9278..8b28d31 100644
    # 运行参数默认值，钓鱼限制可通过管理后台覆盖。
    token_ttl_days: 365                 # 登录 token 有效期（天）。
    userid_start: 1000001               # 登录服务分配的第一个 user ID。
-@@ -65,4 +79,7 @@ admin:
+@@ -65,4 +81,8 @@ admin:
  # RF4_GAME_TUNNEL_PSK、RF4_ADMIN_HTTP_ADDR、RF4_ADMIN_JWT_SECRET、RF4_ADMIN_PASSWORD、
  # RF4_GAME_CLIENT_PATH、RF4_GAME_CLIENT_REGION、
  # RF4_GATEWAY_KEEPALIVE_SEC、RF4_KEEPALIVE_INTERVAL_SEC、
@@ -31,7 +33,8 @@ index d3b9278..8b28d31 100644
 +# RF4_BITE_PROBABILITY、RF4_GATEWAY_MAX_CONNS、
 +# RF4_GATEWAY_OFCM_ENABLED、RF4_GATEWAY_OFCM_REQUIRED、RF4_GATEWAY_OFCM_MODS_DIR、RF4_GATEWAY_OFCM_CONTENT_HASH、
 +# RF4_GATEWAY_OFCM_CAPABILITIES、RF4_GATEWAY_OFCM_HANDSHAKE_TTL_HOURS、
-+# RF4_GATEWAY_OFCM_HANDSHAKE_GRACE_SEC、RF4_GATEWAY_OFCM_MAX_REQUEST_BYTES。
++# RF4_GATEWAY_OFCM_HANDSHAKE_GRACE_SEC、RF4_GATEWAY_OFCM_MAX_REQUEST_BYTES、
++# RF4_GATEWAY_OFCM_API_VERSION、RF4_GATEWAY_OFCM_GAME_VERSION。
 diff --git a/internal/admin/features.go b/internal/admin/features.go
 index 6fba8ab..dbecdb9 100644
 --- a/internal/admin/features.go
@@ -117,7 +120,7 @@ index 9c7f069..da7f776 100644
  
  	TokenTTL          int     `yaml:"token_ttl_days"`         // 登录 token 有效期（天）
  	UseridStart       int64   `yaml:"userid_start"`           // 自增 userid 起点
-@@ -69,6 +70,21 @@ type Gateway struct {
+@@ -69,6 +70,23 @@ type Gateway struct {
  	KeepaliveInterval float64 `yaml:"keepalive_interval_sec"` // 2/2 世界时钟推送间隔（秒）
  }
  
@@ -129,6 +132,8 @@ index 9c7f069..da7f776 100644
 +	ModsDirectory        string   `yaml:"mods_directory"`
 +	RequiredContentHash  string   `yaml:"required_content_hash"`
 +	RequiredCapabilities []string `yaml:"required_capabilities"`
++	RequiredAPIVersion   string   `yaml:"required_api_version"`  // Mod 包 apiVersion 准入；留空不校验
++	RequiredGameVersion  string   `yaml:"required_game_version"` // Mod 包 gameVersion 准入；留空不校验
 +	HandshakeTTLHours    int      `yaml:"handshake_ttl_hours"`
 +	HandshakeGraceSec    int      `yaml:"handshake_grace_sec"`
 +	MaxRequestBytes      int      `yaml:"max_request_bytes"`
@@ -139,7 +144,7 @@ index 9c7f069..da7f776 100644
  type Game struct {
  	Tunnel        Tunnel `yaml:"tunnel"` // 与 Gateway.Tunnel 相同配置
  	ObsAddr       string `yaml:"obs_addr"`
-@@ -143,6 +159,7 @@ func defaults() *Config {
+@@ -143,6 +161,7 @@ func defaults() *Config {
  			TransportKeepaliveSec: 5.0,
  			Tunnel:                Tunnel{Addr: "127.0.0.1:9401", PSK: "change-me"},
  			ObsAddr:               ":9501",
@@ -147,7 +152,7 @@ index 9c7f069..da7f776 100644
  			TokenTTL:              365,
  			UseridStart:           1000001,
  			BiteProbability:       1.0,
-@@ -188,6 +205,26 @@ func (c *Config) applyEnvOverrides() {
+@@ -188,6 +207,26 @@ func (c *Config) applyEnvOverrides() {
  		}
  	}
  
@@ -174,7 +179,7 @@ index 9c7f069..da7f776 100644
  	envStr("RF4_LOG_LEVEL", &c.Log.Level)
  	envStr("RF4_LOG_FORMAT", &c.Log.Format)
  	envStr("RF4_SQLITE_PATH", &c.SQLite.Path)
-@@ -210,6 +247,16 @@ func (c *Config) applyEnvOverrides() {
+@@ -210,6 +249,18 @@ func (c *Config) applyEnvOverrides() {
  	envFloat("RF4_KEEPALIVE_INTERVAL_SEC", &c.Gateway.KeepaliveInterval)
  	envFloat("RF4_BITE_PROBABILITY", &c.Gateway.BiteProbability)
  	envInt("RF4_GATEWAY_MAX_CONNS", &c.Gateway.MaxConns)
@@ -182,6 +187,8 @@ index 9c7f069..da7f776 100644
 +	envBool("RF4_GATEWAY_OFCM_REQUIRED", &c.Gateway.OFCM.Required)
 +	envStr("RF4_GATEWAY_OFCM_CONTENT_HASH", &c.Gateway.OFCM.RequiredContentHash)
 +	envStr("RF4_GATEWAY_OFCM_MODS_DIR", &c.Gateway.OFCM.ModsDirectory)
++	envStr("RF4_GATEWAY_OFCM_API_VERSION", &c.Gateway.OFCM.RequiredAPIVersion)
++	envStr("RF4_GATEWAY_OFCM_GAME_VERSION", &c.Gateway.OFCM.RequiredGameVersion)
 +	envList("RF4_GATEWAY_OFCM_CAPABILITIES", &c.Gateway.OFCM.RequiredCapabilities)
 +	envInt("RF4_GATEWAY_OFCM_HANDSHAKE_TTL_HOURS", &c.Gateway.OFCM.HandshakeTTLHours)
 +	envInt("RF4_GATEWAY_OFCM_HANDSHAKE_GRACE_SEC", &c.Gateway.OFCM.HandshakeGraceSec)
@@ -191,7 +198,7 @@ index 9c7f069..da7f776 100644
  }
  
  func (c *Config) validate() error {
-@@ -219,5 +266,23 @@ func (c *Config) validate() error {
+@@ -219,5 +270,23 @@ func (c *Config) validate() error {
  	if c.Gateway.AdvertisePort == 0 {
  		return fmt.Errorf("gateway.advertise_port 未配置")
  	}
@@ -230,7 +237,7 @@ index 9a08cac..3ccea1b 100644
  
  func TestStaticDatabasePathDefaultAndEnvOverride(t *testing.T) {
  	if got := defaults().SQLite.StaticPath; got != "server_data/static.sqlite3" {
-@@ -40,3 +43,30 @@ func TestLoginCompatEnvOverride(t *testing.T) {
+@@ -40,3 +43,35 @@ func TestLoginCompatEnvOverride(t *testing.T) {
  		t.Fatalf("RF4_GATEWAY_LOGIN_COMPAT_ADDR=%q", cfg.Gateway.LoginCompatAddr)
  	}
  }
@@ -241,6 +248,8 @@ index 9a08cac..3ccea1b 100644
 +	t.Setenv("RF4_GATEWAY_OFCM_MODS_DIR", "server_mods")
 +	t.Setenv("RF4_GATEWAY_OFCM_CONTENT_HASH", strings.Repeat("a", 64))
 +	t.Setenv("RF4_GATEWAY_OFCM_CAPABILITIES", "content.items, chat.commands")
++	t.Setenv("RF4_GATEWAY_OFCM_API_VERSION", "0.8.0")
++	t.Setenv("RF4_GATEWAY_OFCM_GAME_VERSION", "4.0.25034")
 +	t.Setenv("RF4_GATEWAY_OFCM_HANDSHAKE_TTL_HOURS", "12")
 +	t.Setenv("RF4_GATEWAY_OFCM_HANDSHAKE_GRACE_SEC", "7")
 +	t.Setenv("RF4_GATEWAY_OFCM_MAX_REQUEST_BYTES", "32768")
@@ -256,6 +265,9 @@ index 9a08cac..3ccea1b 100644
 +	}
 +	if len(ofcm.RequiredCapabilities) != 2 || ofcm.RequiredCapabilities[1] != "chat.commands" {
 +		t.Fatalf("ofcm capabilities=%v", ofcm.RequiredCapabilities)
++	}
++	if ofcm.RequiredAPIVersion != "0.8.0" || ofcm.RequiredGameVersion != "4.0.25034" {
++		t.Fatalf("ofcm version admission=%+v", ofcm)
 +	}
 +	if ofcm.HandshakeTTLHours != 12 || ofcm.HandshakeGraceSec != 7 || ofcm.MaxRequestBytes != 32768 {
 +		t.Fatalf("ofcm numeric config=%+v", ofcm)

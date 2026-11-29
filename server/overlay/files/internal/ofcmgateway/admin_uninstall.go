@@ -61,6 +61,7 @@ func (h *Handler) handleAdminModUninstall(w http.ResponseWriter, r *http.Request
 		return
 	}
 	_ = h.db.db.AuditLogWrite(r.Context(), "local-admin", "ofcm_mod_uninstall", modID, quarantinePath)
+	h.markModsChanged()
 	writeOfcmJSON(w, http.StatusOK, adminUninstallResponse{
 		OK: true, ModID: modID, QuarantinePath: quarantinePath, RestartRequired: true,
 	})

@@ -76,6 +76,7 @@ func (h *Handler) restoreQuarantineEntry(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	_ = h.db.db.AuditLogWrite(r.Context(), "local-admin", "ofcm_mod_restore", manifest.ID, target)
+	h.markModsChanged()
 	writeOfcmJSON(w, http.StatusOK, map[string]any{
 		"ok": true, "modId": manifest.ID, "directory": target, "restartRequired": true,
 	})

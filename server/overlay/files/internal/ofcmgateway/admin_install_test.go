@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"rf4server/internal/config"
@@ -220,6 +221,13 @@ func TestAdminModInstallRejectsZipSlip(t *testing.T) {
 
 func newAdminInstallTestHandler(t *testing.T, modsDir string) *Handler {
 	t.Helper()
+	return newAdminInstallTestHandlerWithConfig(t, modsDir, config.OFCM{})
+}
+
+func newAdminInstallTestHandlerWithConfig(t *testing.T, modsDir string, ofcm config.OFCM) *Handler {
+	t.Helper()
+	ofcm.Enabled = true
+	ofcm.ModsDirectory = modsDir
 	db, err := store.Open(filepath.Join(t.TempDir(), "admin-install.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -231,7 +239,7 @@ func newAdminInstallTestHandler(t *testing.T, modsDir string) *Handler {
 	if err := ofcmschema.Apply(context.Background(), db.SQL); err != nil {
 		t.Fatal(err)
 	}
-	handler, err := New(config.OFCM{Enabled: true, ModsDirectory: modsDir}, NewPersistence(db), fakeTokenStore{}, logging.Discard())
+	handler, err := New(ofcm, NewPersistence(db), fakeTokenStore{}, logging.Discard())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,6 +256,19 @@ func buildOfcmTestZip(t *testing.T, modID string, zipSlip bool) []byte {
 	if zipSlip {
 		writeZipFile(t, writer, "../escape.txt", "escaped")
 	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buffer.Bytes()
+}
+
+func buildOfcmTestZipWithGameVersion(t *testing.T, modID, gameVersion string) []byte {
+	t.Helper()
+	var buffer bytes.Buffer
+	writer := zip.NewWriter(&buffer)
+	manifest := `{"id":"` + modID + `","name":"Upload Test","version":"1.0.0","apiVersion":"0.8.0","gameVersion":"` + gameVersion + `","server":{"enabled":true,"runtime":"none","protocol":"ofcm.mod.v1","contentFiles":["server/content.json"]}}`
+	writeZipFile(t, writer, "package/mod.json", manifest)
+	writeZipFile(t, writer, "package/server/content.json", `{"content":[]}`)
 	if err := writer.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -322,4 +343,174 @@ func uploadOfcmTestZip(t *testing.T, client *http.Client, baseURL string, archiv
 	defer response.Body.Close()
 	data, _ := io.ReadAll(response.Body)
 	return adminInstallTestResponse{StatusCode: response.StatusCode, Body: data}
+}
+
+func TestAdminModInstallRejectsGameVersionMismatch(t *testing.T) {
+	modsDir := t.TempDir()
+	handler := newAdminInstallTestHandlerWithConfig(t, modsDir, config.OFCM{
+		RequiredAPIVersion:  "0.8.0",
+		RequiredGameVersion: "4.0.999",
+	})
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !handler.HandleHTTP(w, r) {
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	compatible := uploadOfcmTestZip(t, server.Client(), server.URL, buildOfcmTestZip(t, "community.version.star", false), false)
+	if compatible.StatusCode != http.StatusOK {
+		t.Fatalf("wildcard gameVersion must pass admission: status=%d body=%s", compatible.StatusCode, compatible.Body)
+	}
+	rejected := uploadOfcmTestZip(t, server.Client(), server.URL,
+		buildOfcmTestZipWithGameVersion(t, "community.version.mismatch", "4.0.25034"), false)
+	if rejected.StatusCode != http.StatusBadRequest || !bytes.Contains(rejected.Body, []byte("gameVersion")) {
+		t.Fatalf("mismatched gameVersion must be rejected at install time: status=%d body=%s",
+			rejected.StatusCode, rejected.Body)
+	}
+	if _, err := os.Stat(filepath.Join(modsDir, "community.version.mismatch")); !os.IsNotExist(err) {
+		t.Fatalf("rejected package must not be installed: %v", err)
+	}
+}
+
+type adminStatusTestMod struct {
+	ID          string `json:"id"`
+	NativeEntry string `json:"nativeEntry"`
+	HookCount   int    `json:"hookCount"`
+	Enabled     bool   `json:"enabled"`
+	Server      bool   `json:"server"`
+}
+
+type adminStatusTestView struct {
+	RestartRequired bool                 `json:"restartRequired"`
+	Mods            []adminStatusTestMod `json:"mods"`
+	Warnings        []string             `json:"warnings"`
+}
+
+func getAdminStatus(t *testing.T, client *http.Client, baseURL string) adminStatusTestView {
+	t.Helper()
+	response, err := client.Get(baseURL + "/ofcm/v1/admin/status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	data, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("status=%d body=%s", response.StatusCode, data)
+	}
+	var view adminStatusTestView
+	if err := json.Unmarshal(data, &view); err != nil {
+		t.Fatal(err)
+	}
+	return view
+}
+
+func postAdminJSON(t *testing.T, client *http.Client, baseURL, path, body string) adminInstallTestResponse {
+	t.Helper()
+	response, err := client.Post(baseURL+path, "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	data, _ := io.ReadAll(response.Body)
+	return adminInstallTestResponse{StatusCode: response.StatusCode, Body: data}
+}
+
+func writeOfcmLegacyNativeMod(t *testing.T, modsDir, modID string) {
+	t.Helper()
+	dir := filepath.Join(modsDir, modID)
+	if err := os.MkdirAll(filepath.Join(dir, "client", "native"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest := `{"id":"` + modID + `","name":"Legacy Native","version":"1.0.0","apiVersion":"0.8.0","gameVersion":"*",` +
+		`"runtime":"native","nativeEntry":"client/native/legacy.dll",` +
+		`"hooks":[{"id":"probe","module":"GameAssembly.dll","export":"ofcm_probe"}]}`
+	if err := os.WriteFile(filepath.Join(dir, "mod.json"), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "client", "native", "legacy.dll"), []byte("legacy"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAdminStatusReportsPendingRestartAndLegacyFields(t *testing.T) {
+	modsDir := t.TempDir()
+	handler := newAdminInstallTestHandler(t, modsDir)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !handler.HandleHTTP(w, r) {
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	if status := getAdminStatus(t, server.Client(), server.URL); status.RestartRequired {
+		t.Fatal("fresh server must not report restartRequired")
+	}
+
+	// Legacy top-level manifest fields surface in the admin view.
+	writeOfcmLegacyNativeMod(t, modsDir, "community.status.legacy")
+	status := getAdminStatus(t, server.Client(), server.URL)
+	if status.RestartRequired {
+		t.Fatal("copying a Mod directory without an admin action must not flag restart")
+	}
+	var legacy *adminStatusTestMod
+	for index := range status.Mods {
+		if status.Mods[index].ID == "community.status.legacy" {
+			legacy = &status.Mods[index]
+		}
+	}
+	if legacy == nil || legacy.NativeEntry != "client/native/legacy.dll" || legacy.HookCount != 1 || !legacy.Enabled {
+		t.Fatalf("legacy mod view=%+v", legacy)
+	}
+
+	// Installing marks the directory dirty even though nothing is disabled.
+	installed := uploadOfcmTestZip(t, server.Client(), server.URL, buildOfcmTestZip(t, "community.status.server", false), false)
+	if installed.StatusCode != http.StatusOK {
+		t.Fatalf("install status=%d body=%s", installed.StatusCode, installed.Body)
+	}
+	status = getAdminStatus(t, server.Client(), server.URL)
+	if !status.RestartRequired {
+		t.Fatal("install must report pending restart")
+	}
+
+	// Disabling a Mod without a server part still requires a restart to reload
+	// client content state; only the dirty flag can signal it.
+	toggle := postAdminJSON(t, server.Client(), server.URL,
+		"/ofcm/v1/admin/mods/community.status.legacy/enabled", `{"enabled":false}`)
+	if toggle.StatusCode != http.StatusOK {
+		t.Fatalf("toggle status=%d body=%s", toggle.StatusCode, toggle.Body)
+	}
+	status = getAdminStatus(t, server.Client(), server.URL)
+	if !status.RestartRequired {
+		t.Fatal("enable/disable changes must keep reporting pending restart")
+	}
+	for _, mod := range status.Mods {
+		if mod.ID == "community.status.legacy" && mod.Enabled {
+			t.Fatal("disabled legacy mod must show enabled=false")
+		}
+	}
+
+	invalid := postAdminJSON(t, server.Client(), server.URL,
+		"/ofcm/v1/admin/mods/XX/enabled", `{"enabled":false}`)
+	if invalid.StatusCode != http.StatusBadRequest {
+		t.Fatalf("invalid mod id must be rejected: status=%d body=%s", invalid.StatusCode, invalid.Body)
+	}
+
+	// Database failures surface as warnings instead of silently empty sections.
+	if _, err := handler.db.db.SQL.Exec(`DROP TABLE gw_ofcm_binding`); err != nil {
+		t.Fatal(err)
+	}
+	status = getAdminStatus(t, server.Client(), server.URL)
+	found := false
+	for _, warning := range status.Warnings {
+		if strings.Contains(warning, "bindings query failed") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("bindings warning missing: %v", status.Warnings)
+	}
 }

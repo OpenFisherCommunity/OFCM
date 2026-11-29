@@ -4,30 +4,43 @@ public static class ModControlFile
 {
     public const string FileName = ".ofcm-disabled";
 
+    // 控制文件的历史文件名（OFCM 更名前）。与服务端一致：读取时兼容，
+    // 下一次成功写入后迁移进当前文件并删除。
+    public const string LegacyFileName = ".for" + "ge-disabled";
+
     public static IReadOnlySet<string> LoadDisabledModIds(string modsDirectory)
     {
-        var path = Path.Combine(Path.GetFullPath(modsDirectory), FileName);
-        if (!File.Exists(path))
-        {
-            return new HashSet<string>(StringComparer.Ordinal);
-        }
-
+        var root = Path.GetFullPath(modsDirectory);
         var result = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var rawLine in File.ReadLines(path))
+        foreach (var name in new[] { FileName, LegacyFileName })
         {
-            var line = rawLine.Trim();
-            if (line.Length == 0 || line.StartsWith("#", StringComparison.Ordinal))
+            foreach (var line in ReadDisabledLines(Path.Combine(root, name)))
             {
-                continue;
-            }
-
-            if (ManifestValidation.IsValidModId(line))
-            {
-                result.Add(line);
+                if (ManifestValidation.IsValidModId(line))
+                {
+                    result.Add(line);
+                }
             }
         }
 
         return result;
+    }
+
+    private static IEnumerable<string> ReadDisabledLines(string path)
+    {
+        if (!File.Exists(path))
+        {
+            yield break;
+        }
+
+        foreach (var rawLine in File.ReadLines(path))
+        {
+            var line = rawLine.Trim();
+            if (line.Length > 0 && !line.StartsWith("#", StringComparison.Ordinal))
+            {
+                yield return line;
+            }
+        }
     }
 
     public static void SetEnabled(string modsDirectory, string modId, bool enabled)
@@ -56,15 +69,21 @@ public static class ModControlFile
             {
                 File.Delete(path);
             }
-
-            return;
+        }
+        else
+        {
+            var tempPath = path + ".tmp";
+            File.WriteAllLines(
+                tempPath,
+                new[] { "# OFCM disabled mods; one mod id per line." }
+                    .Concat(disabled.OrderBy(id => id, StringComparer.Ordinal)));
+            File.Move(tempPath, path, overwrite: true);
         }
 
-        var tempPath = path + ".tmp";
-        File.WriteAllLines(
-            tempPath,
-            new[] { "# OFCM disabled mods; one mod id per line." }
-                .Concat(disabled.OrderBy(id => id, StringComparer.Ordinal)));
-        File.Move(tempPath, path, overwrite: true);
+        var legacyPath = Path.Combine(root, LegacyFileName);
+        if (File.Exists(legacyPath))
+        {
+            File.Delete(legacyPath);
+        }
     }
 }

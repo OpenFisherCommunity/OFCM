@@ -93,7 +93,7 @@ func (h *Handler) handleAdminModInstall(w http.ResponseWriter, r *http.Request) 
 		writeOfcmJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_package", "detail": err.Error()})
 		return
 	}
-	scan, err := ofcmmod.Scan(extractDir, ofcmmod.ScanOptions{})
+	scan, err := ofcmmod.Scan(extractDir, h.modScanOptions())
 	if err != nil {
 		writeOfcmJSON(w, http.StatusBadRequest, map[string]any{"error": "package_scan_failed", "detail": err.Error()})
 		return
@@ -140,6 +140,7 @@ func (h *Handler) handleAdminModInstall(w http.ResponseWriter, r *http.Request) 
 	}
 	_ = h.db.db.AuditLogWrite(r.Context(), "local-admin", "ofcm_mod_install", modID,
 		fmt.Sprintf("version=%s sha256=%s overwrite=%t directory=%s", pkg.Manifest.Version, hash, overwritten, targetDir))
+	h.markModsChanged()
 	writeOfcmJSON(w, http.StatusOK, adminInstallResponse{
 		OK: true, ModID: modID, Version: pkg.Manifest.Version, Directory: targetDir,
 		SHA256: hash, Overwritten: overwritten, RestartRequired: true,

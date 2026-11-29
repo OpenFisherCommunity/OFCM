@@ -40,23 +40,25 @@ var modIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{2,127}$`)
 
 // Manifest is the server-relevant portion of a mod.json package manifest.
 type Manifest struct {
-	ID               string      `json:"id"`
-	Name             string      `json:"name,omitempty"`
-	Version          string      `json:"version"`
-	APIVersion       string      `json:"apiVersion,omitempty"`
-	GameVersion      string      `json:"gameVersion,omitempty"`
-	Scope            string      `json:"scope,omitempty"`
-	Runtime          string      `json:"runtime,omitempty"`
-	Client           *ClientPart `json:"client,omitempty"`
-	ContentFiles     []string    `json:"contentFiles,omitempty"`
-	Dependencies     []string    `json:"dependencies,omitempty"`
-	LoadAfter        []string    `json:"loadAfter,omitempty"`
-	Capabilities     []string    `json:"capabilities,omitempty"`
-	Server           *ServerPart `json:"server,omitempty"`
-	Shared           *SharedPart `json:"shared,omitempty"`
-	Directory        string      `json:"-"`
-	ManifestPath     string      `json:"-"`
-	ClientEntryAsset string      `json:"entryAssembly,omitempty"`
+	ID               string           `json:"id"`
+	Name             string           `json:"name,omitempty"`
+	Version          string           `json:"version"`
+	APIVersion       string           `json:"apiVersion,omitempty"`
+	GameVersion      string           `json:"gameVersion,omitempty"`
+	Scope            string           `json:"scope,omitempty"`
+	Runtime          string           `json:"runtime,omitempty"`
+	NativeEntry      string           `json:"nativeEntry,omitempty"`
+	Hooks            []HookDescriptor `json:"hooks,omitempty"`
+	Client           *ClientPart      `json:"client,omitempty"`
+	ContentFiles     []string         `json:"contentFiles,omitempty"`
+	Dependencies     []string         `json:"dependencies,omitempty"`
+	LoadAfter        []string         `json:"loadAfter,omitempty"`
+	Capabilities     []string         `json:"capabilities,omitempty"`
+	Server           *ServerPart      `json:"server,omitempty"`
+	Shared           *SharedPart      `json:"shared,omitempty"`
+	Directory        string           `json:"-"`
+	ManifestPath     string           `json:"-"`
+	ClientEntryAsset string           `json:"entryAssembly,omitempty"`
 }
 
 type ServerPart struct {
@@ -149,6 +151,17 @@ func normalize(manifest *Manifest) {
 		manifest.Scope = "player"
 	}
 	manifest.Runtime = strings.ToLower(strings.TrimSpace(manifest.Runtime))
+	manifest.NativeEntry = strings.TrimSpace(manifest.NativeEntry)
+	for index := range manifest.Hooks {
+		hook := &manifest.Hooks[index]
+		hook.ID = strings.TrimSpace(hook.ID)
+		hook.Module = strings.TrimSpace(hook.Module)
+		hook.Export = strings.TrimSpace(hook.Export)
+		hook.RVA = strings.TrimSpace(hook.RVA)
+		hook.Pattern = strings.TrimSpace(hook.Pattern)
+		hook.Prologue = strings.TrimSpace(hook.Prologue)
+		hook.Mode = strings.ToLower(strings.TrimSpace(hook.Mode))
+	}
 	if manifest.Client != nil {
 		manifest.Client.Runtime = strings.ToLower(strings.TrimSpace(manifest.Client.Runtime))
 		manifest.Client.Entry = strings.TrimSpace(manifest.Client.Entry)

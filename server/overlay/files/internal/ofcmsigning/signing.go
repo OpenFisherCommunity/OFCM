@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -164,7 +165,7 @@ func validIdentifier(value string) bool {
 }
 
 func SignDirectory(root, publisherID string, privateKey ed25519.PrivateKey) (Document, error) {
-	_, payloadHash, err := digestDirectory(root)
+	payloadHash, err := digestDirectory(root)
 	if err != nil {
 		return Document{}, err
 	}
@@ -211,7 +212,7 @@ func VerifyDirectory(root string, trust TrustStore) (Result, error) {
 		strings.TrimSpace(document.PublisherID) == "" || strings.TrimSpace(document.KeyID) == "" {
 		return result, fmt.Errorf("invalid_signature_document")
 	}
-	_, payloadHash, err := digestDirectory(root)
+	payloadHash, err := digestDirectory(root)
 	if err != nil {
 		return result, err
 	}
@@ -280,12 +281,38 @@ func findTrustedKey(trust TrustStore, publisherID, keyID string) (TrustedKey, er
 	return TrustedKey{}, fmt.Errorf("publisher_untrusted")
 }
 
-func digestDirectory(root string) ([]byte, string, error) {
+// digestCacheStat is the per-file liveness key of the digest cache. A file
+// whose mod time and size are unchanged reuses its previously computed hash,
+// so repeated verification of an unchanged Mod directory (admin status polling,
+// handshake admission) does not re-read every AssetBundle.
+// Known limitation: a tampered file that restores both mtime and size evades
+// the cache until the process restarts.
+type digestCacheStat struct {
+	modTimeUnixNano int64
+	size            int64
+	sha256          string
+}
+
+type digestCacheEntry struct {
+	stats       map[string]digestCacheStat
+	payloadHash string
+}
+
+const digestCacheMaxEntries = 4096
+
+var (
+	digestCacheMu sync.Mutex
+	digestCache   = map[string]*digestCacheEntry{}
+)
+
+// digestDirectory returns the deterministic payload hash of every signable
+// file under root, reusing cached per-file hashes when file stats match.
+func digestDirectory(root string) (string, error) {
 	root, err := filepath.Abs(root)
 	if err != nil {
-		return nil, "", err
+		return "", err
 	}
-	var files []fileDigest
+	stats := map[string]digestCacheStat{}
 	err = filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -308,26 +335,66 @@ func digestDirectory(root string) ([]byte, string, error) {
 		if strings.EqualFold(relative, SignatureFile) {
 			return nil
 		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return err
+		stats[relative] = digestCacheStat{
+			modTimeUnixNano: info.ModTime().UnixNano(),
+			size:            info.Size(),
 		}
-		sum := sha256.Sum256(data)
-		files = append(files, fileDigest{
-			Path: relative, SHA256: hex.EncodeToString(sum[:]), Size: info.Size(),
-		})
 		return nil
 	})
 	if err != nil {
-		return nil, "", err
+		return "", err
+	}
+
+	digestCacheMu.Lock()
+	cached := digestCache[root]
+	digestCacheMu.Unlock()
+	if cached != nil && len(cached.stats) == len(stats) {
+		hit := true
+		for relative, stat := range stats {
+			previous, ok := cached.stats[relative]
+			if !ok || previous.modTimeUnixNano != stat.modTimeUnixNano || previous.size != stat.size {
+				hit = false
+				break
+			}
+		}
+		if hit {
+			return cached.payloadHash, nil
+		}
+	}
+
+	files := make([]fileDigest, 0, len(stats))
+	for relative, stat := range stats {
+		sha := ""
+		if cached != nil {
+			if previous, ok := cached.stats[relative]; ok &&
+				previous.modTimeUnixNano == stat.modTimeUnixNano && previous.size == stat.size {
+				sha = previous.sha256
+			}
+		}
+		if sha == "" {
+			data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(relative)))
+			if err != nil {
+				return "", err
+			}
+			sum := sha256.Sum256(data)
+			sha = hex.EncodeToString(sum[:])
+		}
+		files = append(files, fileDigest{Path: relative, SHA256: sha, Size: stat.size})
 	}
 	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
 	payload, err := json.Marshal(files)
 	if err != nil {
-		return nil, "", err
+		return "", err
 	}
 	sum := sha256.Sum256(payload)
-	return payload, hex.EncodeToString(sum[:]), nil
+	payloadHash := hex.EncodeToString(sum[:])
+	digestCacheMu.Lock()
+	if len(digestCache) >= digestCacheMaxEntries {
+		digestCache = map[string]*digestCacheEntry{}
+	}
+	digestCache[root] = &digestCacheEntry{stats: stats, payloadHash: payloadHash}
+	digestCacheMu.Unlock()
+	return payloadHash, nil
 }
 
 func signingMessage(publisherID, keyID, payloadHash string) string {

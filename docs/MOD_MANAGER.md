@@ -33,6 +33,7 @@ ZIP 必须：
 - 包根目录有合法 `mod.json`；
 - 不包含路径逃逸、符号链接或重复文件覆盖；
 - 在启用签名策略时通过 Ed25519 校验。
+- 配置了 `required_api_version` / `required_game_version` 时，安装前校验包的 apiVersion/gameVersion（`*` 跳过）；不匹配的包在安装入口即被拒绝，避免污染 Mods 目录导致 gameserver 启动扫描整体失败。
 
 安装使用 staging 目录和重命名，不会直接覆盖正在使用的目录。
 

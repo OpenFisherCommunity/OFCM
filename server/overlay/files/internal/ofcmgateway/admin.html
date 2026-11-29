@@ -34,6 +34,7 @@ main{padding:22px 28px 50px;max-width:1500px;margin:auto}.grid{display:grid;grid
     <div class="card metric"><b id="hookCount">-</b><span>声明 Hook</span></div>
     <div class="card metric"><b id="globalModCount">-</b><span>全局 Mod</span></div>
   </div>
+  <div id="statusWarnings" class="error" style="display:none;margin-top:12px"></div>
 
   <section>
     <div class="section-head"><h2>Mod 与运行端</h2><div class="install"><input id="packageFile" type="file" accept=".zip,application/zip"><label><input id="overwritePackage" type="checkbox"> 覆盖同 ID</label><button id="installButton" class="toggle">安装 ZIP</button></div><input id="search" class="search" placeholder="搜索 ID、scope、runtime、能力..."></div>
@@ -82,6 +83,10 @@ async function load(){
 function render(){
   if(!state)return;
   el('banner').className='banner'+(state.restartRequired?' on':'');
+  const warnings=state.warnings||[];
+  const warnEl=el('statusWarnings');
+  warnEl.textContent=warnings.length?warnings.join('；'):'';
+  warnEl.style.display=warnings.length?'block':'none';
   el('modCount').textContent=state.mods.length;
   el('bindingCount').textContent=state.bindings.length;
   el('contentCount').textContent=Object.values(state.contentKinds).reduce((a,b)=>a+b,0);
@@ -158,7 +163,7 @@ async function uninstallMod(id){
 el('saveTrustButton').addEventListener('click',saveTrust);
 el('installButton').addEventListener('click',installPackage);
 el('search').addEventListener('input',render);
-load();loadTrust();loadQuarantine();setInterval(load,15000);
+load();loadTrust();loadQuarantine();setInterval(()=>{load();loadQuarantine()},15000);
 </script>
 </body>
 </html>
