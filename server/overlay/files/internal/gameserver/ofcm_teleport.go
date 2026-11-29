@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"rf4server/internal/proto"
 )
 
 // OfcmTeleportResult 是 OFCM 传送桥的结果视图，经 tunnel RPC 返回给 gateway。
@@ -67,6 +69,17 @@ func (s *Server) TeleportOfcmPlayer(ctx context.Context, userID int64, levelKey 
 		sess.Push2_1()
 	}
 	s.syncTripEquipment(cctx, userID, key)
+
+	// 向客户端推送 1/14 切图响应体：vanilla 客户端按切图响应完成角色重定位
+	// 与场景切换（与玩家在地图 UI 上点击钓点的行为一致）。客户端若不接受
+	// 未请求的 1/14 帧，此推送被静默忽略——位置已在服务端提交，重登后恢复。
+	if raw, buildErr := s.buildTravelBodyAt(sess, key, nowUnix); buildErr == nil {
+		if value, _, decodeErr := proto.DecodeValue(raw, 0, s.table); decodeErr == nil {
+			for _, session := range s.sessionsForUID(userID) {
+				session.Push(1, 14, value)
+			}
+		}
+	}
 	result = OfcmTeleportResult{UserID: userID, Level: key, Scene: scene, Spot: spot, Charged: charged}
 	return result, nil
 }
