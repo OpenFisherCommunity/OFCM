@@ -125,6 +125,45 @@ func (r *Runtime) ExecuteServerRPC(ctx context.Context, request tunnel.RPCReques
 		encoded, err := json.Marshal(result)
 		return encoded, err
 	}
+	if r != nil && r.server != nil && strings.EqualFold(strings.TrimSpace(request.Method), "ofcm.map.teleport") {
+		// gateway 只在 payload 携带 spot 时转发；这里执行服务端权威传送（免旅费）。
+		var value struct {
+			MapID string `json:"mapId"`
+			Spot  int64  `json:"spot"`
+		}
+		if err := json.Unmarshal(request.Payload, &value); err != nil ||
+			strings.TrimSpace(value.MapID) == "" || value.Spot < 0 {
+			return nil, fmt.Errorf("teleport requires mapId and a non-negative spot")
+		}
+		content, found, err := r.server.DB.ResolveOfcmContent(ctx, request.UserID, value.MapID, "map")
+		if err != nil {
+			return nil, err
+		}
+		if !found {
+			return nil, fmt.Errorf("map_not_found")
+		}
+		if request.ModID != "" && !strings.EqualFold(strings.TrimSpace(request.ModID), content.ModID) {
+			return nil, fmt.Errorf("content_mod_mismatch")
+		}
+		var properties struct {
+			MapKey    string `json:"mapKey"`
+			SceneName string `json:"sceneName"`
+		}
+		_ = json.Unmarshal([]byte(content.PropertiesJSON), &properties)
+		levelKey := strings.TrimSpace(properties.MapKey)
+		if levelKey == "" {
+			levelKey = strings.TrimSpace(properties.SceneName)
+		}
+		result, err := r.server.TeleportOfcmPlayer(ctx, request.UserID, levelKey, value.Spot)
+		if err != nil {
+			return nil, err
+		}
+		if r.log != nil {
+			r.log.Info("OFCM 权威传送", "mod", request.ModID, "user", request.UserID,
+				"level", result.Level, "spot", result.Spot)
+		}
+		return json.Marshal(result)
+	}
 	if r == nil || len(r.sidecars) == 0 {
 		return nil, fmt.Errorf("no OFCM sidecar available")
 	}

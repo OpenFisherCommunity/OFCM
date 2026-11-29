@@ -24,7 +24,7 @@ OFCM 不把 RF4 的混淆内部结构伪装成一套永久稳定的游戏 API。
 client/                 C# API、Core、BepInEx 适配器、CLI、测试和打包脚本
 server/overlay/         固定上游提交的补丁、独立 Go 模块和应用工具
 sdk/native/             Native ABI 头文件
-samples/                Native 示例
+samples/                Native 示例；client/samples/ 内含托管示例（远程商店、地图传送）
 docs/                   最终态架构、构建、作者和安全文档
 scripts/                仓库级验证脚本
 ```

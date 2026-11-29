@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>Rf4.Ofcm.MapTeleportSample</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Lib.Harmony" Version="2.3.3" ExcludeAssets="runtime" />
+    <ProjectReference Include="..\..\src\Rf4.Ofcm.Api\Rf4.Ofcm.Api.csproj" Private="false" />
+    <None Update="mod.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="content\maps.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="server\content\maps.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

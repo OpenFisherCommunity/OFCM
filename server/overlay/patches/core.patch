@@ -415,6 +415,136 @@ index d5af306..906e059 100644
  	}
  	if row.ItemID != "" {
  		return s.DB.GetItemDefByItemID(ctx, row.ItemID)
+diff --git a/internal/gameserver/handlers_game.go b/internal/gameserver/handlers_game.go
+index d17bd1a0..f8c9dfdd 100644
+--- a/internal/gameserver/handlers_game.go
++++ b/internal/gameserver/handlers_game.go
+@@ -470,79 +470,81 @@ func hPlace(ctx *Ctx) ([]byte, bool) {
+ // 时已回业务错误，调用方必须中止切图。事务内先取得 profile 写锁再读当前地图，
+ // 并发的重复切图因此串行执行，后一个请求能看到前一个已提交的位置而不重复扣款。
+ func settleTravel(ctx *Ctx, level, scene string, spot int64, charge bool) (charged, ok bool) {
+-	srv := ctx.Sess.Srv
+-	uid := ctx.Sess.Userid
+-	cctx := ctx.Sess.pushCtx()
++	result, err := settleTravelTx(ctx.Sess.pushCtx(), ctx.Sess.Srv, ctx.Sess.Userid, level, scene, spot, charge)
++	if err != nil {
++		if errors.Is(err, errInsufficientFunds) {
++			ctx.Log.Info("切图银币不足，不切图", "level", level)
++			ctx.ReplyFailure("System.InvalidOperationException", "银币不足，无法前往该水域")
++			return false, false
++		}
++		ctx.Log.Warn("切图结算失败", "level", level, "err", err)
++		ctx.ReplyFailure("System.InvalidOperationException", "切图结算失败，请重试")
++		return false, false
++	}
++	if result {
++		ctx.Log.Info("切图扣银币", "level", level, "silver", -placeTravelCost(level))
++	}
++	return result, true
++}
++
++// settleTravelTx 是切图结算的事务核心，供 1/14 处理器与 OFCM 传送桥共用：
++// 写锁档案 → 免票/扣款 → 位置落库，全部在同一事务内。charge=false 时直接免
++// 费落位（OFCM 传送按定义免旅费）。错误保留 errInsufficientFunds 语义。
++func settleTravelTx(ctx context.Context, srv *Server, uid int64, level, scene string, spot int64, charge bool) (bool, error) {
+ 	cost := int64(0)
+ 	if charge {
+ 		cost = placeTravelCost(level)
+ 	}
++	// OFCM 免旅费通行判定必须在开启事务之前完成：SQLite 连接池是单连接，
++	// 事务内再查同一个库会等锁自死锁。
++	teleportBound := cost > 0 && srv.OfcmTeleportBound(ctx, uid)
+ 
+-	tx, err := beginEconomyTx(cctx, srv.DB)
++	tx, err := beginEconomyTx(ctx, srv.DB)
+ 	if err != nil {
+-		ctx.Log.Warn("切图开启事务失败", "level", level, "err", err)
+-		ctx.ReplyFailure("System.InvalidOperationException", "切图结算失败，请重试")
+-		return false, false
++		return false, fmt.Errorf("begin tx: %w", err)
+ 	}
+ 	defer func() { _ = tx.Rollback() }()
+ 
+ 	// 先取写锁：DEFERRED 事务不能在读完旧位置后再升级，也不能让两个并发
+ 	// 切图都基于同一份旧位置各自扣款。
+-	if _, err := tx.ExecContext(cctx, `UPDATE profile SET uid=uid WHERE uid=?`, uid); err != nil {
+-		ctx.Log.Warn("切图锁定玩家档案失败", "level", level, "err", err)
+-		ctx.ReplyFailure("System.InvalidOperationException", "切图结算失败，请重试")
+-		return false, false
++	if _, err := tx.ExecContext(ctx, `UPDATE profile SET uid=uid WHERE uid=?`, uid); err != nil {
++		return false, fmt.Errorf("lock profile: %w", err)
+ 	}
+-	if err := ensureProfileTx(cctx, tx, uid); err != nil {
+-		ctx.Log.Warn("切图建立玩家档案失败", "level", level, "err", err)
+-		ctx.ReplyFailure("System.InvalidOperationException", "切图结算失败，请重试")
+-		return false, false
++	if err := ensureProfileTx(ctx, tx, uid); err != nil {
++		return false, fmt.Errorf("ensure profile: %w", err)
+ 	}
+ 	var current string
+-	if err := tx.QueryRowContext(cctx,
++	if err := tx.QueryRowContext(ctx,
+ 		`SELECT COALESCE(last_level_key,'') FROM profile WHERE uid=?`, uid).Scan(&current); err != nil {
+-		ctx.Log.Warn("切图读取当前地图失败", "level", level, "err", err)
+-		ctx.ReplyFailure("System.InvalidOperationException", "切图结算失败，请重试")
+-		return false, false
++		return false, fmt.Errorf("read location: %w", err)
+ 	}
+ 	sameLevel := travelLevelKey(current) == level
+ 
++	charged := false
+ 	if cost > 0 && !sameLevel {
+-		free, err := hasFreeTravelAccessTx(cctx, tx, uid, level)
+-		if err != nil {
+-			ctx.Log.Warn("切图免费通行判定失败", "level", level, "err", err)
+-			ctx.ReplyFailure("System.InvalidOperationException", "切图结算失败，请重试")
+-			return false, false
+-		}
+-		if !free {
+-			if err := applyWalletTx(cctx, tx, uid, -cost, 0,
++		if teleportBound {
++			// 免旅费通行：绑定传送 Mod 的玩家跨湖切图不扣款。
++			cost = 0
++		} else if free, freeErr := hasFreeTravelAccessTx(ctx, tx, uid, level); freeErr != nil {
++			return false, fmt.Errorf("free access check: %w", freeErr)
++		} else if !free {
++			if err := applyWalletTx(ctx, tx, uid, -cost, 0,
+ 				"buy", level, "", "place_travel"); err != nil {
+ 				if errors.Is(err, errInsufficientFunds) {
+-					ctx.Log.Info("切图银币不足，不切图", "level", level, "cost", cost)
+-					ctx.ReplyFailure("System.InvalidOperationException", "银币不足，无法前往该水域")
+-				} else {
+-					ctx.Log.Warn("切图银币扣款失败", "level", level, "err", err)
+-					ctx.ReplyFailure("System.InvalidOperationException", "切图结算失败，请重试")
++					return false, err
+ 				}
+-				return false, false
++				return false, fmt.Errorf("charge wallet: %w", err)
+ 			}
+ 			charged = true
+ 		}
+ 	}
+-	if err := srv.DB.SetPlayerLocationTx(cctx, tx, uid, level, scene, spot); err != nil {
+-		ctx.Log.Warn("切图位置落库失败，扣款已回滚", "level", level, "err", err)
+-		ctx.ReplyFailure("System.InvalidOperationException", "切图结算失败，请重试")
+-		return false, false
++	if err := srv.DB.SetPlayerLocationTx(ctx, tx, uid, level, scene, spot); err != nil {
++		return false, fmt.Errorf("set location: %w", err)
+ 	}
+ 	if err := tx.Commit(); err != nil {
+-		ctx.Log.Warn("切图事务提交失败，扣款已回滚", "level", level, "err", err)
+-		ctx.ReplyFailure("System.InvalidOperationException", "切图结算失败，请重试")
+-		return false, false
++		return false, fmt.Errorf("commit: %w", err)
+ 	}
+-	if charged {
+-		ctx.Log.Info("切图扣银币", "level", level, "silver", -cost)
+-	}
+-	return charged, true
++	return charged, nil
+ }
+ 
+ // hTravel 处理 1/14 切图，返回 [dob(205), 护网快照(800), 玩家档案(307), null]。
 diff --git a/internal/gameserver/items.go b/internal/gameserver/items.go
 index 858ad5e..40f896c 100644
 --- a/internal/gameserver/items.go

@@ -1,0 +1,40 @@
+{
+  "content": [
+    {
+      "id": "community.ofcm.map-teleport.lake",
+      "kind": "map",
+      "displayName": "OFCM Teleport Lake (level_001_lake)",
+      "mapKey": "level_001_lake",
+      "sceneName": "loc1_01",
+      "serverLocationKey": "level_001_lake",
+      "data": {
+        "pointsOfInterest": [
+          {
+            "id": "tp_dock",
+            "kind": "teleport",
+            "displayName": "传送点 · 码头 (钓点 0)",
+            "position": [12.5, 1.0, -8.25],
+            "rotation": [0.0, 0.0, 0.0, 1.0],
+            "properties": { "spot": "0" }
+          },
+          {
+            "id": "tp_deep_water",
+            "kind": "teleport",
+            "displayName": "传送点 · 深水区 (钓点 3)",
+            "position": [40.0, 1.0, 20.0],
+            "rotation": [0.0, 0.0, 0.0, 1.0],
+            "properties": { "spot": "3" }
+          },
+          {
+            "id": "tp_scenic_point",
+            "kind": "teleport",
+            "displayName": "传送点 · 观景台 (任意坐标)",
+            "position": [-25.0, 1.0, 30.0],
+            "rotation": [0.0, 0.0, 0.0, 1.0],
+            "properties": { "note": "no server spot; client-side position write" }
+          }
+        ]
+      }
+    }
+  ]
+}

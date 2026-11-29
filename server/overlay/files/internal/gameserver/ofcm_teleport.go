@@ -1,0 +1,72 @@
+package gameserver
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+)
+
+// OfcmTeleportResult 是 OFCM 传送桥的结果视图，经 tunnel RPC 返回给 gateway。
+type OfcmTeleportResult struct {
+	UserID  int64  `json:"userId"`
+	Level   string `json:"level"`
+	Scene   string `json:"scene"`
+	Spot    int64  `json:"spot"`
+	Charged bool   `json:"charged"`
+}
+
+// OfcmTeleportBound 判断玩家当前绑定的已安装 Mod 中是否有声明
+// player.teleport 服务端能力的。命中后原版 1/14 切图跨湖免旅费。
+func (s *Server) OfcmTeleportBound(ctx context.Context, uid int64) bool {
+	if s == nil || s.DB == nil || uid <= 0 {
+		return false
+	}
+	bound, err := s.DB.OfcmUserHasTeleportCapability(ctx, uid)
+	return err == nil && bound
+}
+
+// TeleportOfcmPlayer 把玩家权威地移动到指定地图/钓点（免旅费）。
+// 服务端只提交位置与游程状态，不主动推送切图响应体；客户端由场景加载后的
+// 1/13 登录恢复流程（GetPlayerLocation）自动同步到新位置。
+// levelKey 为空时使用玩家当前所在地图（同图换钓点）。
+func (s *Server) TeleportOfcmPlayer(ctx context.Context, userID int64, levelKey string, spot int64) (OfcmTeleportResult, error) {
+	var result OfcmTeleportResult
+	if s == nil || s.DB == nil {
+		return result, fmt.Errorf("store unavailable")
+	}
+	result.UserID = userID
+	sessions := s.sessionsForUID(userID)
+	if len(sessions) == 0 {
+		return result, fmt.Errorf("session_not_found")
+	}
+	sess := sessions[0]
+	key := strings.TrimSpace(levelKey)
+	if key == "" {
+		key = s.currentLevel(userID)
+		if key == "" {
+			key = travelLevelKey("")
+		}
+	} else {
+		key = travelLevelKey(key)
+	}
+	scene := sceneForLevel(key)
+	nowUnix := time.Now().Unix()
+	// 构造失败说明地图 key 非法（静态表中不存在）；只用于校验，不使用响应体。
+	if _, err := s.buildTravelBodyAt(sess, key, nowUnix); err != nil {
+		return result, fmt.Errorf("level_invalid: %w", err)
+	}
+	cctx := sess.pushCtx()
+	charged, err := settleTravelTx(cctx, s, userID, key, scene, spot, false)
+	if err != nil {
+		return result, err
+	}
+	s.setLevel(userID, key)
+	sess.rememberWeather(key, nowUnix)
+	if s.startTripTimers(cctx, userID, key) {
+		sess.Push2_1()
+	}
+	s.syncTripEquipment(cctx, userID, key)
+	result = OfcmTeleportResult{UserID: userID, Level: key, Scene: scene, Spot: spot, Charged: charged}
+	return result, nil
+}

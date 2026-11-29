@@ -380,6 +380,7 @@ public static class ManifestLoader
             Enabled = OptionalBool(server, "enabled") ?? true,
             Required = OptionalBool(server, "required") ?? true,
             Protocol = OptionalString(server, "protocol") ?? "ofcm.mod.v1",
+            Runtime = (OptionalString(server, "runtime") ?? "sidecar").ToLowerInvariant(),
             Entry = OptionalString(server, "entry"),
             ContentFiles = StringArray(server, "contentFiles"),
             Capabilities = StringArray(server, "capabilities"),

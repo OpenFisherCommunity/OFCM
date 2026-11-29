@@ -1,0 +1,100 @@
+{
+  "content": [
+    {
+      "id": "community.ofcm.remote-shop.float_red",
+      "kind": "item",
+      "systemId": "ofcm_remote_float_red",
+      "displayName": "OFCM Remote Float · Red",
+      "categoryId": 28,
+      "configType": "njfihkpgdkn",
+      "templateSystemId": "bob_25001",
+      "configFields": {
+        "fopbhlmkcpe": "4",
+        "ggjgkaebbid": "120",
+        "odcdnfjlgio": "9.2",
+        "neebnelfiaj": "0",
+        "neolnaefemk": "false",
+        "jpaemlfkohn": "50",
+        "hkgndoipdlc": "11",
+        "kmgbnidogek": "0",
+        "obifdihmcfn": "30",
+        "dlmaaeecbci": "1",
+        "hgaijieklek": "20992"
+      },
+      "serverAttributes": {
+        "fopbhlmkcpe": 4,
+        "ggjgkaebbid": 1123024896,
+        "odcdnfjlgio": 1091777331,
+        "jpaemlfkohn": 1112014848,
+        "hkgndoipdlc": 1093664768,
+        "obifdihmcfn": 30,
+        "dlmaaeecbci": 1,
+        "hgaijieklek": 20992
+      }
+    },
+    {
+      "id": "community.ofcm.remote-shop.float_green",
+      "kind": "item",
+      "systemId": "ofcm_remote_float_green",
+      "displayName": "OFCM Remote Float · Green",
+      "categoryId": 28,
+      "configType": "njfihkpgdkn",
+      "templateSystemId": "bob_25001",
+      "configFields": {
+        "fopbhlmkcpe": "4",
+        "ggjgkaebbid": "120",
+        "odcdnfjlgio": "9.2",
+        "neebnelfiaj": "0",
+        "neolnaefemk": "false",
+        "jpaemlfkohn": "50",
+        "hkgndoipdlc": "12",
+        "kmgbnidogek": "0",
+        "obifdihmcfn": "30",
+        "dlmaaeecbci": "1",
+        "hgaijieklek": "20992"
+      },
+      "serverAttributes": {
+        "fopbhlmkcpe": 4,
+        "ggjgkaebbid": 1123024896,
+        "odcdnfjlgio": 1091777331,
+        "jpaemlfkohn": 1112014848,
+        "hkgndoipdlc": 1093664768,
+        "obifdihmcfn": 30,
+        "dlmaaeecbci": 1,
+        "hgaijieklek": 20992
+      }
+    },
+    {
+      "id": "community.ofcm.remote-shop.float_blue",
+      "kind": "item",
+      "systemId": "ofcm_remote_float_blue",
+      "displayName": "OFCM Remote Float · Blue",
+      "categoryId": 28,
+      "configType": "njfihkpgdkn",
+      "templateSystemId": "bob_25001",
+      "configFields": {
+        "fopbhlmkcpe": "4",
+        "ggjgkaebbid": "120",
+        "odcdnfjlgio": "9.2",
+        "neebnelfiaj": "0",
+        "neolnaefemk": "false",
+        "jpaemlfkohn": "50",
+        "hkgndoipdlc": "13",
+        "kmgbnidogek": "0",
+        "obifdihmcfn": "30",
+        "dlmaaeecbci": "1",
+        "hgaijieklek": "20992"
+      },
+      "serverAttributes": {
+        "fopbhlmkcpe": 4,
+        "ggjgkaebbid": 1123024896,
+        "odcdnfjlgio": 1091777331,
+        "jpaemlfkohn": 1112014848,
+        "hkgndoipdlc": 1093664768,
+        "obifdihmcfn": 30,
+        "dlmaaeecbci": 1,
+        "hgaijieklek": 20992
+      }
+    }
+  ]
+}

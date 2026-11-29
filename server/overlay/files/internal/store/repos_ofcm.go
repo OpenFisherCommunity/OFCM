@@ -659,3 +659,60 @@ func (d *DB) OfcmModScope(ctx context.Context, modID string) (string, error) {
 	}
 	return strings.ToLower(strings.TrimSpace(manifest.Scope)), nil
 }
+
+// OfcmUserHasTeleportCapability 判断玩家当前有效绑定的任一已安装 Mod 是否声明
+// 了 player.teleport 服务端能力。OFCM 免旅费通行以此为准。
+func (d *DB) OfcmUserHasTeleportCapability(ctx context.Context, userID int64) (bool, error) {
+	if d == nil || d.SQL == nil || userID <= 0 {
+		return false, nil
+	}
+	var modsJSON string
+	err := d.SQL.QueryRowContext(ctx, `
+		SELECT mods_json FROM gw_ofcm_binding
+		 WHERE userid=? AND accepted=1 AND expires_at>=?`,
+		userID, float64(time.Now().Unix())).Scan(&modsJSON)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	if err != nil {
+		if isMissingOfcmTable(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	var mods []struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(modsJSON), &mods); err != nil {
+		return false, err
+	}
+	for _, mod := range mods {
+		modID := strings.TrimSpace(mod.ID)
+		if modID == "" {
+			continue
+		}
+		var capabilitiesJSON string
+		err := d.SQL.QueryRowContext(ctx, `
+			SELECT COALESCE(capabilities_json,'[]') FROM ofcm_mod_install
+			 WHERE lower(mod_id)=lower(?) AND enabled=1`, modID).Scan(&capabilitiesJSON)
+		if err == sql.ErrNoRows {
+			continue
+		}
+		if err != nil {
+			if isMissingOfcmTable(err) {
+				return false, nil
+			}
+			return false, err
+		}
+		var capabilities []string
+		if err := json.Unmarshal([]byte(capabilitiesJSON), &capabilities); err != nil {
+			continue
+		}
+		for _, capability := range capabilities {
+			if strings.EqualFold(strings.TrimSpace(capability), "player.teleport") {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}

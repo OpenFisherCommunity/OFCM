@@ -1,0 +1,68 @@
+{
+  "content": [
+    {
+      "id": "community.ofcm.remote-shop.float_red",
+      "kind": "item",
+      "systemId": "ofcm_remote_float_red",
+      "displayName": "OFCM Remote Float · Red",
+      "categoryId": 28,
+      "numericId": 160101,
+      "configType": "njfihkpgdkn"
+    },
+    {
+      "id": "community.ofcm.remote-shop.float_green",
+      "kind": "item",
+      "systemId": "ofcm_remote_float_green",
+      "displayName": "OFCM Remote Float · Green",
+      "categoryId": 28,
+      "numericId": 160102,
+      "configType": "njfihkpgdkn"
+    },
+    {
+      "id": "community.ofcm.remote-shop.float_blue",
+      "kind": "item",
+      "systemId": "ofcm_remote_float_blue",
+      "displayName": "OFCM Remote Float · Blue",
+      "categoryId": 28,
+      "numericId": 160103,
+      "configType": "njfihkpgdkn"
+    },
+    {
+      "id": "community.ofcm.remote-shop.main",
+      "kind": "shop",
+      "displayName": "OFCM Remote Shop",
+      "data": {
+        "nativePanel": { "kind": "shop", "gameObjectId": "fishing_store_01" },
+        "items": [
+          {
+            "id": "ofcm_remote_float_red",
+            "itemId": "ofcm_remote_float_red",
+            "systemId": "ofcm_remote_float_red",
+            "displayName": "OFCM Remote Float · Red",
+            "price": 120,
+            "currency": "silver",
+            "description": "Server-authoritative demo float sold by the OFCM remote shop."
+          },
+          {
+            "id": "ofcm_remote_float_green",
+            "itemId": "ofcm_remote_float_green",
+            "systemId": "ofcm_remote_float_green",
+            "displayName": "OFCM Remote Float · Green",
+            "price": 180,
+            "currency": "silver",
+            "description": "Server-authoritative demo float sold by the OFCM remote shop."
+          },
+          {
+            "id": "ofcm_remote_float_blue",
+            "itemId": "ofcm_remote_float_blue",
+            "systemId": "ofcm_remote_float_blue",
+            "displayName": "OFCM Remote Float · Blue",
+            "price": 240,
+            "currency": "silver",
+            "description": "Server-authoritative demo float sold by the OFCM remote shop."
+          }
+        ]
+      }
+    }
+  ]
+}

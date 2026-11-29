@@ -1,0 +1,34 @@
+{
+  "id": "community.ofcm.map-teleport",
+  "name": "OFCM Map Teleport Sample",
+  "version": "1.0.0",
+  "apiVersion": "0.8.0",
+  "gameVersion": "*",
+  "scope": "player",
+  "enabled": true,
+  "dependencies": [],
+  "loadAfter": [],
+  "client": {
+    "enabled": true,
+    "runtime": "managed",
+    "entry": "Rf4.Ofcm.MapTeleportSample.dll",
+    "entryType": "Rf4.Ofcm.MapTeleportSample.MapTeleportMod",
+    "contentFiles": ["content/maps.json"],
+    "capabilities": ["content.maps", "ui.native-panels"],
+    "hooks": []
+  },
+  "server": {
+    "enabled": true,
+    "required": false,
+    "runtime": "none",
+    "protocol": "ofcm.mod.v1",
+    "entry": "",
+    "contentFiles": ["server/content/maps.json"],
+    "capabilities": ["player.teleport"]
+  },
+  "settings": {
+    "clickTypeName": "",
+    "clickMethodName": "",
+    "playerTypeName": ""
+  }
+}

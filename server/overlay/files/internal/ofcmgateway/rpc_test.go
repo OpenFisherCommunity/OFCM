@@ -671,3 +671,90 @@ func TestPlayerModStateCASAndSnapshotEvent(t *testing.T) {
 		t.Fatalf("current=%+v", currentResponse)
 	}
 }
+
+func TestMapTeleportRPCForwardsSpotAndEchoesWithout(t *testing.T) {
+	db, err := store.Open(filepath.Join(t.TempDir(), "rpc-teleport.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := db.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := ofcmschema.Apply(context.Background(), db.SQL); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SQL.ExecContext(context.Background(), `
+		INSERT INTO ofcm_content_definition(content_hash, content_id, mod_id, kind, display_name, properties_json, data_json, updated_at)
+		VALUES(?,?,?,?,?,?,?,?)`,
+		"tp-pack", "community.example.lake", "community.example", "map", "Teleport Lake",
+		`{"mapKey":"level_001_lake","sceneName":"loc1_01"}`, `{}`, float64(time.Now().Unix())); err != nil {
+		t.Fatal(err)
+	}
+	persistence := NewPersistence(db)
+	if err := persistence.SaveOfcmBinding(context.Background(), ofcmcontent.Binding{
+		UserID: 1000001, APIVersion: ofcmcontent.APIVersion, ClientID: "test",
+		ContentHash: "tp-pack", Accepted: true,
+		Mods:         []ofcmcontent.Mod{{ID: "community.example", Version: "1.0.0"}},
+		Capabilities: []string{"content.maps"},
+	}, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	handler, err := New(config.OFCM{
+		Enabled: true, MaxRequestBytes: 4096, RPCRequestsPerMinute: 20, RPCTimeoutSeconds: 1,
+	}, persistence, fakeTokenStore{userID: 1000001}, logging.Discard())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var forwardedPayload string
+	var forwardCalls int
+	handler.SetRPCForwarder(func(_ context.Context, userID int64, request ofcmcontent.RPCRequest) (ofcmcontent.RPCResponse, error) {
+		forwardCalls++
+		forwardedPayload = string(request.Payload)
+		return ofcmcontent.RPCResponse{
+			RequestID: request.RequestID, OK: true,
+			Result: json.RawMessage(`{"teleported":true,"level":"level_001_lake","spot":5}`),
+		}, nil
+	})
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !handler.HandleHTTP(w, r) {
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	// 带 spot：转发给 gameserver 并返回权威结果。
+	withSpot := rpcRequest(t, server.Client(), server.URL,
+		`{"apiVersion":"ofcm.v1","requestId":"tp-1","modId":"community.example","method":"ofcm.map.teleport","payload":{"mapId":"community.example.lake","spot":5}}`)
+	if withSpot.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(withSpot.Body)
+		withSpot.Body.Close()
+		t.Fatalf("spot teleport status=%d body=%s", withSpot.StatusCode, body)
+	}
+	var forwarded ofcmcontent.RPCResponse
+	if err := json.NewDecoder(withSpot.Body).Decode(&forwarded); err != nil {
+		t.Fatal(err)
+	}
+	withSpot.Body.Close()
+	if !forwarded.OK || forwardCalls != 1 ||
+		!strings.Contains(forwardedPayload, `"spot":5`) {
+		t.Fatalf("forwarded=%+v payload=%s calls=%d", forwarded, forwardedPayload, forwardCalls)
+	}
+
+	// 不带 spot：保持场景切换回显，不走转发。
+	withoutSpot := rpcRequest(t, server.Client(), server.URL,
+		`{"apiVersion":"ofcm.v1","requestId":"tp-2","modId":"community.example","method":"ofcm.map.teleport","payload":{"mapId":"community.example.lake"}}`)
+	if withoutSpot.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(withoutSpot.Body)
+		withoutSpot.Body.Close()
+		t.Fatalf("echo teleport status=%d body=%s", withoutSpot.StatusCode, body)
+	}
+	var echoed ofcmcontent.RPCResponse
+	if err := json.NewDecoder(withoutSpot.Body).Decode(&echoed); err != nil {
+		t.Fatal(err)
+	}
+	withoutSpot.Body.Close()
+	if !echoed.OK || !strings.Contains(string(echoed.Result), `"queued":true`) || forwardCalls != 1 {
+		t.Fatalf("echo result=%+v calls=%d", echoed, forwardCalls)
+	}
+}

@@ -355,3 +355,42 @@ func TestOfcmContentIsIsolatedPerPlayerAndSupportsGlobal(t *testing.T) {
 		t.Fatalf("global content must be visible without binding: found=%v err=%v", found, err)
 	}
 }
+
+func TestOfcmUserHasTeleportCapability(t *testing.T) {
+	db := openIntegrityTestDB(t)
+	ctx := context.Background()
+	if err := ofcmschema.Apply(ctx, db.SQL); err != nil {
+		t.Fatal(err)
+	}
+	now := float64(time.Now().Unix())
+	insertInstalledMod := func(t *testing.T, modID, capabilitiesJSON string) {
+		t.Helper()
+		if _, err := db.SQL.ExecContext(ctx, `
+			INSERT INTO ofcm_mod_install(mod_id, version, protocol, contract_hash, server_hash,
+			                             expected_client_hash, capabilities_json, manifest_json, enabled,
+			                             installed_at, updated_at)
+			VALUES(?, '1.0.0', 'ofcm.mod.v1', '', '', '', ?, '{}', 1, ?, ?)`,
+			modID, capabilitiesJSON, now, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insertInstalledMod(t, "community.tp", `["player.teleport"]`)
+	insertInstalledMod(t, "community.plain", `["content.items"]`)
+
+	activateTestOfcmBindingWithMods(t, db.SQL, 7, "tp-pack", []string{"community.tp", "community.plain"})
+	bound, err := db.OfcmUserHasTeleportCapability(ctx, 7)
+	if err != nil || !bound {
+		t.Fatalf("绑定含 player.teleport 的 Mod 应命中: bound=%v err=%v", bound, err)
+	}
+
+	activateTestOfcmBindingWithMods(t, db.SQL, 8, "plain-pack", []string{"community.plain"})
+	bound, err = db.OfcmUserHasTeleportCapability(ctx, 8)
+	if err != nil || bound {
+		t.Fatalf("绑定不含 player.teleport 时不应命中: bound=%v err=%v", bound, err)
+	}
+
+	bound, err = db.OfcmUserHasTeleportCapability(ctx, 9)
+	if err != nil || bound {
+		t.Fatalf("无绑定玩家不应命中: bound=%v err=%v", bound, err)
+	}
+}

@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>Rf4.Ofcm.RemoteShopSample</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Rf4.Ofcm.Api\Rf4.Ofcm.Api.csproj" Private="false" />
+    <None Update="mod.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="content\items.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="server\content\shop.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

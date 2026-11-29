@@ -269,6 +269,7 @@ func newRPCService(cfg config.OFCM, db *Persistence, tokens TokenStore, log *slo
 		}
 		var payload struct {
 			MapID string `json:"mapId"`
+			Spot  *int64 `json:"spot"`
 		}
 		if err := json.Unmarshal(value, &payload); err != nil || strings.TrimSpace(payload.MapID) == "" {
 			return nil, fmt.Errorf("mapId is required")
@@ -279,6 +280,42 @@ func newRPCService(cfg config.OFCM, db *Persistence, tokens TokenStore, log *slo
 		}
 		if rpcCtx.Request.ModID != "" && !strings.EqualFold(rpcCtx.Request.ModID, content.ModID) {
 			return nil, fmt.Errorf("content_mod_mismatch")
+		}
+		// 带 spot 的 payload 走服务端权威传送（免旅费落位）；gateway 侧先做
+		// 归属校验，再经隧道转发给 gameserver 执行。无 spot 保持场景切换回显。
+		if payload.Spot != nil {
+			service.mu.RLock()
+			forwarder := service.forwarder
+			service.mu.RUnlock()
+			if forwarder == nil {
+				return nil, fmt.Errorf("ofcm_forwarder_unavailable")
+			}
+			response, err := forwarder(ctx, rpcCtx.UserID, rpcCtx.Request)
+			if err != nil {
+				return nil, err
+			}
+			if !response.OK {
+				if response.Error == "" {
+					response.Error = "teleport_failed"
+				}
+				return nil, fmt.Errorf("%s", response.Error)
+			}
+			if len(response.Result) == 0 {
+				response.Result = json.RawMessage(`{}`)
+			}
+			eventPayload, err := json.Marshal(struct {
+				MapID      string          `json:"mapId"`
+				Spot       *int64          `json:"spot,omitempty"`
+				Teleported bool            `json:"teleported"`
+				Result     json.RawMessage `json:"result,omitempty"`
+			}{
+				MapID: payload.MapID, Spot: payload.Spot, Teleported: true, Result: response.Result,
+			})
+			if err != nil {
+				return nil, err
+			}
+			rpcCtx.Publish(ofcmcontent.RPCEvent{ModID: rpcCtx.Request.ModID, Event: "ofcm.map.teleport", Payload: eventPayload})
+			return response.Result, nil
 		}
 		rpcCtx.Publish(ofcmcontent.RPCEvent{ModID: rpcCtx.Request.ModID, Event: "ofcm.map.teleport", Payload: value})
 		return json.RawMessage(`{"queued":true}`), nil

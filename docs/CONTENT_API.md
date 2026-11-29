@@ -116,6 +116,19 @@ var teleport = await context.Maps.TeleportAsync("community_example_lake");
 
 `TeleportAsync` 和 `InteractAsync` 通过服务端 RPC 返回意图结果；客户端不会自行修改权威位置或库存。
 
+### 地图传送
+
+`ofcm.map.teleport` 的 payload 为 `{"mapId":"..."}`，可选携带 `"spot":<钓点序号>`：
+
+- 带 `spot`：gateway 校验归属后经隧道转发，gameserver `TeleportOfcmPlayer`
+  在事务内免旅费落位（写位置 + 游程状态），并回推带 `teleported:true` 的
+  SSE；客户端宿主完成场景切换后由 mod 在 `SceneChangedEvent` 里写落点坐标。
+  参考样例 `client/samples/Rf4.Ofcm.MapTeleportSample`。
+- 不带 `spot`：保持既有语义（校验地图内容后回推场景切换事件）。
+
+服务端 Mod 可以声明 `player.teleport` 能力（写入 `server.capabilities`）：
+绑定该 Mod 的玩家在原版 1/14 切图时跨湖免旅费（`settleTravelTx` 免旅费通行）。
+
 ## 聊天命令
 
 ```csharp
@@ -154,3 +167,7 @@ RPC 只接受已绑定登录 token、已协商的内容哈希和已批准的能�
 - `ofcm.chat.message`
 
 客户端 UI 默认只提供回退面板；原生商店/鱼市/咖啡厅/工坊页面需要客户端版本能力探测，不能依赖固定混淆字段。
+
+内容型服务端段（`server.runtime: "none"` + `contentFiles`，无 sidecar 可执行文件）同样合法：
+安装时由服务端把 `kind:"shop"` / `kind:"map"` / `kind:"item"` 内容落库，供购买与解析使用。
+参考样例 `client/samples/Rf4.Ofcm.RemoteShopSample`。

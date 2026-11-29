@@ -35,6 +35,7 @@ var tests = new (string Name, Action Run)[]
     ("manifest parses third-party library paths", ManifestParsesLibraryPaths),
     ("manifest rejects escaped library path", ManifestRejectsEscapedLibraryPath),
     ("manifest parses server and shared parts", ManifestParsesServerAndSharedParts),
+    ("manifest parses content-only server runtime", ManifestParsesContentOnlyServerRuntime),
     ("manifest parses native runtime and hook metadata", ManifestParsesNativeRuntimeAndHooks),
     ("manifest rejects native hook without target", ManifestRejectsNativeHookWithoutTarget),
     ("manifest requires hook capability", ManifestRequiresHookCapability),
@@ -781,6 +782,36 @@ static void ManifestParsesServerAndSharedParts()
         AssertTrue(manifest.Shared is not null);
         AssertEqual("shared/contract.json", manifest.Shared!.ContractFile);
         AssertEqual(3, manifest.Shared.ContractVersion);
+    });
+}
+
+// 内容型服务端段（runtime:"none"，无 entry）：服务端内容安装靠 contentFiles，
+// 不需要 sidecar 可执行文件。
+static void ManifestParsesContentOnlyServerRuntime()
+{
+    WithTempRoot(root =>
+    {
+        WriteManifest(root, """
+        {
+          "id": "example.content.server",
+          "version": "1.0.0",
+          "apiVersion": "0.8.0",
+          "server": {
+            "enabled": true,
+            "required": false,
+            "runtime": "none",
+            "protocol": "ofcm.mod.v1",
+            "entry": "",
+            "contentFiles": ["server/content/shop.json"],
+            "capabilities": ["content.items"]
+          }
+        }
+        """);
+        var manifest = ManifestLoader.LoadFromDirectory(root);
+        AssertTrue(manifest.Server is not null);
+        AssertEqual("none", manifest.Server!.Runtime);
+        AssertEqual("", manifest.Server.Entry);
+        AssertSequence(new[] { "server/content/shop.json" }, manifest.Server.ContentFiles);
     });
 }
 
