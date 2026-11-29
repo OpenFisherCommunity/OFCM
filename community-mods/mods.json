@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "mods": [
+    {
+      "id": "community.ofcm.remote-shop",
+      "name": "OFCM Remote Shop Sample",
+      "author": "OFCM Team",
+      "repo": "https://github.com/OpenFisherCommunity/OFCM",
+      "path": "client/samples/Rf4.Ofcm.RemoteShopSample",
+      "version": "1.0.0",
+      "apiVersion": "0.8.0",
+      "sides": ["client", "server-content"],
+      "categories": ["shop"],
+      "description": "远程商店：任意场景 !shop 打开面板，服务端权威购买。"
+    },
+    {
+      "id": "community.ofcm.map-teleport",
+      "name": "OFCM Map Teleport Sample",
+      "author": "OFCM Team",
+      "repo": "https://github.com/OpenFisherCommunity/OFCM",
+      "path": "client/samples/Rf4.Ofcm.MapTeleportSample",
+      "version": "1.0.0",
+      "apiVersion": "0.8.0",
+      "sides": ["client", "server-content"],
+      "categories": ["tool", "map"],
+      "description": "地图传送：纸图右键任意位置传送（确认弹窗 + 落地校准），位置书签。"
+    }
+  ]
+}

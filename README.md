@@ -25,6 +25,7 @@ client/                 C# API、Core、BepInEx 适配器、CLI、测试和打�
 server/overlay/         固定上游提交的补丁、独立 Go 模块和应用工具
 sdk/native/             Native ABI 头文件
 samples/                Native 示例；client/samples/ 内含托管示例（远程商店、地图传送）
+community-mods/         社区 Mod 名录：已收录 Mod 列表与提交指引
 docs/                   最终态架构、构建、作者和安全文档
 scripts/                仓库级验证脚本
 ```
@@ -105,6 +106,20 @@ community.example.lake/
 - `both`：最高优先级；两端 contract 必须匹配。
 
 客户端不是权威数据源。库存、鱼获、价格、结算和奖励必须由私服确认；客户端 Mod 提交请求，服务端 Mod 返回动作意图，由 OFCM host 校验并执行。
+
+## 示例与社区 Mod
+
+**示例 Mod**（可直接安装、可当模板 fork）：
+
+- [`client/samples/`](client/samples/README.md) — 托管示例：综合入门
+  （SampleMod）、远程商店（RemoteShopSample）、地图传送（MapTeleportSample）
+- [`samples/native-basic/`](samples/native-basic) — Native Mod 示例
+
+每个示例都附带独立的 README，说明功能、安装步骤与用到的 OFCM 能力。
+
+**社区 Mod 名录**：[`community-mods/`](community-mods/README.md) 收录社区发布的
+Mod 列表与仓库地址。欢迎 Mod 作者提交 PR 收录你的作品——收录要求与条目格式见
+名录 README。名录只做展示与索引，不代表维护者对安全性的背书。
 
 ## 文档
 

@@ -1,0 +1,33 @@
+# OFCM 托管示例 Mod
+
+每个子目录都是一个完整的、可直接安装的 mod 包（含 `mod.json`），构建后把
+`bin/Debug/net6.0`（或 Release）的输出拷入客户端 `Mods/OFCM/` 与服务端
+`gateway.ofcm.mods_directory` 同名目录即可。Native 示例见仓库顶层
+[`samples/native-basic/`](../../samples/native-basic)。
+
+## 示例一览
+
+### [`Rf4.Ofcm.SampleMod`](Rf4.Ofcm.SampleMod) — 综合入门
+
+OFCM 能力总览：类型化内容注册（物品/钓具/地图）、聊天命令、生命周期与
+钓鱼事件订阅、原生面板打开、只读游戏 API 与高级 interop 探针、玩家级
+mod 状态的读写。第一次写 OFCM mod 从这里开始。
+
+### [`Rf4.Ofcm.RemoteShopSample`](Rf4.Ofcm.RemoteShopSample) — 远程商店
+
+把一个 OFCM 商店"随身携带"：任意场景 `!shop` 打开面板并完成服务端权威
+购买。演示 `ofcm.shop.open` / `ofcm.shop.buy` RPC 链路、原生商店页与
+兜底面板的自动回退，以及**无 sidecar 的内容型服务端段**
+（`server.runtime: "none"`）。
+
+### [`Rf4.Ofcm.MapTeleportSample`](Rf4.Ofcm.MapTeleportSample) — 地图传送
+
+纸图右键点击任意位置传送（弹确认面板），`!tp` 位置书签。演示 Harmony
+hook、interop 纯反射读写、`RUIPaperMapWidget` 的屏幕→世界坐标换算
+（×5 缩放、地形采样贴地），以及 `IOfcmUiService.Confirm` 确认弹窗。
+
+## 通用约定
+
+- 内容 ID 必须以 `<mod id>.` 开头；两端（客户端/服务端）内容声明保持一致。
+- 客户端不是权威数据源：购买、结算、位置合法性由私服确认。
+- 安装与调试细节见各示例目录内的 README。
