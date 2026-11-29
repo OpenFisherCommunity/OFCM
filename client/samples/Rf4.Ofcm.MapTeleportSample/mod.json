@@ -13,8 +13,13 @@
     "runtime": "managed",
     "entry": "Rf4.Ofcm.MapTeleportSample.dll",
     "entryType": "Rf4.Ofcm.MapTeleportSample.MapTeleportMod",
-    "contentFiles": ["content/maps.json"],
-    "capabilities": ["content.maps", "ui.native-panels"],
+    "contentFiles": [
+      "content/maps.json"
+    ],
+    "capabilities": [
+      "content.maps",
+      "ui.native-panels"
+    ],
     "hooks": []
   },
   "server": {
@@ -23,12 +28,17 @@
     "runtime": "none",
     "protocol": "ofcm.mod.v1",
     "entry": "",
-    "contentFiles": ["server/content/maps.json"],
-    "capabilities": ["player.teleport"]
+    "contentFiles": [
+      "server/content/maps.json"
+    ],
+    "capabilities": [
+      "player.teleport"
+    ]
   },
   "settings": {
-    "clickTypeName": "",
-    "clickMethodName": "",
-    "playerTypeName": ""
+    "clickTypeName": "RF4.Client.UI.RUIPaperMapWidget",
+    "clickMethodName": "ogigapphnhg",
+    "playerTypeName": "",
+    "debug": "true"
   }
 }

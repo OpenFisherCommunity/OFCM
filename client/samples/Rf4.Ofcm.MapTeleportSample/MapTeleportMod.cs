@@ -2,51 +2,40 @@ using Rf4.Ofcm.Api;
 
 namespace Rf4.Ofcm.MapTeleportSample;
 
-// 地图传送示例 mod。
+// 地图传送示例 mod（纯客户端实现）。
 //
-// 三条传送路径：
-//   1. 钓点级（POI 带 properties.spot）→ RPC `ofcm.map.teleport {mapId, spot}`：
-//      gateway 校验归属后经隧道交给 gameserver `TeleportOfcmPlayer` 免旅费落位，
-//      并回推 SSE 触发宿主场景切换；场景加载完成（SceneChangedEvent，主线程）
-//      后再把本地玩家移动到 POI 坐标。服务端只提交权威位置，客户端从不上报
-//      "传送成功"。
-//   2. 任意坐标（POI 无 spot）→ 客户端本地写玩家 transform；服务端通过 3/9
-//      位置上报自然同步（RF4 的世界位置本来就由客户端上报）。
-//   3. 游戏地图点击 → MapClickHook（Harmony + 运行时类型探测）截获世界坐标后
-//      走路径 2。混淆类型名需要实机迭代：`!tp-probe` 把候选 dump 到日志，
-//      settings 的 clickTypeName / clickMethodName / playerTypeName 用于钉名。
+// 角色的可见位置是客户端内存数据（服务端通过 3/9 位置上报自然跟随），
+// 因此传送 = 客户端内存操作：调用 Fisher（玩家实体）自带的放置 API
+// oaihfdcbafc(Vector3 position, Vector3 euler)，与游戏切图后放置玩家的
+// 行为完全一致（反编译 RF4.Client.FishingScene.Fisher 可见）。
 //
-// 线程约定：interop 只能在 Unity 主线程调用。聊天命令的同步段（首个 await 之
-// 前）、Harmony prefix、SceneChangedEvent 处理器都在主线程上；await 之后的代码
-// 一律不碰 interop，位置写入分别安排在上述三处主线程同步段执行。
+// 入口：
+//   1. `!tp save <名字>`：把当前位置存为书签（真实坐标来自游戏本身）；
+//      `!tp <名字>` 回到书签；`!tp list` 列出；`!tp del <名字>` 删除。
+//   2. 游戏纸图点击 → MapClickHook postfix 捕获 RUIPaperMapWidget.
+//      ogigapphnhg(Vector2)→Vector3 的转换结果（游戏自己的屏幕点→世界坐标，
+//      含地形 y），把角色直接放到点击位置——坐标永远来自游戏本身，
+//      不手写任何"演示坐标"（编造坐标会落到湖外，小地图显示 -5:06）。
+//
+// 线程约定：interop 只能在 Unity 主线程调用（聊天命令同步段、Harmony postfix）。
 public sealed class MapTeleportMod : Rf4ModBase
 {
-    public const string MapContentId = "community.ofcm.map-teleport.lake";
-    public const string MapKey = "level_001_lake";
-    public const string MapSceneName = "loc1_01";
-
     private IModContext? _context;
     private MapClickHook? _clickHook;
-    private readonly List<MapPointOfInterestDefinition> _pointsOfInterest = new();
-    private PendingArrival? _pendingArrival;
-
-    private sealed record PendingArrival(double X, double Y, double Z, string DisplayName);
+    private readonly Dictionary<string, (double X, double Y, double Z)> _bookmarks =
+        new(StringComparer.OrdinalIgnoreCase);
 
     public override void OnLoad(IModContext context)
     {
         _context = context;
-        _pointsOfInterest.AddRange(context.Maps.GetPointsOfInterest(MapContentId));
-        context.Events.Subscribe<SceneChangedEvent>(OnSceneChanged);
-        context.Events.Subscribe<MapTeleportRequestedEvent>(OnMapTeleportRequested);
         context.Chat.Register(
             "tp",
             OnTeleportCommand,
-            description: "OFCM map teleport: list / jump to declared points, probe click targets.",
-            usage: "!tp [id|序号] · !tp-probe");
+            description: "OFCM map teleport: save/current-position bookmarks and paper-map click teleport.",
+            usage: "!tp save <名字> · !tp <名字> · !tp list · !tp del <名字>");
         _clickHook = new MapClickHook(context, OnWorldClicked);
         _clickHook.TryInstall();
-        context.Logger.Info(
-            $"Map teleport sample loaded: {MapContentId} with {_pointsOfInterest.Count} teleport POI(s).");
+        context.Logger.Info("Map teleport sample loaded (Fisher.oaihfdcbafc placement).");
     }
 
     public override void OnShutdown()
@@ -58,7 +47,7 @@ public sealed class MapTeleportMod : Rf4ModBase
         }
     }
 
-    // ---- 聊天命令（主线程同步段：坐标写入在这里直接执行）----
+    // ---- 聊天命令（主线程同步段：位置写入在这里直接执行）----
 
     private ChatCommandResult OnTeleportCommand(ChatCommandContext command)
     {
@@ -66,166 +55,119 @@ public sealed class MapTeleportMod : Rf4ModBase
         {
             return ChatCommandResult.NotHandled;
         }
-        if (command.Arguments.Count > 0 &&
-            command.Arguments[0].Equals("probe", StringComparison.OrdinalIgnoreCase))
+        var args = command.Arguments;
+        if (args.Count == 0 || args[0].Equals("list", StringComparison.OrdinalIgnoreCase))
         {
-            MapClickHook.RunProbe(_context);
-            return ChatCommandResult.HandledLocal("探测结果已写入日志（probe dump in log）");
-        }
-        if (command.Arguments.Count == 0)
-        {
-            _context.Ui.Notify(ListTeleportPoints(), 10);
+            _context.Ui.Notify(ListBookmarks(), 10);
             return ChatCommandResult.HandledLocal();
         }
-        var poi = ResolvePointOfInterest(command.Arguments[0]);
-        if (poi is null)
+        if (args[0].Equals("save", StringComparison.OrdinalIgnoreCase))
         {
-            _context.Ui.Notify($"未找到传送点：{command.Arguments[0]}。{ListTeleportPoints()}", 8);
+            if (args.Count < 2)
+            {
+                _context.Ui.Notify("用法：!tp save <名字>", 6);
+                return ChatCommandResult.HandledLocal();
+            }
+            return SaveBookmark(args[1]);
+        }
+        if (args[0].Equals("del", StringComparison.OrdinalIgnoreCase))
+        {
+            if (args.Count < 2 || !_bookmarks.Remove(args[1]))
+            {
+                _context.Ui.Notify($"书签不存在：{(args.Count > 1 ? args[1] : "(空)")}", 6);
+                return ChatCommandResult.HandledLocal();
+            }
+            _context.Ui.Notify($"已删除书签 {args[1]}", 4);
             return ChatCommandResult.HandledLocal();
         }
-        if (poi.Properties.TryGetValue("spot", out var spotRaw) && int.TryParse(spotRaw, out var spot) && spot >= 0)
+
+        var name = args[0];
+        if (!_bookmarks.TryGetValue(name, out var target))
         {
-            _ = TeleportToSpotAsync(_context, poi, spot);
-            return ChatCommandResult.HandledLocal($"请求权威传送：{poi.DisplayName}（钓点 {spot}）…");
+            _context.Ui.Notify($"书签不存在：{name}。{ListBookmarks()}", 8);
+            return ChatCommandResult.HandledLocal();
         }
-        // 任意坐标：同步段内直接写本地位置（主线程）。
         var moved = PlayerPositionWriter.TryWrite(
-            _context, poi.PositionX, poi.PositionY, poi.PositionZ, out var error);
+            _context, target.X, target.Y, target.Z, out var error);
         if (moved)
         {
-            _context.Ui.Notify($"已传送到 {poi.DisplayName}（本地坐标移动）", 4);
+            _context.Ui.Notify($"已传送到书签 {name}", 4);
         }
         else
         {
-            _context.Logger.Warn($"本地位置写入失败: {error}");
+            _context.Logger.Warn($"本地传送失败: {error}");
             _context.Ui.Notify($"本地传送失败：{error}", 6);
         }
         return ChatCommandResult.HandledLocal();
     }
 
-    private string ListTeleportPoints()
+    private ChatCommandResult SaveBookmark(string name)
     {
-        if (_pointsOfInterest.Count == 0)
+        var current = PlayerPositionWriter.ReadCurrentPosition(_context!, out var error);
+        if (current is null)
         {
-            return "本 mod 未声明传送点";
+            _context.Logger.Warn($"读取当前位置失败: {error}");
+            _context.Ui.Notify($"读取当前位置失败：{error}", 6);
+            return ChatCommandResult.HandledLocal();
         }
-        var lines = _pointsOfInterest.Select((poi, index) =>
-            $"[{index + 1}] {poi.Id} · {poi.DisplayName}" +
-            (poi.Properties.TryGetValue("spot", out var spot) ? $"（钓点 {spot}）" : "（本地坐标）"));
-        return "!tp <id|序号> 传送。" + Environment.NewLine + string.Join(Environment.NewLine, lines);
+        _bookmarks[name] = current.Value;
+        _context.Ui.Notify(
+            $"书签 {name} 已保存：({current.Value.X:F1}, {current.Value.Y:F1}, {current.Value.Z:F1})", 5);
+        return ChatCommandResult.HandledLocal();
     }
 
-    private MapPointOfInterestDefinition? ResolvePointOfInterest(string key)
+    private string ListBookmarks()
     {
-        if (int.TryParse(key, out var index) && index >= 1 && index <= _pointsOfInterest.Count)
+        if (_bookmarks.Count == 0)
         {
-            return _pointsOfInterest[index - 1];
+            return "暂无书签。用法：!tp save <名字> 保存当前位置；打开纸图点击任意位置也可直接传送。";
         }
-        return _pointsOfInterest.FirstOrDefault(poi =>
-            poi.Id.Equals(key.Trim(), StringComparison.OrdinalIgnoreCase));
+        var lines = _bookmarks.Select(kv =>
+            $"{kv.Key}  ({kv.Value.X:F1}, {kv.Value.Y:F1}, {kv.Value.Z:F1})");
+        return "书签：" + Environment.NewLine + string.Join(Environment.NewLine, lines);
     }
 
-    // ---- 路径 1：权威钓点传送 ----
+    // ---- 纸图点击（Harmony postfix，主线程）：任意坐标直接传送 ----
 
-    private static async Task TeleportToSpotAsync(IModContext context, MapPointOfInterestDefinition poi, int spot)
-    {
-        try
-        {
-            var result = await context.Rpc.CallAsync(
-                "ofcm.map.teleport",
-                $$"""{"mapId":"{{MapContentId}}","spot":{{spot}}}""");
-            if (!result.Ok)
-            {
-                context.Logger.Warn($"Authoritative teleport failed: {result.Error}");
-                context.Ui.Notify($"权威传送失败：{result.Error}", 6);
-                return;
-            }
-            // gateway 已回推 ofcm.map.teleport SSE，宿主负责场景切换；
-            // 场景加载完成后的 SceneChangedEvent 会把玩家放到 POI 坐标上。
-            context.Logger.Info($"Authoritative teleport committed: {result.ResultJson}");
-        }
-        catch (Exception ex)
-        {
-            context.Logger.Warn($"Authoritative teleport error: {ex.Message}");
-            context.Ui.Notify("权威传送不可用（未完成私服内容协商？）", 6);
-        }
-    }
-
-    // ---- 事件（均为宿主主线程派发）----
-
-    private void OnSceneChanged(SceneChangedEvent evt)
-    {
-        if (_context is null || _pendingArrival is null)
-        {
-            return;
-        }
-        if (!evt.Scene.Name.Equals(MapSceneName, StringComparison.OrdinalIgnoreCase))
-        {
-            return;
-        }
-        var arrival = _pendingArrival;
-        _pendingArrival = null;
-        var moved = PlayerPositionWriter.TryWrite(
-            _context, arrival.X, arrival.Y, arrival.Z, out var error);
-        if (moved)
-        {
-            _context.Ui.Notify($"已抵达 {arrival.DisplayName}", 4);
-        }
-        else
-        {
-            _context.Logger.Warn($"到达后位置写入失败: {error}");
-        }
-    }
-
-    private void OnMapTeleportRequested(MapTeleportRequestedEvent evt)
-    {
-        if (_context is null || !evt.MapId.Equals(MapContentId, StringComparison.OrdinalIgnoreCase))
-        {
-            return;
-        }
-        // 记住本次权威传送的目标坐标：宿主完成场景切换后由 OnSceneChanged 写入。
-        int? spot = null;
-        try
-        {
-            using var document = System.Text.Json.JsonDocument.Parse(evt.PayloadJson);
-            if (document.RootElement.TryGetProperty("spot", out var spotValue) &&
-                spotValue.TryGetInt32(out var parsed))
-            {
-                spot = parsed;
-            }
-        }
-        catch (System.Text.Json.JsonException)
-        {
-            // 旧版回显 payload 没有 spot：只做场景切换，不做落点写入。
-        }
-        var poi = _pointsOfInterest.FirstOrDefault(p =>
-            spot.HasValue &&
-            p.Properties.TryGetValue("spot", out var spotRaw) &&
-            int.TryParse(spotRaw, out var poiSpot) && poiSpot == spot.Value);
-        if (poi is not null)
-        {
-            _pendingArrival = new PendingArrival(
-                poi.PositionX, poi.PositionY, poi.PositionZ, poi.DisplayName);
-        }
-    }
-
-    // ---- 路径 3：游戏地图点击（Harmony prefix，主线程）----
-
-    private void OnWorldClicked(double x, double z)
+    private void OnWorldClicked(double mapX, double mapZ)
     {
         if (_context is null)
         {
             return;
         }
-        // 只保留 x/z，y 取玩家当前高度，避免把玩家钉进地形或抛到空中。
-        var moved = PlayerPositionWriter.TryWriteXZ(_context, x, z, out var error);
-        if (moved)
-        {
-            _context.Ui.Notify($"已传送到点击位置 ({x:F1}, {z:F1})", 3);
-        }
-        else
-        {
-            _context.Logger.Warn($"地图点击传送失败: {error}");
-        }
+        // 地图坐标 → 物理（世界）坐标换算：物理 (x, z) 在地图上显示为
+        // (x/5, z/5)——实测传送物理 (-25, 30) 时小地图显示 "-5:06"，
+        // 实测点 (90, 116) 落地物理 (450, 580) 后显示 "90:116"，两例一致：
+        // world = (mapX * 5, mapZ * 5)，Z 轴不取反。
+        var worldX = mapX * 5.0;
+        var worldZ = mapZ * 5.0;
+        // 确认弹窗：用户在超时前点"确认传送"才执行放置（回调在主线程）。
+        // 地图是二维平面，Y 取角色当前高度。
+        _context.Ui.Confirm(
+            "地图传送",
+            $"传送到点击位置？\n地图 ({mapX:F0}, {mapZ:F0}) → 世界 ({worldX:F1}, {worldZ:F1})",
+            () =>
+            {
+                // 落地高度 = max(当前高度, 目标地形高度 + 0.5)：
+                //   - 传到高处：站在目标地面之上；
+                //   - 传到低处/水面：悬空（不拒绝任何位置，游戏允许悬停）；
+                //   - 永不低于地面，避免掉进地底触发强制回收。
+                var current = PlayerPositionWriter.ReadCurrentPosition(_context, out _);
+                var currentY = current?.Y ?? 0;
+                var hasGround = PlayerPositionWriter.TrySampleGroundHeight(
+                    _context, worldX, worldZ, out var groundY, out _);
+                var targetY = hasGround ? Math.Max(currentY, groundY + 0.5) : currentY;
+                var moved = PlayerPositionWriter.TryWrite(_context, worldX, targetY, worldZ, out var error);
+                if (moved)
+                {
+                    _context.Ui.Notify($"已传送到 ({worldX:F1}, {targetY:F1}, {worldZ:F1})", 3);
+                }
+                else
+                {
+                    _context.Logger.Warn($"地图点击传送失败: {error}");
+                    _context.Ui.Notify($"地图点击传送失败：{error}", 6);
+                }
+            },
+            10);
     }
 }

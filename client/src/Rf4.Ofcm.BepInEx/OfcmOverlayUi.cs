@@ -32,6 +32,7 @@ public sealed class OfcmOverlayUi : MonoBehaviour
     private Text? _toastText;
     private RectTransform? _panelTextRect;
     private readonly List<GameObject> _purchaseButtons = new();
+    private readonly List<GameObject> _confirmButtons = new();
     private bool _uiFailed;
 
     public Action<string>? PurchaseRequested { get; set; }
@@ -53,6 +54,81 @@ public sealed class OfcmOverlayUi : MonoBehaviour
         OwnCursor();
         Refresh();
         RebuildPurchaseButtons();
+    }
+
+    private sealed class ConfirmRequest
+    {
+        public ConfirmRequest(string title, string message, Action onConfirmed, float expiresAt)
+        {
+            Title = title;
+            Message = message;
+            OnConfirmed = onConfirmed;
+            ExpiresAt = expiresAt;
+        }
+
+        public string Title { get; }
+        public string Message { get; }
+        public Action OnConfirmed { get; }
+        public float ExpiresAt { get; }
+    }
+
+    private ConfirmRequest? _confirm;
+
+    // 确认面板：用户点"确认"在主线程回调 onConfirmed；超时/取消不回调。
+    public void ShowConfirm(string title, string message, Action onConfirmed, float timeoutSeconds)
+    {
+        _confirm = new ConfirmRequest(title, message, onConfirmed, Time.realtimeSinceStartup + timeoutSeconds);
+        _panelExpiresAt = Mathf.Max(_panelExpiresAt, _confirm.ExpiresAt);
+        OwnCursor();
+        Refresh();
+        RebuildConfirmButtons();
+    }
+
+    private void CloseConfirm(bool runCallback)
+    {
+        var confirm = _confirm;
+        _confirm = null;
+        DestroyConfirmButtons();
+        if (_shop is null)
+        {
+            ReleaseCursor();
+        }
+        if (runCallback)
+        {
+            try
+            {
+                confirm?.OnConfirmed.Invoke();
+            }
+            catch (Exception exception)
+            {
+                Debug.LogWarning($"OFCM confirm callback failed: {exception}");
+            }
+        }
+    }
+
+    private void DestroyConfirmButtons()
+    {
+        foreach (var button in _confirmButtons)
+        {
+            UnityEngine.Object.Destroy(button);
+        }
+        _confirmButtons.Clear();
+    }
+
+    private void RebuildConfirmButtons()
+    {
+        DestroyConfirmButtons();
+        if (_confirm is null || _panelRoot is null || _panelText is null)
+        {
+            return;
+        }
+        var font = _panelText.font;
+        _confirmButtons.Add(CreateActionButton(
+            _panelRoot, "确认传送", new Vector2(430f, 60f), new Vector2(150f, 44f),
+            () => CloseConfirm(runCallback: true)));
+        _confirmButtons.Add(CreateActionButton(
+            _panelRoot, "取消", new Vector2(600f, 60f), new Vector2(100f, 44f),
+            () => CloseConfirm(runCallback: false)));
     }
 
     public void ShowInteractionPrompt(string payloadJson)
@@ -139,13 +215,18 @@ public sealed class OfcmOverlayUi : MonoBehaviour
         {
             _prompt = null;
         }
+        if (_confirm is not null && now >= _confirm.ExpiresAt)
+        {
+            _confirm = null;
+            DestroyConfirmButtons();
+        }
         if ((_shop is not null || _prompt is not null) && now >= _panelExpiresAt)
         {
             _shop = null;
             _prompt = null;
         }
         _toasts.RemoveAll(toast => now >= toast.ExpiresAt);
-        if (_shop is null)
+        if (_shop is null && _confirm is null)
         {
             ReleaseCursor();
         }
@@ -196,6 +277,15 @@ public sealed class OfcmOverlayUi : MonoBehaviour
                 {
                     lines.Add(_prompt.Detail);
                 }
+            }
+            if (_confirm is not null)
+            {
+                if (lines.Count > 0)
+                {
+                    lines.Add(string.Empty);
+                }
+                lines.Add(_confirm.Title);
+                lines.Add(_confirm.Message);
             }
 
             if (lines.Count > 0 && _panelRoot is not null)

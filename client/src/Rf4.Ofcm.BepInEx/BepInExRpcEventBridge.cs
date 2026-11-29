@@ -173,6 +173,17 @@ internal sealed class BepInExRpcEventBridge : IDisposable
             _log.LogWarning($"OFCM map teleport ignored: map not registered on client: {mapId}");
             return;
         }
+        if (string.IsNullOrWhiteSpace(map.AssetBundleFile))
+        {
+            // vanilla 场景（无 OFCM AssetBundle）：不在 build settings 里，
+            // LoadScene 必然失败。角色重定位由服务端推送的 1/14 切图响应体
+            // 驱动游戏自身完成，这里只发布事件通知 mod。
+            var vanillaScene = string.IsNullOrWhiteSpace(map.SceneName) ? map.MapKey : map.SceneName;
+            _host.Publish(new MapTeleportRequestedEvent(map.Id, vanillaScene, value.PayloadJson));
+            _ui?.ShowMapTeleport(map.Id, vanillaScene);
+            _log.LogInfo($"OFCM map teleport (vanilla scene, server-driven): {map.Id} -> {vanillaScene}.");
+            return;
+        }
         if (!_assetService.PreloadAll())
         {
             _log.LogWarning($"OFCM map teleport blocked: asset preload failed for {map.Id}.");

@@ -220,6 +220,7 @@ public sealed class OfcmBepInExPlugin : BasePlugin
             if (enableDefaultUi.Value)
             {
                 _ofcmOverlayUi = AddComponent<OfcmOverlayUi>();
+                _ofcmUiService.AttachOverlay(_ofcmOverlayUi);
                 _ofcmUiAdapter = new BepInExOfcmUiAdapter(
                     _ofcmOverlayUi,
                     message => BepInExChatCommandBridge.TryShowLocalMessage(Log, message),

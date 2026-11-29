@@ -1,37 +1,58 @@
 # OFCM Map Teleport Sample（地图传送示例）
 
-演示 OFCM mod 的地图传送三种路径，其中"点击地图任意位置传送"需要一次实机联调来钉住混淆类型名。
+演示 OFCM mod 的**纸图任意位置传送**（纯客户端实现）与位置书签。
 
-## 三条传送路径
+## 使用
 
-| 路径 | 触发 | 机制 | 服务端参与 |
-|---|---|---|---|
-| 钓点级 | `!tp <id\|序号>`（POI 带 `properties.spot`） | RPC `ofcm.map.teleport {mapId, spot}` → 隧道 → `TeleportOfcmPlayer` 免旅费落位 → SSE 触发宿主场景切换 → `SceneChangedEvent` 后写落点坐标 | ✅ 权威 |
-| 任意坐标 | `!tp <id\|序号>`（POI 无 spot）/ 地图点击 | 客户端本地写玩家 transform；服务端经 3/9 位置上报自然同步 | ❌（RF4 位置本就客户端上报） |
-| 免旅费通行 | 原版点击地图钓点跨湖 | 服务端 `settleTravelTx` 检查绑定中带 `player.teleport` 能力的已安装 mod → 跨湖免旅费 | ✅ 权威 |
+| 操作 | 效果 |
+|---|---|
+| 打开纸图，鼠标悬停 | 游戏按内置公式实时计算悬停处坐标（左下角 `x:y` 显示） |
+| **右键点击地图任意位置** | 弹出 OFCM 确认面板（地图坐标 → 世界坐标）→「确认传送」落地 |
+| `!tp save <名字>` | 把当前位置存为书签（真实坐标来自 Fisher.hakkalidinh） |
+| `!tp <名字>` | 回到书签 |
+| `!tp list` / `!tp del <名字>` | 管理 |
+| `!tp-probe` | dump 候选地图类型与位置属性（换目标客户端版本时用于钉名） |
 
-## 命令
+## 技术原理
 
-- `!tp`：列出本 mod 声明的传送点；
-- `!tp <id|序号>`：传送到指定点；
-- `!tp-probe`：把名字含 map/world 的 `RF4.Client.*` 类型、疑似点击方法与坐标成员 dump 到日志——**实机联调的核心工具**。
+角色可见位置是客户端内存数据（服务端通过 3/9 位置上报自然跟随），传送 =
+客户端内存操作。完整链路：
 
-## 实机联调（钉混淆名）
+1. **坐标输入**：patch `RUIPaperMapWidget.Update`（NGUI/Unity Input 都用纯反射
+   读取——interop 生成的 `Vector3` 把 x/y/z 暴露为**字段**，`GetProperty` 会
+   恒得 0，必须 `GetField`）。游戏在 Update 里把悬停处换算成
+   "x:y" 显示但不落盘，mod 按同款公式自行计算：
+   `RUIRoot.giaimnofkod(Input.mousePosition, m_texture)`
+   → `(局部 - texturePapermapOffset) / texturePapermapScale / 5`
+2. **点击判定**：右键松开帧（`GetMouseButtonUp(1)`）取 150ms 内的最近悬停坐标。
+   左键不触发，避免与界面操作冲突。
+3. **世界换算**：`世界 = (地图X × 5, 地图Z × 5)`——已实测校准：物理 (-25, 30)
+   显示为 "-5:06"；反编译佐证 `deghjmihlcf.imbonfobidc`（地图空间）与
+   `mapX = world.x * texturePapermapScale`。
+4. **放置**：调用 Fisher 自带放置 API `oaihfdcbafc(Vector3 position, Vector3 euler)`
+   ——反编译 `RF4.Client.FishingScene.Fisher` 可见，游戏切图后放置玩家用的
+   同一入口。落地高度 = `max(当前高度, 地形采样高度 + 0.5m)`：
+   传到高处落在地面，传到水面悬空，永不入地。
+5. **服务端跟随**：角色位置由客户端 3/9 上报自然同步，服务端无感知。
 
-地图 UI 的点击方法与玩家对象类型都是混淆名，第一次安装时 hook 大概率探测不到：
+## 校准记录（换目标客户端版本时重新验证）
 
-1. 进游戏后输入 `!tp-probe`，从日志里挑选地图 UI 类型（`TYPE ...`）和疑似点击方法（`CLICK ...`）；
-2. 把名字填进本 mod `mod.json` 的 `settings.clickTypeName` / `clickMethodName`，玩家对象同理填 `playerTypeName`；
-3. 重启游戏使 settings 生效。钉名失败时 mod 自动降级为仅 `!tp` 命令，不影响其他功能。
+| 数据点 | 结论 |
+|---|---|
+| 物理 (-25, 30) → 小地图 "-5:06" | 地图 = 物理/5，Z 不取反 |
+| 点击 (90, 116) 落地后显示 "90:116" | Z 轴不取反（曾误加取反） |
+| interop `Vector3.x` 是字段不是属性 | `GetProperty` 恒得 0 的根因 |
 
-坐标写入全程反射（`context.Interop` + 反射属性），mod 不需要编译期引用 Unity 程序集；`Lib.Harmony` 仅编译期引用（`ExcludeAssets="runtime"`），运行时与 BepInEx 的 HarmonyX 共存。
+混淆类型名与公式系数可能随客户端版本变化：`settings.clickTypeName` 钉名、
+`settings.debug=true` 打开节流日志（2 秒一条的公式输入/输出）。
 
-## 服务端扩展（ofcm overlay 已含）
+## 服务端扩展（可选路径，本示例未使用）
 
-- `ofcm.map.teleport` payload 带可选 `spot`：gateway 归属校验后经隧道转发，`TeleportOfcmPlayer` 免旅费提交位置；
-- `player.teleport`（服务端能力）：绑定声明该能力的 mod 后，原版 1/14 跨湖切图免旅费；
-- 不带 `spot` 的 payload 行为不变（场景切换回显）。
+`ofcm.map.teleport` payload 携带 `spot` 时可走服务端权威传送
+（`TeleportOfcmPlayer` 免旅费落位）；服务端 mod 声明 `player.teleport` 能力
+可让原版跨湖切图免旅费。详见 `docs/CONTENT_API.md`。
 
 ## 安装
 
-与 RemoteShopSample 相同：客户端与服务端使用同一个 mod 包（客户端进 `Mods/OFCM/community.ofcm.map-teleport/`，服务端进 `mods_directory`），重启后生效。
+客户端（`Mods/OFCM/community.ofcm.map-teleport/`）与服务端
+（`gateway.ofcm.mods_directory` 同名目录）使用同一个 mod 包，重启生效。
