@@ -110,7 +110,7 @@ internal static class ContentManifestBuilder
         {
             apiVersion = OfcmApi.CurrentVersion,
             mods,
-            capabilities,
+            capabilities = normalizedCapabilities,
             content,
             items,
             chatCommands

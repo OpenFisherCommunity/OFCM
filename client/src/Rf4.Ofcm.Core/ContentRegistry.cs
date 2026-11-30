@@ -1,3 +1,4 @@
+using System.Globalization;
 using Rf4.Ofcm.Api;
 
 namespace Rf4.Ofcm.Core;
@@ -230,9 +231,9 @@ internal sealed class ContentRegistry : IContentCatalog
         var properties = new Dictionary<string, string>(item.Properties, StringComparer.Ordinal)
         {
             ["systemId"] = item.SystemId,
-            ["categoryId"] = item.CategoryId.ToString(),
+            ["categoryId"] = item.CategoryId.ToString(CultureInfo.InvariantCulture),
             ["configType"] = item.ConfigTypeName ?? string.Empty,
-            ["numericId"] = item.NumericId?.ToString() ?? string.Empty
+            ["numericId"] = item.NumericId?.ToString(CultureInfo.InvariantCulture) ?? string.Empty
         };
         foreach (var pair in item.ConfigFields)
         {

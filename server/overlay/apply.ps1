@@ -36,8 +36,14 @@ if ($dirty.Count -gt 0) {
     throw "Target worktree has tracked changes. Apply OFCM to a clean checkout."
 }
 
-& git -C $targetPath apply --check --whitespace=nowarn $patchPath
-if ($LASTEXITCODE -ne 0) {
+# git 会把进度/结果写入 stderr；在 Windows PowerShell 5 下配合 Stop 会被当作
+# 终止性错误，导致补丁已应用却中断后续文件复制。这里临时降级并自行依据退出码判断。
+$previousErrorActionPreference = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
+& git -C $targetPath apply --check --whitespace=nowarn $patchPath 2>&1 | ForEach-Object { Write-Host $_ }
+$checkExitCode = $LASTEXITCODE
+$ErrorActionPreference = $previousErrorActionPreference
+if ($checkExitCode -ne 0) {
     throw "Overlay patch does not apply cleanly to $head"
 }
 if ($CheckOnly) {
@@ -45,8 +51,11 @@ if ($CheckOnly) {
     exit 0
 }
 
-& git -C $targetPath apply --3way --whitespace=nowarn $patchPath
-if ($LASTEXITCODE -ne 0) {
+$ErrorActionPreference = 'Continue'
+& git -C $targetPath apply --3way --whitespace=nowarn $patchPath 2>&1 | ForEach-Object { Write-Host $_ }
+$applyExitCode = $LASTEXITCODE
+$ErrorActionPreference = $previousErrorActionPreference
+if ($applyExitCode -ne 0) {
     throw "Overlay patch failed. Inspect the target worktree before retrying."
 }
 

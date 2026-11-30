@@ -39,7 +39,7 @@ foreach ($file in $textFiles) {
     if ($file.FullName -eq $PSCommandPath) { continue }
     $content = [IO.File]::ReadAllText($file.FullName)
     foreach ($needle in $forbiddenText) {
-        if ($content.Contains($needle, [StringComparison]::OrdinalIgnoreCase)) {
+        if ($content.IndexOf($needle, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
             $relative = $file.FullName.Substring($repoRoot.Length + 1)
             $errors.Add("Forbidden text '$needle': $relative")
         }
