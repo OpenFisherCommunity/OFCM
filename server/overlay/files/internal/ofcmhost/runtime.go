@@ -202,6 +202,11 @@ func (r *Runtime) dispatch(name string, payload any) {
 	for _, sidecar := range r.sidecars {
 		sidecar := sidecar
 		go func() {
+			defer func() {
+				if rec := recover(); rec != nil && r.log != nil {
+					r.log.Error("OFCM sidecar 事件处理 panic", "mod", sidecar.ModID, "event", name, "panic", rec)
+				}
+			}()
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
 			result, err := sidecar.Host.Dispatch(ctx, ofcmplugin.Event{Name: name, Payload: raw})
@@ -259,6 +264,11 @@ func (r *Runtime) scheduleTimer(sidecar Sidecar, action ofcmplugin.Action) {
 	}
 	delay := time.Duration(payload.DelayMS) * time.Millisecond
 	go func() {
+		defer func() {
+			if rec := recover(); rec != nil && r.log != nil {
+				r.log.Error("OFCM sidecar timer panic", "mod", sidecar.ModID, "event", payload.Event, "panic", rec)
+			}
+		}()
 		time.Sleep(delay)
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
