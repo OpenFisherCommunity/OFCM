@@ -81,6 +81,7 @@ New-Item -ItemType Directory -Path $configTarget -Force | Out-Null
     'Enabled = true',
     'ModsDirectory = Mods\OFCM',
     'GameVersion = 4.0.25034',
+    'StartupRegion = CN',
     '',
     '[Diagnostics]',
     'EnableGameProbe = true',

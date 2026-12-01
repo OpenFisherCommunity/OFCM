@@ -31,6 +31,7 @@ public sealed class OfcmBepInExPlugin : BasePlugin
     private BepInExOfcmUiAdapter? _ofcmUiAdapter;
     private Harmony? _tokenCaptureHarmony;
     private Harmony? _catalogCaptureHarmony;
+    private Harmony? _startupRegionHarmony;
     private bool _probeGameApi;
     private DateTime _nextGeneralProbeUtc = DateTime.MinValue;
     private DateTime _nextFishingProbeUtc = DateTime.MinValue;
@@ -94,6 +95,12 @@ public sealed class OfcmBepInExPlugin : BasePlugin
             "Label exposed as ISessionContext.ServerEndpoint when the game does not expose a reliable endpoint.");
 
         _sessionEndpointLabel = sessionEndpointLabel.Value;
+
+        var startupRegion = Config.Bind(
+            "General",
+            "StartupRegion",
+            "CN",
+            "Region appended as '-region <value>' when the client command line has no -region, so that double-clicking rf4_x64.exe works. Leave empty to disable.");
 
         var negotiateContent = Config.Bind(
             "Negotiation",
@@ -159,6 +166,7 @@ public sealed class OfcmBepInExPlugin : BasePlugin
 
         var resolvedModsDirectory = safety.ModsDirectory!;
         Directory.CreateDirectory(resolvedModsDirectory);
+        InstallStartupRegionArgument(startupRegion.Value);
         try
         {
             var gameApi = new BepInExGameReadOnlyApi(Log);
@@ -321,6 +329,8 @@ public sealed class OfcmBepInExPlugin : BasePlugin
         _tokenCaptureHarmony = null;
         _catalogCaptureHarmony?.UnpatchSelf();
         _catalogCaptureHarmony = null;
+        _startupRegionHarmony?.UnpatchSelf();
+        _startupRegionHarmony = null;
         if (_contentRuntime is not null)
         {
             _contentRuntime.ItemBindingsReady = null;
@@ -474,10 +484,55 @@ public sealed class OfcmBepInExPlugin : BasePlugin
         }
     }
 
-    private static Type? FindLoadedType(string name)
+    private void InstallStartupRegionArgument(string region)
+    {
+        if (string.IsNullOrWhiteSpace(region))
+        {
+            Log.LogInfo("StartupRegion is empty; the startup region argument patch is skipped.");
+            return;
+        }
+
+        OfcmStartupRegionPatch.Region = region.Trim();
+        try
+        {
+            var environmentType = FindLoadedType("Environment", "Il2Cppmscorlib");
+            var method = environmentType?.GetMethod(
+                "GetCommandLineArgs",
+                System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static,
+                null,
+                Type.EmptyTypes,
+                null);
+            if (method is null)
+            {
+                Log.LogWarning("Startup region patch: il2cpp Environment.GetCommandLineArgs was not found.");
+                return;
+            }
+
+            var postfix = new HarmonyMethod(
+                typeof(OfcmStartupRegionPatch).GetMethod(
+                    nameof(OfcmStartupRegionPatch.GetCommandLineArgsPostfix),
+                    System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!);
+            _startupRegionHarmony = new Harmony("community.ofcm.startup-region");
+            _startupRegionHarmony.Patch(method, postfix: postfix);
+            Log.LogInfo(
+                $"Startup region patch installed: missing {OfcmStartupRegionPatch.RegionArgument} becomes {OfcmStartupRegionPatch.Region}.");
+        }
+        catch (Exception exception)
+        {
+            Log.LogWarning($"Startup region patch failed to install: {exception.Message}");
+        }
+    }
+
+    private static Type? FindLoadedType(string name, string? assemblyName = null)
     {
         foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
         {
+            if (assemblyName is not null &&
+                !string.Equals(assembly.GetName().Name, assemblyName, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
             try
             {
                 var match = assembly.GetTypes().FirstOrDefault(type => type.Name == name);

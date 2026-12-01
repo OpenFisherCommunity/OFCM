@@ -1,0 +1,29 @@
+{
+  "id": "community.ofcm.skip-intro",
+  "name": "OFCM Skip Intro",
+  "version": "1.3.1",
+  "apiVersion": "0.8.0",
+  "gameVersion": "4.0.25034",
+  "scope": "player",
+  "enabled": true,
+  "dependencies": [],
+  "loadAfter": [],
+  "client": {
+    "enabled": true,
+    "runtime": "managed",
+    "entry": "Rf4.Ofcm.SkipIntro.dll",
+    "entryType": "Rf4.Ofcm.SkipIntro.SkipIntroMod",
+    "contentFiles": [],
+    "capabilities": [],
+    "hooks": []
+  },
+  "settings": {
+    "skipToLogin": "true",
+    "startupCover": "true",
+    "startupCoverFadeInMs": "0",
+    "targetScene": "login_scene",
+    "urlPattern": "OP_logo",
+    "fastForwardSpeed": "2000",
+    "debug": "false"
+  }
+}

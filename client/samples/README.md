@@ -26,6 +26,14 @@ mod 状态的读写。第一次写 OFCM mod 从这里开始。
 hook、interop 纯反射读写、`RUIPaperMapWidget` 的屏幕→世界坐标换算
 （×5 缩放、地形采样贴地），以及 `IOfcmUiService.Confirm` 确认弹窗。
 
+### [`Rf4.Ofcm.SkipIntro`](Rf4.Ofcm.SkipIntro) — 跳过开场
+
+开机直接进入指定界面（默认登录页）：用游戏自己的 `GameLevelLoader` 加载
+`login_scene`，再 `SetActiveScene` + 卸载 `start_scene`，跳过光敏提示、
+Logo 视频（`StreamingAssets\<lang>\OP_logo.mp4`）与中间页面；失败时回退为对播放器
+`Play()` 打 Harmony 反射补丁并按 url 匹配快进。引擎首帧之前的窗口白底由 `StartupCover`
+盖成深色过渡占位（见该目录 README 的实测数据）。附 `!skipintro` 自检与 `debug` 诊断日志。
+
 ## 通用约定
 
 - 内容 ID 必须以 `<mod id>.` 开头；两端（客户端/服务端）内容声明保持一致。
