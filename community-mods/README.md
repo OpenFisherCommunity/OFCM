@@ -13,6 +13,7 @@
 | [community.ofcm.remote-shop](../client/samples/Rf4.Ofcm.RemoteShopSample) | OFCM Team | 商店 | 远程商店：任意场景 `!shop` 打开面板，服务端权威购买 | 本仓库 `client/samples/` |
 | [community.ofcm.map-teleport](../client/samples/Rf4.Ofcm.MapTeleportSample) | OFCM Team | 工具 | 地图传送：纸图右键任意位置传送（确认弹窗 + 落地校准） | 本仓库 `client/samples/` |
 | [community.ofcm.skip-intro](../client/samples/Rf4.Ofcm.SkipIntro) | OFCM Team | 工具 | 启动后直进指定界面（默认登录页）：加载目标场景并卸载开场场景，无光敏提示 / Logo 视频；首帧前深色占位替代白屏（显示即不透明） | 本仓库 `client/samples/` |
+| [RF4 Lens](https://github.com/PrivateLiang/rf4-lens-mod) | PrivateLiang | 工具 | 离线场景对象与类型查看；F8 打开独立工作台，只读显示场景组件和本机程序集类型声明 | [作者仓库](https://github.com/PrivateLiang/rf4-lens-mod) |
 
 机器可读索引见 [`mods.json`](mods.json)。
 
