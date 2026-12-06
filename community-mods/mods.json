@@ -36,6 +36,17 @@
       "sides": ["client"],
       "categories": ["tool", "ui"],
       "description": "跳过开机开场：启动后直进指定界面（默认登录页）：加载目标场景并卸载开场场景，无光敏提示 / Logo 视频；首帧前用深色占位替代白屏（显示即不透明，20ms 出帧检测）；失败时回退为快进 OP_logo.mp4。"
+    },
+    {
+      "id": "community.privateliang.rf4lens",
+      "name": "RF4 Lens",
+      "author": "PrivateLiang",
+      "repo": "https://github.com/PrivateLiang/OFCM/tree/main/client/tools/RF4Lens",
+      "version": "0.6.2",
+      "apiVersion": "0.8.0",
+      "sides": ["client"],
+      "categories": ["tool", "ui"],
+      "description": "离线客户端研究工作台：按 F8 打开，在场景对象与本机类型声明间跳转。完整使用还需安装桌面端和 BepInEx 伴生插件。"
     }
   ]
 }
