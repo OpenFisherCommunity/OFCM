@@ -18,6 +18,7 @@ var tests = new (string Name, Action Run)[]
     ("reflection scene reader reads scene", ReflectionSceneReaderReadsScene),
     ("reflection player state reader reads state", ReflectionPlayerStateReaderReadsState),
     ("reflection player profile reader reads profile", ReflectionPlayerProfileReaderReadsProfile),
+    ("reflection player profile reader handles projected GUIDs", ReflectionPlayerProfileReaderHandlesProjectedGuids),
     ("reflection rig state reader reads state", ReflectionRigStateReaderReadsState),
     ("fishing detector emits ordered signals", FishingDetectorEmitsOrderedSignals),
     ("host tracks session lifecycle", HostTracksSessionLifecycle),
@@ -562,6 +563,36 @@ static void ReflectionPlayerProfileReaderReadsProfile()
     AssertEqual("OfcmPlayer", profile.Nickname);
     AssertEqual("avatar.png", profile.Avatar);
     AssertEqual("level_test", profile.CurrentMapKey);
+}
+
+static void ReflectionPlayerProfileReaderHandlesProjectedGuids()
+{
+    const string id = "01234567-89ab-cdef-0123-456789abcdef";
+    var original = nnfmkefpbdi.dkbkbgdpfkk;
+    var reader = new ReflectionPlayerProfileReader();
+    try
+    {
+        nnfmkefpbdi.dkbkbgdpfkk = new() { nldijppcekm = new Il2CppSystem.Guid(id.ToUpperInvariant()) };
+        AssertTrue(reader.TryRead(out var profile));
+        AssertEqual(id, profile!.PlayerGuid);
+
+        object?[] invalid = [
+            null, Guid.Empty, id,
+            new Il2CppSystem.Guid(Guid.Empty.ToString("D")),
+            new Il2CppSystem.Guid("not-a-guid"),
+            new Il2CppSystem.Guid(Guid.Parse(id).ToString("N"))
+        ];
+        foreach (var value in invalid)
+        {
+            nnfmkefpbdi.dkbkbgdpfkk = new() { nldijppcekm = value };
+            AssertTrue(!reader.TryRead(out profile));
+            AssertTrue(profile is null);
+        }
+    }
+    finally
+    {
+        nnfmkefpbdi.dkbkbgdpfkk = original;
+    }
 }
 
 static void ReflectionRigStateReaderReadsState()
@@ -1605,6 +1636,14 @@ internal sealed class FakeGameApi : IGameReadOnlyApi
     }
 }
 
+namespace Il2CppSystem
+{
+    internal readonly record struct Guid(string Text)
+    {
+        public override string ToString() => Text;
+    }
+}
+
 namespace UnityEngine.SceneManagement
 {
     public readonly struct Scene
@@ -1635,7 +1674,7 @@ internal static class nnfmkefpbdi
 internal sealed class hncnmlgnhjm
 {
     public gnjdcldedba dpccpdkjhjm { get; } = new();
-    public Guid nldijppcekm { get; } = Guid.Parse("00000000-0000-0000-0000-000000000042");
+    public object? nldijppcekm { get; init; } = Guid.Parse("00000000-0000-0000-0000-000000000042");
     public string bfgognhplgk { get; } = "OfcmPlayer";
     public string dojionhocjg { get; } = "avatar.png";
     public string bjcafkfpjkp { get; } = "level_test";
