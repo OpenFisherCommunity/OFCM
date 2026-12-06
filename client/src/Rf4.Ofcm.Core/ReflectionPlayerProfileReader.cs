@@ -156,8 +156,7 @@ public sealed class ReflectionPlayerProfileReader
                 return false;
             }
 
-            var playerGuid = _playerGuidProperty.GetValue(owner);
-            var guid = playerGuid is Guid value ? value : Guid.Empty;
+            var guid = ReadGuid(_playerGuidProperty.GetValue(owner));
             if (guid == Guid.Empty)
             {
                 snapshot = null;
@@ -171,6 +170,22 @@ public sealed class ReflectionPlayerProfileReader
                 _currentMapProperty.GetValue(owner) as string,
                 DateTimeOffset.UtcNow);
             return true;
+        }
+
+        private static Guid ReadGuid(object? value)
+        {
+            if (value is Guid guid)
+            {
+                return guid;
+            }
+
+            if (value?.GetType().FullName == "Il2CppSystem.Guid" &&
+                Guid.TryParseExact(value.ToString(), "D", out var projected))
+            {
+                return projected;
+            }
+
+            return Guid.Empty;
         }
     }
 }
