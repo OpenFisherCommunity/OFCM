@@ -1,5 +1,5 @@
 diff --git a/config.example.yaml b/config.example.yaml
-index d3b9278..8b28d31 100644
+index d3aa0ce0b343b6048bade0805ee805273c05291f..c74ef318d2d3411ac83fa10ba100d45b95a11d4d 100644
 --- a/config.example.yaml
 +++ b/config.example.yaml
 @@ -35,6 +35,22 @@ gateway:
@@ -25,7 +25,7 @@ index d3b9278..8b28d31 100644
    # 运行参数默认值，钓鱼限制可通过管理后台覆盖。
    token_ttl_days: 365                 # 登录 token 有效期（天）。
    userid_start: 1000001               # 登录服务分配的第一个 user ID。
-@@ -65,4 +81,8 @@ admin:
+@@ -82,4 +98,8 @@ admin:
  # RF4_GAME_TUNNEL_PSK、RF4_ADMIN_HTTP_ADDR、RF4_ADMIN_JWT_SECRET、RF4_ADMIN_PASSWORD、
  # RF4_GAME_CLIENT_PATH、RF4_GAME_CLIENT_REGION、
  # RF4_GATEWAY_KEEPALIVE_SEC、RF4_KEEPALIVE_INTERVAL_SEC、
@@ -36,10 +36,10 @@ index d3b9278..8b28d31 100644
 +# RF4_GATEWAY_OFCM_HANDSHAKE_GRACE_SEC、RF4_GATEWAY_OFCM_MAX_REQUEST_BYTES、
 +# RF4_GATEWAY_OFCM_API_VERSION、RF4_GATEWAY_OFCM_GAME_VERSION。
 diff --git a/internal/admin/features.go b/internal/admin/features.go
-index 6fba8ab..dbecdb9 100644
+index 096282e9ff499044b621658665983dab52dceb73..d485e36124e6124c421dcbfaa60dc079f074317d 100644
 --- a/internal/admin/features.go
 +++ b/internal/admin/features.go
-@@ -33,6 +33,15 @@ type catalogGroup struct {
+@@ -35,6 +35,15 @@ type catalogGroup struct {
  }
  
  const catalogKindExpr = `COALESCE(NULLIF(c.kind,''),NULLIF(d.kind,''),'')`
@@ -55,7 +55,7 @@ index 6fba8ab..dbecdb9 100644
  
  func catalogGroupFor(kind string, category int64) (key, name string, order int) {
  	switch {
-@@ -90,6 +99,15 @@ func catalogGroupCondition(key string) (string, bool) {
+@@ -92,6 +101,15 @@ func catalogGroupCondition(key string) (string, bool) {
  	}
  }
  
@@ -71,7 +71,7 @@ index 6fba8ab..dbecdb9 100644
  func catalogJoins(r *http.Request) string {
  	if r.URL.Query().Get("shop_only") == "1" {
  		return ` JOIN shop_item s ON s.item_id=d.item_id`
-@@ -110,9 +128,10 @@ func (s *Server) handleCatalogGroups(w http.ResponseWriter, r *http.Request) {
+@@ -112,9 +130,10 @@ func (s *Server) handleCatalogGroups(w http.ResponseWriter, r *http.Request) {
  	}
  	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
  	defer cancel()
@@ -83,7 +83,7 @@ index 6fba8ab..dbecdb9 100644
  		LEFT JOIN item_catalog c ON c.item_id=d.item_id`+catalogJoins(r)+`
  		WHERE `+strings.Join(conditions, " AND ")+`
  		GROUP BY d.category,c.kind,d.kind`, args...)
-@@ -152,8 +171,8 @@ func (s *Server) handleCatalogItems(w http.ResponseWriter, r *http.Request) {
+@@ -154,8 +173,8 @@ func (s *Server) handleCatalogItems(w http.ResponseWriter, r *http.Request) {
  		limit = 80
  	}
  	like := "%" + q + "%"
@@ -94,7 +94,7 @@ index 6fba8ab..dbecdb9 100644
  	if r.URL.Query().Get("complete_only") == "1" {
  		conditions = append(conditions, completeCatalogCondition())
  	}
-@@ -167,10 +186,11 @@ func (s *Server) handleCatalogItems(w http.ResponseWriter, r *http.Request) {
+@@ -169,10 +188,11 @@ func (s *Server) handleCatalogItems(w http.ResponseWriter, r *http.Request) {
  	}
  	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
  	defer cancel()
@@ -109,10 +109,10 @@ index 6fba8ab..dbecdb9 100644
  		WHERE ` + strings.Join(conditions, " AND ") + `
  		GROUP BY d.item_id,d.numeric_id
 diff --git a/internal/config/config.go b/internal/config/config.go
-index 9c7f069..da7f776 100644
+index d5b4c555c2eb5b5d851f80b84576841d182d9fe7..a79639f09328bd145b43403589893b72597a7a40 100644
 --- a/internal/config/config.go
 +++ b/internal/config/config.go
-@@ -60,6 +60,7 @@ type Gateway struct {
+@@ -62,6 +62,7 @@ type Gateway struct {
  	Tunnel Tunnel `yaml:"tunnel"`
  
  	ObsAddr string `yaml:"obs_addr"` // 观测端口 /healthz /readyz /metrics /debug/pprof
@@ -120,8 +120,8 @@ index 9c7f069..da7f776 100644
  
  	TokenTTL          int     `yaml:"token_ttl_days"`         // 登录 token 有效期（天）
  	UseridStart       int64   `yaml:"userid_start"`           // 自增 userid 起点
-@@ -69,6 +70,23 @@ type Gateway struct {
- 	KeepaliveInterval float64 `yaml:"keepalive_interval_sec"` // 2/2 世界时钟推送间隔（秒）
+@@ -88,6 +89,23 @@ type Gateway struct {
+ 	PlayerRegisterEnabled bool `yaml:"player_register_enabled"`
  }
  
 +// OFCM 是独立于 RF4 客户端协议的 HTTPS 内容协商策略。
@@ -142,27 +142,20 @@ index 9c7f069..da7f776 100644
 +}
 +
  type Game struct {
- 	Tunnel        Tunnel `yaml:"tunnel"` // 与 Gateway.Tunnel 相同配置
- 	ObsAddr       string `yaml:"obs_addr"`
-@@ -143,6 +161,7 @@ func defaults() *Config {
+ 	Region        string  `yaml:"-"`      // Derived from Gateway.Region; not a separate configuration option.
+ 	Tunnel        Tunnel  `yaml:"tunnel"` // 与 Gateway.Tunnel 相同配置
+@@ -235,6 +253,7 @@ func defaults() *Config {
  			TransportKeepaliveSec: 5.0,
  			Tunnel:                Tunnel{Addr: "127.0.0.1:9401", PSK: "change-me"},
  			ObsAddr:               ":9501",
 +			OFCM:                  OFCM{Enabled: false, Required: false, HandshakeTTLHours: 24, MaxRequestBytes: 64 << 10, RPCRequestsPerMinute: 120, RPCTimeoutSeconds: 5},
  			TokenTTL:              365,
  			UseridStart:           1000001,
- 			BiteProbability:       1.0,
-@@ -188,6 +207,26 @@ func (c *Config) applyEnvOverrides() {
+ 			JoinConfigKeyFile:     "certs/join-config.key",
+@@ -291,6 +310,19 @@ func (c *Config) applyEnvOverrides() {
  		}
  	}
  
-+	envBool := func(key string, dst *bool) {
-+		if v, ok := os.LookupEnv(key); ok {
-+			if b, err := strconv.ParseBool(strings.TrimSpace(v)); err == nil {
-+				*dst = b
-+			}
-+		}
-+	}
 +	envList := func(key string, dst *[]string) {
 +		if v, ok := os.LookupEnv(key); ok {
 +			parts := strings.Split(v, ",")
@@ -179,10 +172,10 @@ index 9c7f069..da7f776 100644
  	envStr("RF4_LOG_LEVEL", &c.Log.Level)
  	envStr("RF4_LOG_FORMAT", &c.Log.Format)
  	envStr("RF4_SQLITE_PATH", &c.SQLite.Path)
-@@ -210,6 +249,18 @@ func (c *Config) applyEnvOverrides() {
- 	envFloat("RF4_KEEPALIVE_INTERVAL_SEC", &c.Gateway.KeepaliveInterval)
- 	envFloat("RF4_BITE_PROBABILITY", &c.Gateway.BiteProbability)
+@@ -323,6 +355,18 @@ func (c *Config) applyEnvOverrides() {
  	envInt("RF4_GATEWAY_MAX_CONNS", &c.Gateway.MaxConns)
+ 	envBool("RF4_WEATHER_RANDOMIZE", &c.Game.Weather.Randomize)
+ 	envInt("RF4_WEATHER_CYCLE_DAYS", &c.Game.Weather.CycleDays)
 +	envBool("RF4_GATEWAY_OFCM_ENABLED", &c.Gateway.OFCM.Enabled)
 +	envBool("RF4_GATEWAY_OFCM_REQUIRED", &c.Gateway.OFCM.Required)
 +	envStr("RF4_GATEWAY_OFCM_CONTENT_HASH", &c.Gateway.OFCM.RequiredContentHash)
@@ -197,10 +190,10 @@ index 9c7f069..da7f776 100644
 +	envInt("RF4_GATEWAY_OFCM_RPC_TIMEOUT_SEC", &c.Gateway.OFCM.RPCTimeoutSeconds)
  }
  
- func (c *Config) validate() error {
-@@ -219,5 +270,23 @@ func (c *Config) validate() error {
- 	if c.Gateway.AdvertisePort == 0 {
- 		return fmt.Errorf("gateway.advertise_port 未配置")
+ // realtime 连接上限。默认值与上限都只是容量约束：0 会让连接信号量变成无缓冲
+@@ -371,6 +415,24 @@ func (c *Config) validate() error {
+ 	if err := CheckMaxConns(c.Gateway.MaxConns); err != nil {
+ 		return err
  	}
 +	if c.Gateway.OFCM.Required && !c.Gateway.OFCM.Enabled {
 +		return fmt.Errorf("gateway.ofcm.required 需要同时启用 gateway.ofcm.enabled")
@@ -222,23 +215,13 @@ index 9c7f069..da7f776 100644
 +	}
  	return nil
  }
+ 
 diff --git a/internal/config/config_test.go b/internal/config/config_test.go
-index 9a08cac..3ccea1b 100644
+index 3e5f2aa72b46ef4de17d1e2b23e78473592df8f2..dac26265842787f8898991b295026e4d098243c9 100644
 --- a/internal/config/config_test.go
 +++ b/internal/config/config_test.go
-@@ -1,6 +1,9 @@
- package config
- 
--import "testing"
-+import (
-+	"strings"
-+	"testing"
-+)
- 
- func TestStaticDatabasePathDefaultAndEnvOverride(t *testing.T) {
- 	if got := defaults().SQLite.StaticPath; got != "server_data/static.sqlite3" {
-@@ -40,3 +43,35 @@ func TestLoginCompatEnvOverride(t *testing.T) {
- 		t.Fatalf("RF4_GATEWAY_LOGIN_COMPAT_ADDR=%q", cfg.Gateway.LoginCompatAddr)
+@@ -360,3 +360,35 @@ func TestLocalOnlyListenerDropsPublicPeers(t *testing.T) {
+ 		t.Fatalf("expected localConn, got c2=%v err=%v", c2, err)
  	}
  }
 +
@@ -274,10 +257,10 @@ index 9a08cac..3ccea1b 100644
 +	}
 +}
 diff --git a/internal/gameserver/economy_tx.go b/internal/gameserver/economy_tx.go
-index bc04c3d..1cd83bf 100644
+index 4c3cc0f25c41ae141f55abf43f5c1da2e8aedbf7..127a7fc6c296ad6d244f1178f2b360093e6a1859 100644
 --- a/internal/gameserver/economy_tx.go
 +++ b/internal/gameserver/economy_tx.go
-@@ -130,12 +130,30 @@ func listItemsTx(ctx context.Context, tx *sql.Tx, uid int64, containers []string
+@@ -159,12 +159,30 @@ func listItemsTx(ctx context.Context, tx *sql.Tx, uid int64, containers []string
  func itemDefByItemIDTx(ctx context.Context, tx *sql.Tx, itemID string) (*store.ItemDef, error) {
  	row := tx.QueryRowContext(ctx, `
  		SELECT numeric_id, COALESCE(item_id,''), COALESCE(category,0), COALESCE(kind,''),
@@ -311,7 +294,7 @@ index bc04c3d..1cd83bf 100644
  	}
  	return def, nil
  }
-@@ -143,12 +161,30 @@ func itemDefByItemIDTx(ctx context.Context, tx *sql.Tx, itemID string) (*store.I
+@@ -172,12 +190,30 @@ func itemDefByItemIDTx(ctx context.Context, tx *sql.Tx, itemID string) (*store.I
  func itemDefByNumericIDTx(ctx context.Context, tx *sql.Tx, numericID int64) (*store.ItemDef, error) {
  	row := tx.QueryRowContext(ctx, `
  		SELECT numeric_id, COALESCE(item_id,''), COALESCE(category,0), COALESCE(kind,''),
@@ -345,7 +328,7 @@ index bc04c3d..1cd83bf 100644
  	}
  	return def, nil
  }
-@@ -194,12 +230,16 @@ func insertItemTx(ctx context.Context, tx *sql.Tx, it *store.Item) error {
+@@ -223,12 +259,16 @@ func insertItemTx(ctx context.Context, tx *sql.Tx, it *store.Item) error {
  		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
  		it.GUID, it.UID, itemArg, it.NumericID, it.WireClass, it.TypeID, it.Container, it.Slot,
  		rigArg, it.Qty, it.BuyPrice, it.FieldsJSON, it.CreatedTS, it.Durability, it.Workmanship)
@@ -363,7 +346,7 @@ index bc04c3d..1cd83bf 100644
  	def, err := s.DB.GetItemDefByItemID(ctx, itemID)
  	if err != nil || def == nil {
  		return nil, fmt.Errorf("物品定义不存在: %s", itemID)
-@@ -271,7 +311,8 @@ func (s *Server) prepareNewItem(ctx context.Context, uid int64, itemID, containe
+@@ -300,7 +340,8 @@ func (s *Server) prepareNewItem(ctx context.Context, uid int64, itemID, containe
  	}
  	it := &store.Item{
  		GUID: guid, UID: uid, ItemID: def.ItemID, NumericID: def.NumericID,
@@ -373,7 +356,7 @@ index bc04c3d..1cd83bf 100644
  		Durability: 1, Workmanship: 1, CreatedTS: float64(time.Now().Unix()),
  	}
  	if cls.Class == "cnolibojkao" {
-@@ -296,6 +337,7 @@ func grantPreparedItemTx(ctx context.Context, tx *sql.Tx, prepared *store.Item,
+@@ -325,6 +366,7 @@ func grantPreparedItemTx(ctx context.Context, tx *sql.Tx, prepared *store.Item,
  	if prepared == nil {
  		return nil, false, errors.New("空物品")
  	}
@@ -381,7 +364,7 @@ index bc04c3d..1cd83bf 100644
  	def, err := itemDefByItemIDTx(ctx, tx, prepared.ItemID)
  	if err != nil {
  		return nil, false, err
-@@ -334,6 +376,9 @@ func grantPreparedItemTx(ctx context.Context, tx *sql.Tx, prepared *store.Item,
+@@ -363,6 +405,9 @@ func grantPreparedItemTx(ctx context.Context, tx *sql.Tx, prepared *store.Item,
  			}
  			row.FieldsJSON = fj
  			row.Qty = newQty
@@ -392,7 +375,7 @@ index bc04c3d..1cd83bf 100644
  		}
  		if !errors.Is(err, sql.ErrNoRows) {
 diff --git a/internal/gameserver/gear_physics.go b/internal/gameserver/gear_physics.go
-index d5af306..906e059 100644
+index d5af30651675281ed2230b2305cad2359c76ab62..906e059748882ee5197729ca35a6dfabe80d0e30 100644
 --- a/internal/gameserver/gear_physics.go
 +++ b/internal/gameserver/gear_physics.go
 @@ -928,10 +928,15 @@ func (s *Server) itemDefForRow(ctx context.Context, row *store.Item) (*store.Ite
@@ -416,10 +399,10 @@ index d5af306..906e059 100644
  	if row.ItemID != "" {
  		return s.DB.GetItemDefByItemID(ctx, row.ItemID)
 diff --git a/internal/gameserver/handlers_game.go b/internal/gameserver/handlers_game.go
-index d17bd1a0..f8c9dfdd 100644
+index fd9826aca9589f03e5cdba2a3423995d0aeac107..7084ce98a4a165293fe314fc020733b12fdc1fb6 100644
 --- a/internal/gameserver/handlers_game.go
 +++ b/internal/gameserver/handlers_game.go
-@@ -470,79 +470,81 @@ func hPlace(ctx *Ctx) ([]byte, bool) {
+@@ -501,79 +501,81 @@ func hPlace(ctx *Ctx) ([]byte, bool) {
  // 时已回业务错误，调用方必须中止切图。事务内先取得 profile 写锁再读当前地图，
  // 并发的重复切图因此串行执行，后一个请求能看到前一个已提交的位置而不重复扣款。
  func settleTravel(ctx *Ctx, level, scene string, spot int64, charge bool) (charged, ok bool) {
@@ -535,18 +518,18 @@ index d17bd1a0..f8c9dfdd 100644
 -		ctx.Log.Warn("切图事务提交失败，扣款已回滚", "level", level, "err", err)
 -		ctx.ReplyFailure("System.InvalidOperationException", "切图结算失败，请重试")
 -		return false, false
-+		return false, fmt.Errorf("commit: %w", err)
- 	}
+-	}
 -	if charged {
 -		ctx.Log.Info("切图扣银币", "level", level, "silver", -cost)
--	}
++		return false, fmt.Errorf("commit: %w", err)
+ 	}
 -	return charged, true
 +	return charged, nil
  }
  
  // hTravel 处理 1/14 切图，返回 [dob(205), 护网快照(800), 玩家档案(307), null]。
 diff --git a/internal/gameserver/items.go b/internal/gameserver/items.go
-index 858ad5e..40f896c 100644
+index e7ccf24f7419e8bdfbb60c16651e93c2e9436529..53642f45b39daaabeb02e6fb6c5284ca5c8ece45 100644
 --- a/internal/gameserver/items.go
 +++ b/internal/gameserver/items.go
 @@ -389,6 +389,9 @@ func fieldCSName(class string, idx int) string {
@@ -568,7 +551,7 @@ index 858ad5e..40f896c 100644
  	if derr != nil {
  		def = nil
  	}
-@@ -569,6 +572,7 @@ func (s *Server) canonicalizeItemPhysicalFields(ctx context.Context, it *store.I
+@@ -577,6 +580,7 @@ func (s *Server) canonicalizeItemPhysicalFields(ctx context.Context, it *store.I
  	if s.DB == nil || it == nil || len(fields) == 0 {
  		return false
  	}
@@ -576,7 +559,7 @@ index 858ad5e..40f896c 100644
  	changed := false
  	class := it.WireClass
  	for _, pair := range []struct {
-@@ -596,7 +600,7 @@ func (s *Server) canonicalizeItemPhysicalFields(ctx context.Context, it *store.I
+@@ -604,7 +608,7 @@ func (s *Server) canonicalizeItemPhysicalFields(ctx context.Context, it *store.I
  		}
  	}
  
@@ -585,7 +568,7 @@ index 858ad5e..40f896c 100644
  	if err != nil || def == nil {
  		return changed
  	}
-@@ -1401,6 +1405,7 @@ func (s *Server) reclassifyStoredItem(ctx context.Context, it *store.Item, def *
+@@ -1409,6 +1413,7 @@ func (s *Server) reclassifyStoredItem(ctx context.Context, it *store.Item, def *
  // CreateItem 按 itemID 创建新实例并入包，返回数据库行。
  // 查不到定义时返回错误，由调用方处理退款。
  func (s *Server) CreateItem(ctx context.Context, uid int64, itemID, container string, units int64) (*store.Item, error) {
@@ -593,7 +576,7 @@ index 858ad5e..40f896c 100644
  	def, err := s.DB.GetItemDefByItemID(ctx, itemID)
  	if err != nil || def == nil {
  		return nil, fmt.Errorf("物品定义不存在: %s", itemID)
-@@ -1475,7 +1480,8 @@ func (s *Server) CreateItem(ctx context.Context, uid int64, itemID, container st
+@@ -1483,7 +1488,8 @@ func (s *Server) CreateItem(ctx context.Context, uid int64, itemID, container st
  
  	it := &store.Item{
  		GUID: guid, UID: uid, ItemID: def.ItemID, NumericID: def.NumericID,
@@ -603,7 +586,7 @@ index 858ad5e..40f896c 100644
  		Qty: rowQty, Durability: 1.0, Workmanship: 1.0,
  		CreatedTS: float64(time.Now().Unix()),
  	}
-@@ -1578,6 +1584,7 @@ func (s *Server) insertPreparedRows(ctx context.Context, rows []*store.Item) err
+@@ -1586,6 +1592,7 @@ func (s *Server) insertPreparedRows(ctx context.Context, rows []*store.Item) err
  // grantItemUnits 发放 units 件物品并返回全部新行：可堆叠类别合并成一行，
  // 梦鱼券按件建行。管理指令、礼包等按「件数」发东西的入口都走这里。
  func (s *Server) grantItemUnits(ctx context.Context, uid int64, itemID, container string, units int64) ([]*store.Item, error) {
@@ -611,7 +594,7 @@ index 858ad5e..40f896c 100644
  	def, err := s.DB.GetItemDefByItemID(ctx, itemID)
  	if err != nil || def == nil {
  		return nil, fmt.Errorf("物品定义不存在: %s", itemID)
-@@ -1601,6 +1608,7 @@ func (s *Server) grantItemUnits(ctx context.Context, uid int64, itemID, containe
+@@ -1609,6 +1616,7 @@ func (s *Server) grantItemUnits(ctx context.Context, uid int64, itemID, containe
  
  // AddToStack 为可堆叠物品合并数量，返回现有物品或新行。
  func (s *Server) AddToStack(ctx context.Context, uid int64, itemID, container string, units int64) (*store.Item, bool, error) {
@@ -620,10 +603,10 @@ index 858ad5e..40f896c 100644
  	if err != nil || def == nil {
  		return nil, false, fmt.Errorf("物品定义不存在: %s", itemID)
 diff --git a/internal/gameserver/profilebuild.go b/internal/gameserver/profilebuild.go
-index 39da8cc..ee13146 100644
+index b32810bacbef540f913d876902ede4833b549d00..870b9e4bbe63b70ecf8caa2233e9494e233c7ed8 100644
 --- a/internal/gameserver/profilebuild.go
 +++ b/internal/gameserver/profilebuild.go
-@@ -814,7 +814,7 @@ func (s *Session) pushCtx() context.Context {
+@@ -1001,7 +1001,7 @@ func (s *Session) pushCtx() context.Context {
  		<-ctx.Done()
  		cancel()
  	}()
@@ -633,10 +616,10 @@ index 39da8cc..ee13146 100644
  
  func max64(a, b int64) int64 {
 diff --git a/internal/gameserver/request_receipts.go b/internal/gameserver/request_receipts.go
-index 9a13c16..f93b205 100644
+index 4fa6830dd71fb6d555dcc49ad58e0eddf179d6ba..c2c6b7663c09d8fea55b87b957a87c2cb22473ae 100644
 --- a/internal/gameserver/request_receipts.go
 +++ b/internal/gameserver/request_receipts.go
-@@ -183,10 +183,25 @@ func (d *Dispatch) lockReceipt(key store.RequestReceiptKey) func() {
+@@ -198,10 +198,25 @@ func (d *Dispatch) lockReceipt(key store.RequestReceiptKey) func() {
  // dispatchRequest 是入站请求的统一执行入口。DB 可用时按
  // (token 哈希, main, sub, call_id) 抢占回执；相同 key 与 body 只执行一次。
  func (s *Server) dispatchRequest(ctx *Ctx) {
@@ -662,7 +645,7 @@ index 9a13c16..f93b205 100644
  		return
  	}
  
-@@ -194,6 +209,9 @@ func (s *Server) dispatchRequest(ctx *Ctx) {
+@@ -209,6 +224,9 @@ func (s *Server) dispatchRequest(ctx *Ctx) {
  		// 高频、无副作用命令：正常执行并应答，但不写回执表。
  		result := s.dispatch.executeRequest(ctx, true)
  		s.sendRequestResult(ctx, result)
@@ -672,7 +655,7 @@ index 9a13c16..f93b205 100644
  		return
  	}
  
-@@ -274,6 +292,7 @@ func (s *Server) dispatchRequest(ctx *Ctx) {
+@@ -289,6 +307,7 @@ func (s *Server) dispatchRequest(ctx *Ctx) {
  		return
  	}
  	s.sendRequestResult(ctx, result)
@@ -681,32 +664,32 @@ index 9a13c16..f93b205 100644
  
  func (s *Server) replayRequestReceipt(ctx *Ctx, rec *store.RequestReceipt) {
 diff --git a/internal/gameserver/server.go b/internal/gameserver/server.go
-index b1c84f5..f629b2a 100644
+index e4b34542ae1207cfa402047d80d3fc65db28ab57..4213229cf1827f815e1a40ac8b2d332aed349598 100644
 --- a/internal/gameserver/server.go
 +++ b/internal/gameserver/server.go
-@@ -47,6 +47,11 @@ type Server struct {
+@@ -49,6 +49,11 @@ type Server struct {
  	dispatch *Dispatch
  	DB       *store.DB // 可空：模板兜底降级（生产由 cmd 装配）
  
-+	ofcmMu        sync.RWMutex
-+	ofcmEvents    OfcmEventSink
++	ofcmMu         sync.RWMutex
++	ofcmEvents     OfcmEventSink
 +	actionExecutor ServerActionExecutor
 +	rpcExecutor    ServerRPCExecutor
 +
- 	mu       sync.Mutex
- 	sessions map[uint64]*Session // 网关 sid -> 会话
- 	byToken  map[string]*Session // 活跃会话（重连接管）
-@@ -215,8 +220,45 @@ func (s *Server) handleTunnel(c *tunnel.Conn) {
+ 	locationMu sync.Mutex // Serializes membership transitions; never held during socket or DB teardown.
+ 	mu         sync.Mutex
+ 	sessions   map[uint64]*Session // 网关 sid -> 会话
+@@ -271,10 +276,47 @@ func (s *Server) handleTunnel(c *tunnel.Conn) {
  			}
  		case tunnel.TypePing:
  			_ = c.WriteRecord(tunnel.TypePong, 0, nil)
 +		case tunnel.TypeRPCRequest:
 +			payloadCopy := append([]byte(nil), payload...)
 +			go s.handleTunnelRPC(c, payloadCopy)
-+		}
-+	}
-+}
-+
+ 		}
+ 	}
+ }
+ 
 +func (s *Server) handleTunnelRPC(c *tunnel.Conn, payload []byte) {
 +	var request tunnel.RPCRequest
 +	response := tunnel.RPCResponse{}
@@ -732,35 +715,37 @@ index b1c84f5..f629b2a 100644
 +					response.Result = json.RawMessage("{}")
 +				}
 +			}
- 		}
- 	}
++		}
++	}
 +	encoded, err := json.Marshal(response)
 +	if err != nil {
 +		return
 +	}
 +	_ = c.WriteRecord(tunnel.TypeRPCResponse, 0, encoded)
- }
- 
++}
++
  // closeTunnelSessions 停止断开隧道所属会话的保活，保留其他隧道会话。
-@@ -246,6 +288,7 @@ func (s *Server) openSession(c *tunnel.Conn, sid uint64, payload []byte) {
- 		userid = useridFromToken(op.Token)
+ func (s *Server) closeTunnelSessions(c *tunnel.Conn) {
+ 	s.mu.Lock()
+@@ -310,6 +352,7 @@ func (s *Server) openSession(c *tunnel.Conn, sid uint64, payload []byte) {
+ 		return
  	}
  	sess := newSession(s, sid, op.Token, userid, c)
 +	sess.Metadata = op.Metadata
  
  	// 同 token 重连时替换原会话。原会话不能在持有 s.mu 时关闭，
  	// 因为 Close 会经 removeSession 再次获取该锁；先更新映射，再在锁外关闭。
-@@ -264,7 +307,8 @@ func (s *Server) openSession(c *tunnel.Conn, sid uint64, payload []byte) {
+@@ -334,7 +377,8 @@ func (s *Server) openSession(c *tunnel.Conn, sid uint64, payload []byte) {
  		superseded.Close("superseded")
  	}
  
 -	sess.log.Info("会话开启", "reconnect", op.Reconnect, "client_ip", op.ClientIP)
 +	sess.log.Info("会话开启", "reconnect", op.Reconnect, "client_ip", op.ClientIP,
 +		"session_metadata_hash", sessionMetadataHash(op.Metadata))
- 	go s.CheckBanned(sess)
- 
- 	// 仅新连接发送 boot 0/1；重连沿用既有流程。
-@@ -281,6 +325,7 @@ func (s *Server) openSession(c *tunnel.Conn, sid uint64, payload []byte) {
+ 	// 同步校验封禁：必须在发 0/1 引导包和启保活之前拦截，否则客户端收到 0/1 后
+ 	// 会停留在「载入个人资料」且无法被主服本地 Close 踢出。
+ 	if s.CheckBanned(sess) {
+@@ -375,6 +419,7 @@ func (s *Server) openSession(c *tunnel.Conn, sid uint64, payload []byte) {
  		s.recoverCompletedCatchOnLogin(sess)
  	}
  	sess.startKeepalive()
@@ -768,7 +753,7 @@ index b1c84f5..f629b2a 100644
  }
  
  // byID 取会话。
-@@ -320,6 +365,13 @@ func (s *Server) CloseAll() {
+@@ -434,6 +479,13 @@ func (s *Server) CloseAll() {
  	}
  }
  
@@ -783,30 +768,30 @@ index b1c84f5..f629b2a 100644
  func useridFromToken(token string) int64 {
  	parts := splitToken(token)
 diff --git a/internal/gameserver/session.go b/internal/gameserver/session.go
-index 2c1e9a3..28b3e1c 100644
+index dfc78c1ec039411f2893002b8c81453bc0641537..c3e7a08a181b1e54745ce5600b84a5107581cce0 100644
 --- a/internal/gameserver/session.go
 +++ b/internal/gameserver/session.go
-@@ -27,6 +27,7 @@ type Session struct {
- 	ID        uint64 // 网关分配的会话号
- 	Token     string
- 	Userid    int64
-+	Metadata  *tunnel.SessionMetadata
- 	Srv       *Server
+@@ -31,6 +31,7 @@ type Session struct {
+ 	ID            uint64 // 网关分配的会话号
+ 	Token         string
+ 	Userid        int64
++	Metadata      *tunnel.SessionMetadata
+ 	Srv           *Server
  
- 	tunnel *tunnel.Conn
-@@ -269,6 +270,7 @@ func (s *Session) Close(reason string) {
- 		s.Srv.recallAllTripEquipment(s.pushCtx(), s.Userid)
- 		s.log.Info("会话关闭", "reason", reason)
- 		s.stopOnce.Do(func() { close(s.stopCh) })
+ 	tunnel            *tunnel.Conn
+@@ -364,6 +365,7 @@ func (s *Session) closeLocal(reason string) bool {
+ 	}
+ 	s.stopOnce.Do(func() { close(s.stopSignal()) })
+ 	if s.Srv != nil {
 +		s.Srv.emitOfcmSessionClosed(s)
  		s.Srv.removeSession(s)
  	}
- }
+ 	return true
 diff --git a/internal/gateway/login.go b/internal/gateway/login.go
-index 461c666..d48a287 100644
+index ea9842c87491e9ea0bb06d3af90be1e15893ccc7..791117039dcf366e54f240ef5e279bd9d54570a6 100644
 --- a/internal/gateway/login.go
 +++ b/internal/gateway/login.go
-@@ -50,18 +50,24 @@ const legacyLoginXMLTpl = `<?xml version="1.0" encoding="UTF-8"?>
+@@ -75,16 +75,17 @@ const legacyBannedLoginXMLTpl = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" +
  
  // LoginServer HTTPS 登录服务：任何路径都返回 <logon> XML（客户端打 /login.php 或 /steam.php）。
  type LoginServer struct {
@@ -819,6 +804,7 @@ index 461c666..d48a287 100644
 -	compatSrv *http.Server
 -	compatLn  net.Listener
 -	userid    int64 // 本进程内递增序号，共享序号不可用时使用
+-	ipUID     *ipUIDTable
 +	cfg           config.Gateway
 +	store         Store
 +	log           *slog.Logger
@@ -829,6 +815,11 @@ index 461c666..d48a287 100644
 +	compatSrv     *http.Server
 +	compatLn      net.Listener
 +	userid        int64 // 本进程内递增序号，共享序号不可用时使用
++	ipUID         *ipUIDTable
+ 
+ 	// 一键加入 / 注册相关状态
+ 	joinLoginLimiter *joinLoginRateLimiter
+@@ -159,6 +160,11 @@ func (l *joinLoginRateLimiter) allow(remote string, now time.Time) (bool, int) {
  }
  
  // NewLoginServer 构建登录服务（含观测指标注册）。
@@ -838,9 +829,9 @@ index 461c666..d48a287 100644
 +}
 +
  func NewLoginServer(cfg config.Gateway, store Store, log *slog.Logger, obs *metrics.Server) (*LoginServer, error) {
- 	s := &LoginServer{cfg: cfg, store: store, log: log}
- 	cert, err := tls.LoadX509KeyPair(cfg.CertFile, cfg.KeyFile)
-@@ -172,6 +178,9 @@ func (s *LoginServer) Shutdown(ctx context.Context) error {
+ 	s := &LoginServer{
+ 		cfg:              cfg,
+@@ -722,6 +728,9 @@ func (s *LoginServer) PortalAddr() string {
  }
  
  func (s *LoginServer) handleLogin(w http.ResponseWriter, r *http.Request) {
@@ -849,29 +840,12 @@ index 461c666..d48a287 100644
 +	}
  	loginRequests.Inc()
  	_ = r.Body.Close()
- 	// 客户端登录不发送账号凭据；本机固定 userid，其他来源 IP 分配独立 userid，
-@@ -212,8 +221,15 @@ func (s *LoginServer) handleLogin(w http.ResponseWriter, r *http.Request) {
- 			http.Error(w, "internal error", http.StatusInternalServerError)
- 			return
- 		}
--		// HTTPS 作者通道继续使用 4 段 logintoken。
-+		// HTTPS 作者通道继续使用 4 段 logintoken。OFCM 协商可能拿到其中任一 token，
-+		// 因此两者都登记；realtime 原有的未登记 logintoken 兜底保持不变。
- 		logintoken = NewLogintoken(userid)
-+		if err := s.store.SaveToken(r.Context(), logintoken, info, ttl); err != nil {
-+			loginErrors.Inc()
-+			s.log.Error("保存登录 logintoken 失败", "err", err)
-+			http.Error(w, "internal error", http.StatusInternalServerError)
-+			return
-+		}
- 		xml = fmt.Sprintf(loginXMLTpl,
- 			s.cfg.AdvertiseHost, s.cfg.AdvertisePort,
- 			s.cfg.Region, s.cfg.ServerName, userid,
+ 
 diff --git a/internal/gateway/realtime.go b/internal/gateway/realtime.go
-index 3011d2b..a775cbf 100644
+index e69e562a4b6ef580998b9f145aa398ad69ccb28c..e8c43c60210b8bfdf3ac627914f0e69674f94772 100644
 --- a/internal/gateway/realtime.go
 +++ b/internal/gateway/realtime.go
-@@ -16,6 +16,7 @@ import (
+@@ -15,6 +15,7 @@ import (
  	"rf4server/internal/config"
  	"rf4server/internal/metrics"
  	"rf4server/internal/proto"
@@ -879,7 +853,7 @@ index 3011d2b..a775cbf 100644
  )
  
  // realtime 指标。
-@@ -51,14 +52,15 @@ func obsRegistry(obs *metrics.Server) *prometheus.Registry {
+@@ -50,14 +51,15 @@ func obsRegistry(obs *metrics.Server) *prometheus.Registry {
  
  // RealtimeServer TCP :9341 realtime 接入服务。
  type RealtimeServer struct {
@@ -903,7 +877,7 @@ index 3011d2b..a775cbf 100644
  	// writers 只跟踪写者 goroutine。Close 必须等它归零，否则 main 里的
  	// db.Close() 会先于 handoff 落库，承接状态直接丢失。这里刻意不跟踪
  	// 整个会话 goroutine：会话收尾还要走隧道 sendClose，而 getConn 持全局
-@@ -85,6 +87,11 @@ type RealtimeServer struct {
+@@ -84,6 +86,11 @@ type RealtimeServer struct {
  	tokenSlots [tokenSlotCount]sync.Mutex
  }
  
@@ -915,9 +889,9 @@ index 3011d2b..a775cbf 100644
  // tokenSlotCount 是所有权临界区的条纹数。取足够大的 2 的幂，让 hash 分布均匀。
  const tokenSlotCount = 64
  
-@@ -264,6 +271,17 @@ func (s *RealtimeServer) handleConn(nc net.Conn) {
- 		info = TokenInfo{Userid: uid, IssuedAt: time.Now().Unix()}
- 		log.Warn("token 未登记，按解析 uid 放行", "uid", uid, "reconnect", reconnect)
+@@ -313,6 +320,17 @@ func (s *RealtimeServer) handleConn(nc net.Conn) {
+ 		}
+ 		return
  	}
 +	var sessionMetadata *tunnel.SessionMetadata
 +	if s.admission != nil {
@@ -933,7 +907,7 @@ index 3011d2b..a775cbf 100644
  	log = log.With("userid", info.Userid)
  	log.Info("认证通过",
  		"token_len", len(token), "reconnect", reconnect)
-@@ -372,7 +390,7 @@ func (s *RealtimeServer) handleConn(nc net.Conn) {
+@@ -423,7 +441,7 @@ func (s *RealtimeServer) handleConn(nc net.Conn) {
  	defer s.sids.Delete(sess.id)
  
  	// 通知主服开新会话
@@ -943,19 +917,19 @@ index 3011d2b..a775cbf 100644
  		return
  	}
 diff --git a/internal/gateway/store.go b/internal/gateway/store.go
-index db2c772..1576980 100644
+index d904c09a0467f10144acdb5f4136295ea652a966..6f457e027e0c9b05035399dc024f91173d302314 100644
 --- a/internal/gateway/store.go
 +++ b/internal/gateway/store.go
-@@ -42,7 +42,6 @@ type Store interface {
+@@ -44,7 +44,6 @@ type Store interface {
  	SaveHandoff(ctx context.Context, token string, h Handoff, ttl time.Duration) error
  	LoadHandoff(ctx context.Context, token string) (*Handoff, error)
  	DeleteHandoff(ctx context.Context, token string) error
 -	// NextUserid 全局自增玩家 id（登录签发用）。
  	NextUserid(ctx context.Context) (int64, error)
- }
- 
+ 	// DeleteToken 撤销单个 token（双令牌签发失败时回滚第一枚）。
+ 	DeleteToken(ctx context.Context, token string) error
 diff --git a/internal/gateway/tunnelclient.go b/internal/gateway/tunnelclient.go
-index b58be51..e362fb8 100644
+index 0d192fb1e749703894b1c0e6a809d320e1d8b1ef..9c12b0f31c92407229171f613296d7649276ebf1 100644
 --- a/internal/gateway/tunnelclient.go
 +++ b/internal/gateway/tunnelclient.go
 @@ -1,6 +1,7 @@
@@ -966,7 +940,7 @@ index b58be51..e362fb8 100644
  	"encoding/json"
  	"errors"
  	"log/slog"
-@@ -50,7 +51,11 @@ type TunnelManager struct {
+@@ -88,7 +89,11 @@ type TunnelManager struct {
  	// 但别人已经换上新连接」。只看 m.conn 指针不够：send() 写失败时会先把
  	// m.conn 清成 nil 再关连接，此时读循环看到 nil 既可能是「没有新连接」，
  	// 也可能是「新连接刚被别处换走」，两种情形处理方式相反。
@@ -976,17 +950,18 @@ index b58be51..e362fb8 100644
 +	eventMu   sync.RWMutex
 +	eventSink func(tunnel.ServerEvent)
 +	rpcCalls  map[string]chan tunnel.RPCResponse
- }
  
- // errTunnelClosed 表示隧道管理器已关闭，不再拨号。
-@@ -60,12 +65,22 @@ var errTunnelClosed = errors.New("隧道已关闭")
+ 	// tl 是本实例持有的隧道指标句柄：构造时确定，之后只由本实例的拨号路径、
+ 	// 读循环与 send 访问。同一观测注册表下多个实例共用同一份句柄，句柄本身
+@@ -103,12 +108,23 @@ var errTunnelClosed = errors.New("隧道已关闭")
  func NewTunnelManager(addr, psk string, log *slog.Logger, obs *metrics.Server, onState func(up bool)) *TunnelManager {
- 	initTunnelMetrics(obsRegistry(obs))
- 	tlUp.Set(0)
--	return &TunnelManager{addr: addr, psk: psk, log: log, onState: onState}
+ 	tl := tunnelMetricsFor(tunnelRegistryOf(obs))
+ 	tl.up.Set(0)
+-	return &TunnelManager{addr: addr, psk: psk, log: log, onState: onState, tl: tl}
 +	return &TunnelManager{
 +		addr: addr, psk: psk, log: log, onState: onState,
 +		rpcCalls: map[string]chan tunnel.RPCResponse{},
++		tl:       tl,
 +	}
  }
  
@@ -1003,7 +978,7 @@ index b58be51..e362fb8 100644
  // getConn 取当前隧道连接；不在则拨号（含退避）。
  //
  // 退避 sleep 与拨号都在 dialMu 里，绝不在 mu 里做：mu 还保护 Close 与
-@@ -218,15 +233,86 @@ func (m *TunnelManager) readLoop(c *tunnel.Conn, gen uint64) {
+@@ -261,15 +277,86 @@ func (m *TunnelManager) readLoop(c *tunnel.Conn, gen uint64) {
  			}
  		case tunnel.TypePing:
  			_ = c.WriteRecord(tunnel.TypePong, 0, nil)
@@ -1095,10 +1070,10 @@ index b58be51..e362fb8 100644
  	if err != nil {
  		return err
 diff --git a/internal/store/repos.go b/internal/store/repos.go
-index 20399d5..a230cd3 100644
+index 07dfb7c13486c9218baf7831fca8357647ce3bcb..9926edc3fd2e25ec501252ad109fcab4ec999a43 100644
 --- a/internal/store/repos.go
 +++ b/internal/store/repos.go
-@@ -93,21 +93,24 @@ func nullIfEmpty(s string) interface{} {
+@@ -158,21 +158,24 @@ func nullIfEmpty(s string) interface{} {
  
  // Item 背包物品实例（item 表行；fields_json 保真重建报文）。
  type Item struct {
@@ -1139,10 +1114,10 @@ index 20399d5..a230cd3 100644
  
  // itemCols 物品查询的公共列清单（Scan 顺序）。
 diff --git a/internal/store/repos2.go b/internal/store/repos2.go
-index 6438aa1..31119ea 100644
+index e877e5737ff6b8297cfabed8034d9871b5aae2c7..25e972a3d0f312a22cb7e6752ff78b81df53ffb2 100644
 --- a/internal/store/repos2.go
 +++ b/internal/store/repos2.go
-@@ -407,13 +407,23 @@ func (d *DB) PlaceAccessInsert(ctx context.Context, uid int64, place, kind strin
+@@ -408,13 +408,23 @@ func (d *DB) PlaceAccessInsert(ctx context.Context, uid int64, place, kind strin
  
  // InsertItem 新增物品行。
  func (d *DB) InsertItem(ctx context.Context, it *Item) error {
@@ -1169,7 +1144,7 @@ index 6438aa1..31119ea 100644
  }
  
  // UpdateItemWire 改写实例的 wire 类、类型号、字段快照和数量。
-@@ -493,12 +503,13 @@ func placeholders(prefix string, vals []string, suffix string) (string, []interf
+@@ -494,12 +504,13 @@ func placeholders(prefix string, vals []string, suffix string) (string, []interf
  
  // ItemDef 物品定义行。
  type ItemDef struct {
@@ -1189,7 +1164,7 @@ index 6438aa1..31119ea 100644
  }
  
  // GetItemDef 按 numeric_id 取定义。
-@@ -509,6 +520,9 @@ func (d *DB) GetItemDef(ctx context.Context, numericID int64) (*ItemDef, error)
+@@ -510,6 +521,9 @@ func (d *DB) GetItemDef(ctx context.Context, numericID int64) (*ItemDef, error)
  		FROM item_def WHERE numeric_id=?`, numericID)
  	def := &ItemDef{}
  	if err := row.Scan(&def.NumericID, &def.ItemID, &def.Category, &def.Kind, &def.Brand, &def.AttrsJSON); err != nil {
@@ -1199,7 +1174,7 @@ index 6438aa1..31119ea 100644
  		return nil, err
  	}
  	return def, nil
-@@ -547,6 +561,47 @@ func (d *DB) ItemDefCategories(ctx context.Context, numericIDs []int64) (map[int
+@@ -548,6 +562,47 @@ func (d *DB) ItemDefCategories(ctx context.Context, numericIDs []int64) (map[int
  			}
  		}
  		rows.Close()
@@ -1247,7 +1222,7 @@ index 6438aa1..31119ea 100644
  	}
  	return out, nil
  }
-@@ -559,6 +614,9 @@ func (d *DB) GetItemDefByItemID(ctx context.Context, itemID string) (*ItemDef, e
+@@ -560,6 +615,9 @@ func (d *DB) GetItemDefByItemID(ctx context.Context, itemID string) (*ItemDef, e
  		FROM item_def WHERE item_id=?`, itemID)
  	def := &ItemDef{}
  	if err := row.Scan(&def.NumericID, &def.ItemID, &def.Category, &def.Kind, &def.Brand, &def.AttrsJSON); err != nil {
@@ -1257,7 +1232,7 @@ index 6438aa1..31119ea 100644
  		return nil, err
  	}
  	return def, nil
-@@ -585,7 +643,36 @@ func (d *DB) ListItemDefsByCategory(ctx context.Context, category int64) ([]*Ite
+@@ -586,7 +644,36 @@ func (d *DB) ListItemDefsByCategory(ctx context.Context, category int64) ([]*Ite
  		}
  		out = append(out, def)
  	}
@@ -1296,7 +1271,7 @@ index 6438aa1..31119ea 100644
  
  // GetItemByGUID 取单个物品行。
 diff --git a/internal/store/repos_integrity.go b/internal/store/repos_integrity.go
-index c4bcfd4..3d74ae6 100644
+index 4ff7b50f96108ef2a3e1908a6d81cafbb9cde01e..495efdf53d6e77d3cb42d0f8deaacf8823eac039 100644
 --- a/internal/store/repos_integrity.go
 +++ b/internal/store/repos_integrity.go
 @@ -4,6 +4,7 @@ import (
@@ -1316,7 +1291,7 @@ index c4bcfd4..3d74ae6 100644
  	"kv", "admin_queue", "achievement_def", "static_dataset_meta", "schema_migrations",
  	"request_receipts", "market_offer", "shop_item_override",
  	"fish_weight_override", "fish_weight_base", "fish_bite_setting", "fish_grade_lines", "skill_link",
-@@ -96,7 +97,7 @@ func ValidateTableOwnership(ctx context.Context, db *DB) error {
+@@ -104,7 +105,7 @@ func ValidateTableOwnership(ctx context.Context, db *DB) error {
  	}
  	missing := make([]string, 0)
  	for name := range want {
@@ -1325,7 +1300,7 @@ index c4bcfd4..3d74ae6 100644
  			missing = append(missing, name)
  		}
  	}
-@@ -187,3 +188,7 @@ func (d *DB) SeedStarterBundle(ctx context.Context, uid int64, items []*Item, sh
+@@ -195,3 +196,7 @@ func (d *DB) SeedStarterBundle(ctx context.Context, uid int64, items []*Item, sh
  	committed = true
  	return true, nil
  }
@@ -1334,7 +1309,7 @@ index c4bcfd4..3d74ae6 100644
 +	return strings.HasPrefix(name, "ofcm_") || name == "gw_ofcm_binding"
 +}
 diff --git a/internal/tunnel/tunnel.go b/internal/tunnel/tunnel.go
-index 8b660ea..4847fbe 100644
+index 8b660ea94134629c59c3b363961ccf7e75e5d26b..4847fbec9a309b945d386d4435e614c131eb8145 100644
 --- a/internal/tunnel/tunnel.go
 +++ b/internal/tunnel/tunnel.go
 @@ -22,6 +22,7 @@ import (

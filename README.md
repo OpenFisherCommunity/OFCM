@@ -38,8 +38,8 @@ scripts/                仓库级验证脚本
 | BepInEx | `6.0.0-be.793+dbc82f0` |
 | Unity | `2022.3.62f3` |
 | OFCM API | `0.8.0` |
-| rf4_server_simulator | `main@998ae18d4b50dc69befb7e3aaec3242858afbec5` |
-| 稳定发布基线 | `v0.1.9` |
+| rf4_server_simulator | `main@5cdae93eff49c6944a8e3947fd15652e0dcc13fb` |
+| 稳定发布基线 | `v0.1.13` |
 | Go | `1.27.3` |
 
 上游移动后，必须重新生成 Overlay patch 并经干净 checkout 全量测试，不能只改锁文件版本号。
@@ -69,7 +69,7 @@ OFCM 不包含上游源码。先准备自己的 checkout，再应用锁定补丁
 
 ```powershell
 git clone https://github.com/OpenFisherCommunity/rf4_server_simulator.git D:\Code\rf4_server_simulator
-git -C D:\Code\rf4_server_simulator checkout 998ae18d4b50dc69befb7e3aaec3242858afbec5
+git -C D:\Code\rf4_server_simulator checkout 5cdae93eff49c6944a8e3947fd15652e0dcc13fb
 .\server\overlay\apply.ps1 -Target D:\Code\rf4_server_simulator
 ```
 

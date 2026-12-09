@@ -164,8 +164,12 @@ func (s *Server) ConsumeModItem(ctx context.Context, userID int64, guid string, 
 	if err != nil || row == nil || row.UID != userID {
 		return fmt.Errorf("consumeItem target not owned by user")
 	}
-	if s.consumeItemQty(ctx, row, count) <= 0 {
-		return fmt.Errorf("consumeItem failed")
+	took, err := s.consumeItemQtyErr(ctx, row, count)
+	if err != nil {
+		return fmt.Errorf("consumeItem failed: %w", err)
+	}
+	if took <= 0 {
+		return fmt.Errorf("consumeItem failed: no items consumed")
 	}
 	for _, sess := range s.sessionsForUID(userID) {
 		sess.Push4_21([]string{row.GUID})

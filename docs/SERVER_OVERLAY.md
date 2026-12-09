@@ -10,8 +10,8 @@ OFCM 不包含、不打包，也不修改维护 `rf4_server_simulator` 本体。
 {
   "repository": "https://github.com/OpenFisherCommunity/rf4_server_simulator",
   "ref": "main",
-  "commit": "998ae18d4b50dc69befb7e3aaec3242858afbec5",
-  "stableRelease": "v0.1.9",
+  "commit": "5cdae93eff49c6944a8e3947fd15652e0dcc13fb",
+  "stableRelease": "v0.1.13",
   "gameClientVersion": "4.0.25034",
   "goVersion": "1.27.3"
 }
@@ -23,7 +23,7 @@ OFCM 不包含、不打包，也不修改维护 `rf4_server_simulator` 本体。
 
 ```powershell
 git clone https://github.com/OpenFisherCommunity/rf4_server_simulator.git D:\Code\rf4_server_simulator
-git -C D:\Code\rf4_server_simulator checkout 998ae18d4b50dc69befb7e3aaec3242858afbec5
+git -C D:\Code\rf4_server_simulator checkout 5cdae93eff49c6944a8e3947fd15652e0dcc13fb
 .\server\overlay\apply.ps1 -Target D:\Code\rf4_server_simulator
 ```
 
