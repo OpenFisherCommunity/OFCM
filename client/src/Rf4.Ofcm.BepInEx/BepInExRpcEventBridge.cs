@@ -184,14 +184,8 @@ internal sealed class BepInExRpcEventBridge : IDisposable
             _log.LogInfo($"OFCM map teleport (vanilla scene, server-driven): {map.Id} -> {vanillaScene}.");
             return;
         }
-        if (!_assetService.PreloadAll())
-        {
-            _log.LogWarning($"OFCM map teleport blocked: asset preload failed for {map.Id}.");
-            return;
-        }
-
         var sceneName = string.IsNullOrWhiteSpace(map.SceneName) ? map.MapKey : map.SceneName;
-        if (string.IsNullOrWhiteSpace(sceneName) || !_contentRuntime.TryLoadScene(sceneName))
+        if (string.IsNullOrWhiteSpace(sceneName) || !_contentRuntime.TryLoadScene(map))
         {
             _log.LogWarning($"OFCM map teleport failed: scene unavailable for {map.Id} ({sceneName}).");
             return;

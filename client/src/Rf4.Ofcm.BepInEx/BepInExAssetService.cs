@@ -17,7 +17,9 @@ internal sealed class BepInExAssetService : IAssetService
 
     private readonly ManualLogSource _log;
     private readonly Dictionary<string, object> _loadedBundles = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, object> _loadedBundlesByHash = new(StringComparer.Ordinal);
     private readonly Dictionary<string, BundleSpec> _specs = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _assetOverrides = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _loading = new(StringComparer.Ordinal);
     private readonly Dictionary<string, IReadOnlyList<object>> _assetCache = new(StringComparer.Ordinal);
     private OfcmHost? _host;
@@ -36,6 +38,9 @@ internal sealed class BepInExAssetService : IAssetService
     {
         _host = host;
         _specs.Clear();
+        _assetOverrides.Clear();
+        _loadedBundles.Clear();
+        _loadedBundlesByHash.Clear();
         foreach (var asset in host.Content.Assets)
         {
             _specs[asset.Id] = new BundleSpec(
@@ -44,6 +49,15 @@ internal sealed class BepInExAssetService : IAssetService
                 asset.AssetPath,
                 asset.Dependencies,
                 asset.BundleMetadata);
+            if (asset.IsAssetOverride)
+            {
+                var key = OverrideKey(asset.SourceBundle!, asset.SourceAssetId!);
+                if (!_assetOverrides.TryAdd(key, asset.Id))
+                {
+                    _log.LogWarning(
+                        $"Duplicate OFCM asset override ignored: {asset.SourceBundle}/{asset.SourceAssetId} -> {asset.Id}.");
+                }
+            }
         }
         foreach (var map in host.Content.Maps.Where(map => !string.IsNullOrWhiteSpace(map.AssetBundleFile)))
         {
@@ -54,6 +68,114 @@ internal sealed class BepInExAssetService : IAssetService
                 map.Dependencies,
                 map.BundleMetadata);
         }
+    }
+
+    public object? TryLoadOverrideAsset(string sourceBundle, string sourceAssetId, Type componentType)
+    {
+        if (componentType is null ||
+            string.IsNullOrWhiteSpace(sourceBundle) ||
+            string.IsNullOrWhiteSpace(sourceAssetId) ||
+            !_assetOverrides.TryGetValue(OverrideKey(sourceBundle, sourceAssetId), out var contentId))
+        {
+            return null;
+        }
+
+        try
+        {
+            var loaded = LoadAsset(contentId);
+            if (loaded is null)
+            {
+                return null;
+            }
+            if (componentType.IsInstanceOfType(loaded))
+            {
+                return loaded;
+            }
+
+            var getComponent = loaded.GetType().GetMethod(
+                "GetComponent",
+                BindingFlags.Public | BindingFlags.Instance,
+                binder: null,
+                types: new[] { typeof(Type) },
+                modifiers: null);
+            var component = getComponent?.Invoke(loaded, new object[] { componentType });
+            if (component is not null)
+            {
+                _log.LogInfo(
+                    $"OFCM asset override resolved: {sourceBundle}/{sourceAssetId} -> " +
+                    $"{contentId}/{componentType.Name}.");
+            }
+            return component;
+        }
+        catch (Exception exception)
+        {
+            _log.LogWarning(
+                $"OFCM asset override failed: {sourceBundle}/{sourceAssetId}: {exception.Message}");
+            return null;
+        }
+    }
+
+    public bool TryLoadMapScene(MapContentDefinition map)
+    {
+        if (map is null || string.IsNullOrWhiteSpace(map.AssetBundleFile))
+        {
+            return false;
+        }
+        if (!TryGetBundle(map.Id, out _))
+        {
+            _log.LogWarning($"OFCM map bundle unavailable: {map.Id} -> {map.AssetBundleFile}");
+            return false;
+        }
+
+        var sceneManager = FindType("UnityEngine.SceneManagement.SceneManager");
+        if (sceneManager is null)
+        {
+            return false;
+        }
+
+        var candidates = new[] { map.SceneAssetPath, map.SceneName }
+            .Where(value => !string.IsNullOrWhiteSpace(value))
+            .Cast<string>()
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        foreach (var candidate in candidates)
+        {
+            try
+            {
+                var load = sceneManager.GetMethod(
+                    "LoadScene",
+                    BindingFlags.Public | BindingFlags.Static,
+                    binder: null,
+                    types: new[] { typeof(string) },
+                    modifiers: null);
+                if (load is not null)
+                {
+                    load.Invoke(null, new object[] { candidate });
+                    _log.LogInfo($"Loaded OFCM scene from bundle: {map.Id} -> {candidate}");
+                    return true;
+                }
+
+                var loadAsync = sceneManager.GetMethod(
+                    "LoadSceneAsync",
+                    BindingFlags.Public | BindingFlags.Static,
+                    binder: null,
+                    types: new[] { typeof(string) },
+                    modifiers: null);
+                if (loadAsync is not null)
+                {
+                    loadAsync.Invoke(null, new object[] { candidate });
+                    _log.LogInfo($"Loading OFCM scene from bundle: {map.Id} -> {candidate}");
+                    return true;
+                }
+            }
+            catch (Exception exception)
+            {
+                _log.LogWarning(
+                    $"OFCM scene candidate failed: {map.Id} -> {candidate}: " +
+                    exception.GetBaseException().Message);
+            }
+        }
+        return false;
     }
 
     public bool PreloadAll()
@@ -162,6 +284,13 @@ internal sealed class BepInExAssetService : IAssetService
             _log.LogWarning($"OFCM bundle content not registered: {contentId}");
             return false;
         }
+        _downloader?.EnsureQueued(spec.Metadata.Sha256);
+        var bundleKey = spec.Metadata.Sha256 ?? contentId;
+        if (_loadedBundlesByHash.TryGetValue(bundleKey, out bundle))
+        {
+            _loadedBundles[contentId] = bundle;
+            return true;
+        }
         if (!_loading.Add(contentId))
         {
             _log.LogWarning($"OFCM bundle dependency cycle detected at {contentId}.");
@@ -216,6 +345,7 @@ internal sealed class BepInExAssetService : IAssetService
             }
 
             _loadedBundles[contentId] = bundle;
+            _loadedBundlesByHash[bundleKey] = bundle;
             _log.LogInfo($"Loaded OFCM AssetBundle: {contentId} -> {path}");
             return true;
         }
@@ -229,6 +359,9 @@ internal sealed class BepInExAssetService : IAssetService
             _loading.Remove(contentId);
         }
     }
+
+    private static string OverrideKey(string sourceBundle, string sourceAssetId) =>
+        sourceBundle.Trim() + "\0" + sourceAssetId.Trim();
 
     private string? ResolveModFile(string contentId, string relativePath)
     {

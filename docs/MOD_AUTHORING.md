@@ -6,7 +6,7 @@
 |---|---|---|
 | `managed` | C# 逻辑、反射便利接口、Harmony | `client.entry` DLL |
 | `native` | C/C++/Rust、inline Hook、自定义 pattern/RVA | `client.nativeEntry` |
-| `declarative` | 物品、地图、商店、POI、AssetBundle | `contentFiles` |
+| `declarative` | 物品、地图、鱼种/名册、商店、POI、AssetBundle | `contentFiles` |
 | `sidecar` | 服务端权威玩法、独立进程 | `server.entry` |
 
 优先使用声明式内容。只有确实需要运行时逻辑时才引入代码，避免把所有 Mod 绑定到某个混淆版本。

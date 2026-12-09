@@ -248,6 +248,9 @@ static void TypedContentPackLoads()
                 "unityVersion": "2022.3.62f3"
               },
               "data": {
+                "fishRoster": [
+                  { "fishKey": "mahi_mahi", "weight": 12 }
+                ],
                 "pointsOfInterest": [
                   {
                     "id": "dock",
@@ -267,6 +270,37 @@ static void TypedContentPackLoads()
                 "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
                 "unityVersion": "2022.3.62f3"
               }
+            },
+            {
+              "id": "example.typed.fish_model",
+              "kind": "asset",
+              "assetKind": "FishModel",
+              "bundleFile": "assets/fishes.bundle",
+              "assetPath": "mahi_mahi",
+              "sourceBundle": "fishes",
+              "sourceAssetId": "mahi_mahi",
+              "properties": {
+                "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                "unityVersion": "2022.3.62f3"
+              }
+            },
+            {
+              "id": "example.typed.mahi_mahi",
+              "kind": "fish",
+              "fishKey": "mahi_mahi",
+              "displayName": "Mahi Mahi",
+              "mapKeys": ["level_local_thailand"],
+              "weight": 12,
+              "minWeightG": 1000,
+              "maxWeightG": 200000,
+              "trophyWeightG": 140000,
+              "trophyLineG": 140000,
+              "superTrophyLineG": 200000,
+              "rarity": 2,
+              "lengthK": 0.036,
+              "lengthP": 0.34,
+              "modelAssetIds": ["example.typed.fish_model"],
+              "baits": ["pilkerlures_2658"]
             }
           ]
         }
@@ -287,10 +321,15 @@ static void TypedContentPackLoads()
         AssertEqual(2, host.Content.Items.Count);
         AssertEqual(1, host.Content.Gears.Count);
         AssertEqual(1, host.Content.Maps.Count);
-        AssertEqual(1, host.Content.Assets.Count);
+        AssertEqual(2, host.Content.Assets.Count);
+        AssertEqual(1, host.Content.Fish.Count);
         AssertEqual("ofcm_sample_item", host.Content.Items[0].SystemId);
         AssertEqual("rod", host.Content.Gears[0].GearKind);
         AssertEqual("ofcm_test_lake", host.Content.Maps[0].MapKey);
+        AssertEqual(1, host.Content.Maps[0].FishRoster.Count);
+        AssertEqual("mahi_mahi", host.Content.Maps[0].FishRoster[0].FishKey);
+        AssertEqual("fishes", host.Content.Assets.Single(asset => asset.Kind == AssetContentKind.FishModel).SourceBundle);
+        AssertEqual("level_local_thailand", host.Content.Fish[0].MapKeys.Single());
 
         var manifest = host.CreateContentManifest();
         var manifestAgain = host.CreateContentManifest();
@@ -298,7 +337,7 @@ static void TypedContentPackLoads()
         AssertEqual(64, manifest.Mods.Single().ContentHash.Length);
         AssertSequence(new[] { "client" }, manifest.Mods.Single().Sides);
         AssertEqual(manifest.Sha256, manifestAgain.Sha256);
-        AssertEqual(5, manifest.Content.Count);
+        AssertEqual(7, manifest.Content.Count);
         var sampleMap = manifest.Content.Single(entry => entry.Id == "example.typed.sample_map");
         AssertTrue(sampleMap.DataJson.Contains("pointsOfInterest", StringComparison.Ordinal));
         AssertTrue(sampleMap.DataJson.Contains("dock", StringComparison.Ordinal));
@@ -313,6 +352,7 @@ static void TypedContentPackLoads()
         AssertTrue(manifest.Capabilities.Contains("content.gears"));
         AssertTrue(manifest.Capabilities.Contains("content.maps"));
         AssertTrue(manifest.Capabilities.Contains("content.assets"));
+        AssertTrue(manifest.Capabilities.Contains("content.fish"));
     });
 }
 

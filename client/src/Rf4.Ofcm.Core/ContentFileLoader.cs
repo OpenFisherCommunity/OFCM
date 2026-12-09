@@ -86,6 +86,9 @@ internal static class ContentFileLoader
                     case "map":
                         registry.RegisterMap(manifest.Id, ParseMap(id, displayName, entry, relativePath));
                         break;
+                    case "fish":
+                        registry.RegisterFish(manifest.Id, ParseFish(id, displayName, entry, relativePath));
+                        break;
                     default:
                         registry.Register(
                             manifest.Id,
@@ -188,7 +191,35 @@ internal static class ContentFileLoader
             RequiredString(entry, "bundleFile", relativePath),
             RequiredString(entry, "assetPath", relativePath),
             ReadProperties(entry, "properties", relativePath),
-            ReadStringArray(entry, "dependencies"));
+            ReadStringArray(entry, "dependencies"),
+            OptionalString(entry, "sourceBundle"),
+            OptionalString(entry, "sourceAssetId"));
+    }
+
+    private static FishContentDefinition ParseFish(
+        string id,
+        string displayName,
+        JsonElement entry,
+        string relativePath)
+    {
+        return new FishContentDefinition(
+            id,
+            RequiredString(entry, "fishKey", relativePath),
+            displayName,
+            OptionalString(entry, "scientificName"),
+            ReadStringArray(entry, "mapKeys"),
+            OptionalDouble(entry, "weight") ?? 1,
+            OptionalLong(entry, "minWeightG") ?? 0,
+            OptionalLong(entry, "maxWeightG") ?? 0,
+            OptionalLong(entry, "trophyWeightG") ?? 0,
+            OptionalLong(entry, "trophyLineG") ?? 0,
+            OptionalLong(entry, "superTrophyLineG") ?? 0,
+            OptionalInt(entry, "rarity") ?? 0,
+            OptionalDouble(entry, "lengthK") ?? 0.0355,
+            OptionalDouble(entry, "lengthP") ?? 1.0 / 3.0,
+            ReadStringArray(entry, "modelAssetIds"),
+            ReadStringArray(entry, "baits"),
+            ReadProperties(entry, "properties", relativePath));
     }
 
     private static IReadOnlyDictionary<string, string> ReadProperties(
@@ -296,6 +327,31 @@ internal static class ContentFileLoader
         return value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var result)
             ? result
             : throw new InvalidDataException($"Content field '{name}' must be an integer.");
+    }
+
+    private static long? OptionalLong(JsonElement root, string name)
+    {
+        if (!root.TryGetProperty(name, out var value) || value.ValueKind == JsonValueKind.Null)
+        {
+            return null;
+        }
+
+        return value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var result)
+            ? result
+            : throw new InvalidDataException($"Content field '{name}' must be an integer.");
+    }
+
+    private static double? OptionalDouble(JsonElement root, string name)
+    {
+        if (!root.TryGetProperty(name, out var value) || value.ValueKind == JsonValueKind.Null)
+        {
+            return null;
+        }
+
+        return value.ValueKind == JsonValueKind.Number && value.TryGetDouble(out var result) &&
+               double.IsFinite(result)
+            ? result
+            : throw new InvalidDataException($"Content field '{name}' must be a finite number.");
     }
 
     private static string? OptionalString(JsonElement root, string name)

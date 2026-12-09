@@ -10,12 +10,14 @@ internal sealed class ContentRegistry : IContentCatalog
     private readonly Dictionary<string, TypedEntry<GearContentDefinition>> _gears = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TypedEntry<MapContentDefinition>> _maps = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TypedEntry<AssetContentDefinition>> _assets = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, TypedEntry<FishContentDefinition>> _fish = new(StringComparer.Ordinal);
 
     public IReadOnlyList<ContentDefinition> All => Snapshot(_entries.Values.Select(entry => entry.Definition));
     public IReadOnlyList<ItemContentDefinition> Items => Snapshot(_items.Values.Select(entry => entry.Definition));
     public IReadOnlyList<GearContentDefinition> Gears => Snapshot(_gears.Values.Select(entry => entry.Definition));
     public IReadOnlyList<MapContentDefinition> Maps => Snapshot(_maps.Values.Select(entry => entry.Definition));
     public IReadOnlyList<AssetContentDefinition> Assets => Snapshot(_assets.Values.Select(entry => entry.Definition));
+    public IReadOnlyList<FishContentDefinition> Fish => Snapshot(_fish.Values.Select(entry => entry.Definition));
 
     public void Register(
         string ownerModId,
@@ -149,6 +151,33 @@ internal sealed class ContentRegistry : IContentCatalog
         }
     }
 
+    public void RegisterFish(string ownerModId, FishContentDefinition fish)
+    {
+        ArgumentNullException.ThrowIfNull(fish);
+        var owner = ownerModId;
+        ValidateId(owner, fish.Id);
+        if (string.IsNullOrWhiteSpace(fish.FishKey))
+        {
+            throw new ArgumentException("Fish key is required.", nameof(fish));
+        }
+        if (fish.MapKeys.Count == 0)
+        {
+            throw new ArgumentException("Fish definitions require at least one map key.", nameof(fish));
+        }
+
+        lock (_gate)
+        {
+            AddEntry(owner, new ContentDefinition(
+                owner,
+                fish.Id,
+                "fish",
+                fish.DisplayName,
+                BuildFishProperties(fish),
+                fish.DataJson));
+            AddTypedEntry(_fish, owner, fish.Id, fish);
+        }
+    }
+
     public bool TryGet(string id, out ContentDefinition? definition)
     {
         lock (_gate)
@@ -173,6 +202,7 @@ internal sealed class ContentRegistry : IContentCatalog
             RemoveOwned(_gears, ownerModId);
             RemoveOwned(_maps, ownerModId);
             RemoveOwned(_assets, ownerModId);
+            RemoveOwned(_fish, ownerModId);
         }
     }
 
@@ -260,7 +290,9 @@ internal sealed class ContentRegistry : IContentCatalog
             ["assetKind"] = asset.Kind.ToString(),
             ["bundleFile"] = asset.BundleFile,
             ["assetPath"] = asset.AssetPath,
-            ["dependencies"] = string.Join(",", asset.Dependencies)
+            ["dependencies"] = string.Join(",", asset.Dependencies),
+            ["sourceBundle"] = asset.SourceBundle ?? string.Empty,
+            ["sourceAssetId"] = asset.SourceAssetId ?? string.Empty
         };
         return properties;
     }
@@ -275,9 +307,30 @@ internal sealed class ContentRegistry : IContentCatalog
             ["sceneAssetPath"] = map.SceneAssetPath ?? string.Empty,
             ["thumbnailAssetId"] = map.ThumbnailAssetId ?? string.Empty,
             ["serverLocationKey"] = map.ServerLocationKey ?? string.Empty,
-            ["dependencies"] = string.Join(",", map.Dependencies)
+            ["dependencies"] = string.Join(",", map.Dependencies),
+            ["fishRoster"] = string.Join(",", map.FishRoster.Select(entry => entry.FishKey))
         };
         return properties;
+    }
+
+    private static IReadOnlyDictionary<string, string> BuildFishProperties(FishContentDefinition fish)
+    {
+        return new Dictionary<string, string>(fish.Properties, StringComparer.Ordinal)
+        {
+            ["fishKey"] = fish.FishKey,
+            ["mapKeys"] = string.Join(",", fish.MapKeys),
+            ["weight"] = fish.Weight.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            ["minWeightG"] = fish.MinWeightG.ToString(),
+            ["maxWeightG"] = fish.MaxWeightG.ToString(),
+            ["trophyWeightG"] = fish.TrophyWeightG.ToString(),
+            ["trophyLineG"] = fish.TrophyLineG.ToString(),
+            ["superTrophyLineG"] = fish.SuperTrophyLineG.ToString(),
+            ["rarity"] = fish.Rarity.ToString(),
+            ["lengthK"] = fish.LengthK.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            ["lengthP"] = fish.LengthP.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            ["modelAssetIds"] = string.Join(",", fish.ModelAssetIds),
+            ["baits"] = string.Join(",", fish.Baits)
+        };
     }
 
     private static void ValidateBundleMetadata(string contentType, AssetBundleMetadata metadata)
@@ -392,10 +445,21 @@ internal sealed class ScopedContentRegistry : IContentRegistry
         _inner.RegisterMap(_ownerModId, map);
     }
 
+    public void RegisterFish(FishContentDefinition fish)
+    {
+        if (!fish.Id.StartsWith(_ownerModId + ".", StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException($"Fish '{fish.Id}' is outside mod namespace '{_ownerModId}'.");
+        }
+
+        _inner.RegisterFish(_ownerModId, fish);
+    }
+
     public bool TryGet(string id, out ContentDefinition? definition) => _inner.TryGet(id, out definition);
     public IReadOnlyList<ContentDefinition> All => _inner.All;
     public IReadOnlyList<ItemContentDefinition> Items => _inner.Items;
     public IReadOnlyList<GearContentDefinition> Gears => _inner.Gears;
     public IReadOnlyList<MapContentDefinition> Maps => _inner.Maps;
     public IReadOnlyList<AssetContentDefinition> Assets => _inner.Assets;
+    public IReadOnlyList<FishContentDefinition> Fish => _inner.Fish;
 }

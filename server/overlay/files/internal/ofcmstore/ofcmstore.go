@@ -100,6 +100,17 @@ func (r *Repository) InstallPackage(ctx context.Context, pkg ofcmmod.Package) er
 	if _, err := tx.ExecContext(ctx, `DELETE FROM ofcm_shop WHERE mod_id=?`, pkg.Manifest.ID); err != nil {
 		return err
 	}
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM ofcm_map_fish_roster
+		 WHERE content_hash IN (
+		   SELECT content_hash FROM ofcm_content_definition WHERE mod_id=?
+		 )`, pkg.Manifest.ID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM ofcm_fish_definition WHERE mod_id=?`, pkg.Manifest.ID); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM ofcm_content_definition WHERE mod_id=?`, pkg.Manifest.ID); err != nil {
 		return err
 	}
@@ -135,7 +146,26 @@ func (r *Repository) InstallPackage(ctx context.Context, pkg ofcmmod.Package) er
 			}
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	definitions := make([]store.OfcmContentDefinition, 0, len(content.Definitions))
+	for _, definition := range content.Definitions {
+		properties, err := json.Marshal(definition.Properties)
+		if err != nil {
+			return err
+		}
+		data := definition.Data
+		if len(data) == 0 {
+			data = json.RawMessage("{}")
+		}
+		definitions = append(definitions, store.OfcmContentDefinition{
+			ContentHash: contentHash, ContentID: definition.ID, ModID: pkg.Manifest.ID,
+			Kind: definition.Kind, DisplayName: definition.DisplayName,
+			PropertiesJSON: string(properties), DataJSON: string(data),
+		})
+	}
+	return r.db.IndexOfcmFishContent(ctx, contentHash, definitions)
 }
 
 func (r *Repository) saveItems(ctx context.Context, pkg ofcmmod.Package, items []ofcmcontent.ItemDefinition, contentHash string) error {

@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 namespace Rf4.Ofcm.Api;
 
 public enum AssetContentKind
@@ -6,7 +8,8 @@ public enum AssetContentKind
     ItemIcon,
     ItemModel,
     MapThumbnail,
-    AssetBundle
+    AssetBundle,
+    FishModel
 }
 
 public sealed class AssetBundleMetadata
@@ -90,7 +93,9 @@ public sealed class AssetContentDefinition
         string bundleFile,
         string assetPath,
         IReadOnlyDictionary<string, string>? properties = null,
-        IReadOnlyList<string>? dependencies = null)
+        IReadOnlyList<string>? dependencies = null,
+        string? sourceBundle = null,
+        string? sourceAssetId = null)
     {
         Id = id;
         Kind = kind;
@@ -98,6 +103,8 @@ public sealed class AssetContentDefinition
         AssetPath = assetPath;
         Properties = properties ?? new Dictionary<string, string>(StringComparer.Ordinal);
         Dependencies = dependencies ?? Array.Empty<string>();
+        SourceBundle = string.IsNullOrWhiteSpace(sourceBundle) ? null : sourceBundle.Trim();
+        SourceAssetId = string.IsNullOrWhiteSpace(sourceAssetId) ? null : sourceAssetId.Trim();
         BundleMetadata = AssetBundleMetadata.FromProperties(Properties);
     }
 
@@ -108,6 +115,10 @@ public sealed class AssetContentDefinition
     public IReadOnlyDictionary<string, string> Properties { get; }
     public IReadOnlyList<string> Dependencies { get; }
     public AssetBundleMetadata BundleMetadata { get; }
+    public string? SourceBundle { get; }
+    public string? SourceAssetId { get; }
+    public bool IsAssetOverride => !string.IsNullOrWhiteSpace(SourceBundle) &&
+                                   !string.IsNullOrWhiteSpace(SourceAssetId);
 }
 
 public sealed class ItemContentDefinition
@@ -219,6 +230,7 @@ public sealed class MapContentDefinition
         BundleMetadata = AssetBundleMetadata.FromProperties(Properties);
         DataJson = string.IsNullOrWhiteSpace(dataJson) ? "{}" : dataJson;
         PointsOfInterest = MapPointOfInterestDefinition.Parse(DataJson);
+        FishRoster = MapFishRosterEntryDefinition.Parse(DataJson);
     }
 
     public string Id { get; }
@@ -234,6 +246,73 @@ public sealed class MapContentDefinition
     public AssetBundleMetadata BundleMetadata { get; }
     public string DataJson { get; }
     public IReadOnlyList<MapPointOfInterestDefinition> PointsOfInterest { get; }
+    public IReadOnlyList<MapFishRosterEntryDefinition> FishRoster { get; }
+}
+
+public sealed class MapFishRosterEntryDefinition
+{
+    public MapFishRosterEntryDefinition(string fishKey, double weight)
+    {
+        FishKey = fishKey;
+        Weight = double.IsFinite(weight) && weight > 0 ? weight : 1;
+    }
+
+    public string FishKey { get; }
+    public double Weight { get; }
+
+    public static IReadOnlyList<MapFishRosterEntryDefinition> Parse(string? dataJson)
+    {
+        if (string.IsNullOrWhiteSpace(dataJson))
+        {
+            return Array.Empty<MapFishRosterEntryDefinition>();
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(dataJson);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object ||
+                !root.TryGetProperty("fishRoster", out var roster) ||
+                roster.ValueKind != JsonValueKind.Array)
+            {
+                return Array.Empty<MapFishRosterEntryDefinition>();
+            }
+
+            var result = new List<MapFishRosterEntryDefinition>();
+            foreach (var entry in roster.EnumerateArray())
+            {
+                string? fishKey = null;
+                var weight = 1.0;
+                if (entry.ValueKind == JsonValueKind.String)
+                {
+                    fishKey = entry.GetString();
+                }
+                else if (entry.ValueKind == JsonValueKind.Object &&
+                         entry.TryGetProperty("fishKey", out var keyValue) &&
+                         keyValue.ValueKind == JsonValueKind.String)
+                {
+                    fishKey = keyValue.GetString();
+                    if (entry.TryGetProperty("weight", out var weightValue) &&
+                        weightValue.ValueKind == JsonValueKind.Number &&
+                        weightValue.TryGetDouble(out var parsedWeight))
+                    {
+                        weight = parsedWeight;
+                    }
+                }
+
+                fishKey = fishKey?.Trim();
+                if (!string.IsNullOrWhiteSpace(fishKey))
+                {
+                    result.Add(new MapFishRosterEntryDefinition(fishKey, weight));
+                }
+            }
+            return result;
+        }
+        catch (JsonException)
+        {
+            return Array.Empty<MapFishRosterEntryDefinition>();
+        }
+    }
 }
 
 public delegate ChatCommandResult ChatCommandHandler(ChatCommandContext context);

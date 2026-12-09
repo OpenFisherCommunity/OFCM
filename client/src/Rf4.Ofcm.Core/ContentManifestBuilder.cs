@@ -96,6 +96,11 @@ internal static class ContentManifestBuilder
             capabilities.Add("content.assets");
         }
 
+        if (catalog.Fish.Count > 0)
+        {
+            capabilities.Add("content.fish");
+        }
+
         if (modChatCommands.Count > 0)
         {
             capabilities.Add("chat.commands");
@@ -167,6 +172,10 @@ internal static class ContentManifestBuilder
         if (modContent.Any(item => ((string)item.Kind).StartsWith("asset.", StringComparison.Ordinal)))
         {
             modCapabilities.Add("content.assets");
+        }
+        if (modContent.Any(item => string.Equals((string)item.Kind, "fish", StringComparison.Ordinal)))
+        {
+            modCapabilities.Add("content.fish");
         }
         if (modCommands.Count > 0)
         {

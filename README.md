@@ -11,7 +11,7 @@ OFCM 不把 RF4 的混淆内部结构伪装成一套永久稳定的游戏 API。
 - 四种运行方式：`managed`、`native`、`declarative`、`sidecar`。
 - `mod.json` 清单、依赖排序、循环检测、作用域日志、内容回滚和生命周期。
 - 玩家级内容隔离：`contentHash + contentId` 寻址，numeric ID 按玩家绑定。
-- 物品、钓具、地图、POI、商店、AssetBundle、聊天命令和 RPC 扩展。
+- 物品、钓具、地图、鱼种/地图名册、POI、商店、AssetBundle、聊天命令和 RPC 扩展。
 - 客户端与服务端的 HTTPS 握手、内容哈希、能力校验和 realtime 会话准入。
 - 带 Bearer 鉴权、超时和限速的 RPC，以及 SSE 服务端事件。
 - 服务端 Web Manager：ZIP 安装、启停、隔离卸载、恢复、永久删除、Trust Store 和 Hook 状态。

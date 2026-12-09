@@ -31,6 +31,7 @@ public sealed class OfcmBepInExPlugin : BasePlugin
     private BepInExOfcmUiAdapter? _ofcmUiAdapter;
     private Harmony? _tokenCaptureHarmony;
     private Harmony? _catalogCaptureHarmony;
+    private Harmony? _assetOverrideHarmony;
     private Harmony? _startupRegionHarmony;
     private bool _probeGameApi;
     private DateTime _nextGeneralProbeUtc = DateTime.MinValue;
@@ -256,6 +257,7 @@ public sealed class OfcmBepInExPlugin : BasePlugin
             _chatBridge.Install();
             InstallTokenCapture();
             InstallCatalogCapture();
+            InstallAssetOverride();
             Log.LogInfo($"OFCM API {OfcmApi.CurrentVersion}, game {gameVersion.Value}.");
             Log.LogInfo($"Load order ({result.LoadedMods.Count}): {string.Join(", ", result.LoadOrder)}");
             var contentManifest = _host.CreateContentManifest();
@@ -329,6 +331,9 @@ public sealed class OfcmBepInExPlugin : BasePlugin
         _tokenCaptureHarmony = null;
         _catalogCaptureHarmony?.UnpatchSelf();
         _catalogCaptureHarmony = null;
+        _assetOverrideHarmony?.UnpatchSelf();
+        _assetOverrideHarmony = null;
+        OfcmAssetOverridePatch.Service = null;
         _startupRegionHarmony?.UnpatchSelf();
         _startupRegionHarmony = null;
         if (_contentRuntime is not null)
@@ -481,6 +486,50 @@ public sealed class OfcmBepInExPlugin : BasePlugin
             _catalogCaptureHarmony?.UnpatchSelf();
             _catalogCaptureHarmony = null;
             Log.LogWarning($"OFCM item catalog capture failed: {exception.Message}");
+        }
+    }
+
+    private void InstallAssetOverride()
+    {
+        if (_assetService is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var assetLoaderType = FindLoadedType("pgohfpicjjd");
+            var method = assetLoaderType?.GetMethods(
+                    System.Reflection.BindingFlags.Public |
+                    System.Reflection.BindingFlags.NonPublic |
+                    System.Reflection.BindingFlags.Static)
+                .FirstOrDefault(candidate =>
+                    candidate.Name == "lcoiijaoppd" &&
+                    candidate.IsGenericMethodDefinition &&
+                    candidate.GetParameters().Length == 2 &&
+                    candidate.GetParameters()[0].ParameterType == typeof(string) &&
+                    candidate.GetParameters()[1].ParameterType == typeof(string));
+            if (method is null)
+            {
+                Log.LogWarning("OFCM asset override: pgohfpicjjd.lcoiijaoppd<T> not found.");
+                return;
+            }
+
+            OfcmAssetOverridePatch.Service = _assetService;
+            _assetOverrideHarmony = new Harmony("community.ofcm.assets");
+            var postfix = new HarmonyMethod(
+                typeof(OfcmAssetOverridePatch).GetMethod(
+                    nameof(OfcmAssetOverridePatch.Postfix),
+                    System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!);
+            _assetOverrideHarmony.Patch(method, postfix: postfix);
+            Log.LogInfo($"OFCM asset override installed: {method.DeclaringType?.FullName}.{method.Name}<T>.");
+        }
+        catch (Exception exception)
+        {
+            _assetOverrideHarmony?.UnpatchSelf();
+            _assetOverrideHarmony = null;
+            OfcmAssetOverridePatch.Service = null;
+            Log.LogWarning($"OFCM asset override installation failed: {exception.Message}");
         }
     }
 

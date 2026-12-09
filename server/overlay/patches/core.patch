@@ -1,5 +1,5 @@
 diff --git a/config.example.yaml b/config.example.yaml
-index d3aa0ce0b343b6048bade0805ee805273c05291f..c74ef318d2d3411ac83fa10ba100d45b95a11d4d 100644
+index d3aa0ce..c74ef31 100644
 --- a/config.example.yaml
 +++ b/config.example.yaml
 @@ -35,6 +35,22 @@ gateway:
@@ -36,7 +36,7 @@ index d3aa0ce0b343b6048bade0805ee805273c05291f..c74ef318d2d3411ac83fa10ba100d45b
 +# RF4_GATEWAY_OFCM_HANDSHAKE_GRACE_SEC、RF4_GATEWAY_OFCM_MAX_REQUEST_BYTES、
 +# RF4_GATEWAY_OFCM_API_VERSION、RF4_GATEWAY_OFCM_GAME_VERSION。
 diff --git a/internal/admin/features.go b/internal/admin/features.go
-index 096282e9ff499044b621658665983dab52dceb73..d485e36124e6124c421dcbfaa60dc079f074317d 100644
+index 096282e..d485e36 100644
 --- a/internal/admin/features.go
 +++ b/internal/admin/features.go
 @@ -35,6 +35,15 @@ type catalogGroup struct {
@@ -109,7 +109,7 @@ index 096282e9ff499044b621658665983dab52dceb73..d485e36124e6124c421dcbfaa60dc079
  		WHERE ` + strings.Join(conditions, " AND ") + `
  		GROUP BY d.item_id,d.numeric_id
 diff --git a/internal/config/config.go b/internal/config/config.go
-index d5b4c555c2eb5b5d851f80b84576841d182d9fe7..a79639f09328bd145b43403589893b72597a7a40 100644
+index d5b4c55..a79639f 100644
 --- a/internal/config/config.go
 +++ b/internal/config/config.go
 @@ -62,6 +62,7 @@ type Gateway struct {
@@ -217,7 +217,7 @@ index d5b4c555c2eb5b5d851f80b84576841d182d9fe7..a79639f09328bd145b43403589893b72
  }
  
 diff --git a/internal/config/config_test.go b/internal/config/config_test.go
-index 3e5f2aa72b46ef4de17d1e2b23e78473592df8f2..dac26265842787f8898991b295026e4d098243c9 100644
+index 3e5f2aa..dac2626 100644
 --- a/internal/config/config_test.go
 +++ b/internal/config/config_test.go
 @@ -360,3 +360,35 @@ func TestLocalOnlyListenerDropsPublicPeers(t *testing.T) {
@@ -257,7 +257,7 @@ index 3e5f2aa72b46ef4de17d1e2b23e78473592df8f2..dac26265842787f8898991b295026e4d
 +	}
 +}
 diff --git a/internal/gameserver/economy_tx.go b/internal/gameserver/economy_tx.go
-index 4c3cc0f25c41ae141f55abf43f5c1da2e8aedbf7..127a7fc6c296ad6d244f1178f2b360093e6a1859 100644
+index 4c3cc0f..127a7fc 100644
 --- a/internal/gameserver/economy_tx.go
 +++ b/internal/gameserver/economy_tx.go
 @@ -159,12 +159,30 @@ func listItemsTx(ctx context.Context, tx *sql.Tx, uid int64, containers []string
@@ -374,8 +374,165 @@ index 4c3cc0f25c41ae141f55abf43f5c1da2e8aedbf7..127a7fc6c296ad6d244f1178f2b36009
  			return row, true, nil
  		}
  		if !errors.Is(err, sql.ErrNoRows) {
+diff --git a/internal/gameserver/fishing_roll_cache.go b/internal/gameserver/fishing_roll_cache.go
+index f00cdf0..65ee6b9 100644
+--- a/internal/gameserver/fishing_roll_cache.go
++++ b/internal/gameserver/fishing_roll_cache.go
+@@ -110,7 +110,9 @@ func (s *Server) cachedSpeciesMinG(ctx context.Context, c fishRollContext, key s
+ 		cache.mu.Unlock()
+ 	}
+ 	var v int64
+-	if err := s.DB.SQL.QueryRowContext(ctx,
++	if profile, ok := s.ofcmFishProfile(ctx, c.uid, key); ok {
++		v = profile.MinWeightG
++	} else if err := s.DB.SQL.QueryRowContext(ctx,
+ 		`SELECT COALESCE(min_g,0) FROM species_weight WHERE fish_key=?`, key).Scan(&v); err != nil {
+ 		v = 0
+ 	}
+@@ -129,7 +131,11 @@ func (s *Server) cachedResolveStatLoc(ctx context.Context, c fishRollContext, lo
+ 	}
+ 	cache := rollCache(c)
+ 	if cache == nil {
+-		return s.DB.ResolveStatLoc(ctx, loc)
++		value := s.DB.ResolveStatLoc(ctx, loc)
++		if value == "" && s.DB.OfcmMapRosterExists(ctx, c.uid, loc) {
++			value = loc
++		}
++		return value
+ 	}
+ 	cache.mu.Lock()
+ 	if value, ok := cache.statLocs[loc]; ok {
+@@ -138,6 +144,9 @@ func (s *Server) cachedResolveStatLoc(ctx context.Context, c fishRollContext, lo
+ 	}
+ 	cache.mu.Unlock()
+ 	value := s.DB.ResolveStatLoc(ctx, loc)
++	if value == "" && s.DB.OfcmMapRosterExists(ctx, c.uid, loc) {
++		value = loc
++	}
+ 	cache.mu.Lock()
+ 	cache.statLocs[loc] = value
+ 	cache.mu.Unlock()
+@@ -150,7 +159,7 @@ func (s *Server) cachedLocRoster(ctx context.Context, c fishRollContext, statLoc
+ 	}
+ 	cache := rollCache(c)
+ 	if cache == nil {
+-		return s.DB.LocRoster(ctx, statLoc)
++		return s.DB.LocRosterForOfcm(ctx, c.uid, statLoc)
+ 	}
+ 	cache.mu.Lock()
+ 	if rows, ok := cache.rosters[statLoc]; ok {
+@@ -158,7 +167,7 @@ func (s *Server) cachedLocRoster(ctx context.Context, c fishRollContext, statLoc
+ 		return rows, nil
+ 	}
+ 	cache.mu.Unlock()
+-	rows, err := s.DB.LocRoster(ctx, statLoc)
++	rows, err := s.DB.LocRosterForOfcm(ctx, c.uid, statLoc)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -174,6 +183,12 @@ func (s *Server) cachedGradeLines(ctx context.Context, c fishRollContext, key st
+ 	}
+ 	cache := rollCache(c)
+ 	if cache == nil {
++		if profile, ok := s.ofcmFishProfile(ctx, c.uid, key); ok {
++			val := profile.TrophyWeightG
++			trophy := profile.TrophyLineG
++			blue := profile.SuperTrophyLineG
++			return cachedGradeLines{val: &val, trophy: &trophy, blue: &blue}
++		}
+ 		val, trophy, blue := s.DB.GradeLines(ctx, key)
+ 		return cachedGradeLines{val: val, trophy: trophy, blue: blue}
+ 	}
+@@ -183,7 +198,13 @@ func (s *Server) cachedGradeLines(ctx context.Context, c fishRollContext, key st
+ 		return lines
+ 	}
+ 	cache.mu.Unlock()
+-	val, trophy, blue := s.DB.GradeLines(ctx, key)
++	var val, trophy, blue *int64
++	if profile, ok := s.ofcmFishProfile(ctx, c.uid, key); ok {
++		v, t, b := profile.TrophyWeightG, profile.TrophyLineG, profile.SuperTrophyLineG
++		val, trophy, blue = &v, &t, &b
++	} else {
++		val, trophy, blue = s.DB.GradeLines(ctx, key)
++	}
+ 	lines := cachedGradeLines{val: val, trophy: trophy, blue: blue}
+ 	cache.mu.Lock()
+ 	cache.gradeLines[key] = lines
+@@ -197,6 +218,9 @@ func (s *Server) cachedSpeciesLengthKP(ctx context.Context, c fishRollContext, k
+ 	}
+ 	cache := rollCache(c)
+ 	if cache == nil {
++		if profile, ok := s.ofcmFishProfile(ctx, c.uid, key); ok {
++			return calibratedLengthKP(key, profile.LengthK, profile.LengthP)
++		}
+ 		k, p := s.DB.SpeciesLengthKP(ctx, key)
+ 		return calibratedLengthKP(key, k, p)
+ 	}
+@@ -206,7 +230,12 @@ func (s *Server) cachedSpeciesLengthKP(ctx context.Context, c fishRollContext, k
+ 		return values[0], values[1]
+ 	}
+ 	cache.mu.Unlock()
+-	k, p := s.DB.SpeciesLengthKP(ctx, key)
++	var k, p float64
++	if profile, ok := s.ofcmFishProfile(ctx, c.uid, key); ok {
++		k, p = profile.LengthK, profile.LengthP
++	} else {
++		k, p = s.DB.SpeciesLengthKP(ctx, key)
++	}
+ 	k, p = calibratedLengthKP(key, k, p)
+ 	cache.mu.Lock()
+ 	cache.lengthKP[key] = [2]float64{k, p}
+@@ -338,6 +367,9 @@ func (s *Server) cachedLocalBaitEvidence(ctx context.Context, c fishRollContext,
+ func (s *Server) cachedSettleStatics(ctx context.Context, c fishRollContext, key string) [6]int64 {
+ 	cache := rollCache(c)
+ 	if cache == nil {
++		if profile, ok := s.ofcmFishProfile(ctx, c.uid, key); ok {
++			return ofcmSettleStatics(profile)
++		}
+ 		return s.settleStatics(ctx, key)
+ 	}
+ 	cache.mu.Lock()
+@@ -346,7 +378,12 @@ func (s *Server) cachedSettleStatics(ctx context.Context, c fishRollContext, key
+ 		return values
+ 	}
+ 	cache.mu.Unlock()
+-	values := s.settleStatics(ctx, key)
++	var values [6]int64
++	if profile, ok := s.ofcmFishProfile(ctx, c.uid, key); ok {
++		values = ofcmSettleStatics(profile)
++	} else {
++		values = s.settleStatics(ctx, key)
++	}
+ 	cache.mu.Lock()
+ 	cache.settleStatics[key] = values
+ 	cache.mu.Unlock()
+@@ -356,7 +393,12 @@ func (s *Server) cachedSettleStatics(ctx context.Context, c fishRollContext, key
+ func (s *Server) cachedFishEcology(ctx context.Context, c fishRollContext, key string) fishEcologyProfile {
+ 	cache := rollCache(c)
+ 	if cache == nil {
+-		return s.fishEcology(ctx, key)
++		profile := s.fishEcology(ctx, key)
++		if ofcm, ok := s.ofcmFishProfile(ctx, c.uid, key); ok {
++			profile.Rarity = int(ofcm.Rarity)
++			profile.Source = "ofcm:" + ofcm.ContentID
++		}
++		return profile
+ 	}
+ 	cache.mu.Lock()
+ 	if cache.fishEcologyLoaded[key] {
+@@ -366,6 +408,10 @@ func (s *Server) cachedFishEcology(ctx context.Context, c fishRollContext, key s
+ 	}
+ 	cache.mu.Unlock()
+ 	profile := s.fishEcology(ctx, key)
++	if ofcm, ok := s.ofcmFishProfile(ctx, c.uid, key); ok {
++		profile.Rarity = int(ofcm.Rarity)
++		profile.Source = "ofcm:" + ofcm.ContentID
++	}
+ 	cache.mu.Lock()
+ 	cache.fishEcology[key] = profile
+ 	cache.fishEcologyLoaded[key] = true
 diff --git a/internal/gameserver/gear_physics.go b/internal/gameserver/gear_physics.go
-index d5af30651675281ed2230b2305cad2359c76ab62..906e059748882ee5197729ca35a6dfabe80d0e30 100644
+index d5af306..906e059 100644
 --- a/internal/gameserver/gear_physics.go
 +++ b/internal/gameserver/gear_physics.go
 @@ -928,10 +928,15 @@ func (s *Server) itemDefForRow(ctx context.Context, row *store.Item) (*store.Ite
@@ -399,7 +556,7 @@ index d5af30651675281ed2230b2305cad2359c76ab62..906e059748882ee5197729ca35a6dfab
  	if row.ItemID != "" {
  		return s.DB.GetItemDefByItemID(ctx, row.ItemID)
 diff --git a/internal/gameserver/handlers_game.go b/internal/gameserver/handlers_game.go
-index fd9826aca9589f03e5cdba2a3423995d0aeac107..7084ce98a4a165293fe314fc020733b12fdc1fb6 100644
+index fd9826a..7084ce9 100644
 --- a/internal/gameserver/handlers_game.go
 +++ b/internal/gameserver/handlers_game.go
 @@ -501,79 +501,81 @@ func hPlace(ctx *Ctx) ([]byte, bool) {
@@ -529,7 +686,7 @@ index fd9826aca9589f03e5cdba2a3423995d0aeac107..7084ce98a4a165293fe314fc020733b1
  
  // hTravel 处理 1/14 切图，返回 [dob(205), 护网快照(800), 玩家档案(307), null]。
 diff --git a/internal/gameserver/items.go b/internal/gameserver/items.go
-index e7ccf24f7419e8bdfbb60c16651e93c2e9436529..53642f45b39daaabeb02e6fb6c5284ca5c8ece45 100644
+index e7ccf24..53642f4 100644
 --- a/internal/gameserver/items.go
 +++ b/internal/gameserver/items.go
 @@ -389,6 +389,9 @@ func fieldCSName(class string, idx int) string {
@@ -603,7 +760,7 @@ index e7ccf24f7419e8bdfbb60c16651e93c2e9436529..53642f45b39daaabeb02e6fb6c5284ca
  	if err != nil || def == nil {
  		return nil, false, fmt.Errorf("物品定义不存在: %s", itemID)
 diff --git a/internal/gameserver/profilebuild.go b/internal/gameserver/profilebuild.go
-index b32810bacbef540f913d876902ede4833b549d00..870b9e4bbe63b70ecf8caa2233e9494e233c7ed8 100644
+index b32810b..870b9e4 100644
 --- a/internal/gameserver/profilebuild.go
 +++ b/internal/gameserver/profilebuild.go
 @@ -1001,7 +1001,7 @@ func (s *Session) pushCtx() context.Context {
@@ -615,8 +772,33 @@ index b32810bacbef540f913d876902ede4833b549d00..870b9e4bbe63b70ecf8caa2233e9494e
  }
  
  func max64(a, b int64) int64 {
+diff --git a/internal/gameserver/progress_ops.go b/internal/gameserver/progress_ops.go
+index 2041862..9370759 100644
+--- a/internal/gameserver/progress_ops.go
++++ b/internal/gameserver/progress_ops.go
+@@ -250,6 +250,11 @@ func (s *Server) settleStatics(ctx context.Context, species string) [6]int64 {
+ 	if st, ok := speciesFightStatics[species]; ok {
+ 		return st
+ 	}
++	if ownerID := store.ItemOwnerFromContext(ctx); ownerID > 0 {
++		if profile, ok := s.ofcmFishProfile(ctx, ownerID, species); ok {
++			return ofcmSettleStatics(profile)
++		}
++	}
+ 	f1, f2 := int64(1600), int64(2700)
+ 	if s.DB != nil {
+ 		_, tro, sup := s.DB.GradeLines(ctx, species)
+@@ -282,7 +287,7 @@ func (s *Server) settleStatics(ctx context.Context, species string) [6]int64 {
+ // buildSettle813 构造 813 搏斗统计块：f8 是 310 经验块，f9 是 25 鱼条目。
+ // 310.f1 保存本次升级数，310.f6 保存加成分解，813.f4 由第五项静态值随机缩放。
+ func (s *Server) buildSettle813(ctx context.Context, uid int64, f *RolledFish, r *settleXpResult) *proto.Value {
+-	statics := s.settleStatics(ctx, f.Species)
++	statics := s.settleStatics(store.WithItemOwner(ctx, uid), f.Species)
+ 	f4 := int64(float64(statics[4]) * (0.9 + rand.Float64()*0.2)) // 向下取整
+ 	// 813.f7 是该鱼银价（分），由单位重量价格计算。
+ 	_, silverRate := 0.4, 0.0
 diff --git a/internal/gameserver/request_receipts.go b/internal/gameserver/request_receipts.go
-index 4fa6830dd71fb6d555dcc49ad58e0eddf179d6ba..c2c6b7663c09d8fea55b87b957a87c2cb22473ae 100644
+index 4fa6830..c2c6b76 100644
 --- a/internal/gameserver/request_receipts.go
 +++ b/internal/gameserver/request_receipts.go
 @@ -198,10 +198,25 @@ func (d *Dispatch) lockReceipt(key store.RequestReceiptKey) func() {
@@ -664,7 +846,7 @@ index 4fa6830dd71fb6d555dcc49ad58e0eddf179d6ba..c2c6b7663c09d8fea55b87b957a87c2c
  
  func (s *Server) replayRequestReceipt(ctx *Ctx, rec *store.RequestReceipt) {
 diff --git a/internal/gameserver/server.go b/internal/gameserver/server.go
-index e4b34542ae1207cfa402047d80d3fc65db28ab57..4213229cf1827f815e1a40ac8b2d332aed349598 100644
+index e4b3454..4213229 100644
 --- a/internal/gameserver/server.go
 +++ b/internal/gameserver/server.go
 @@ -49,6 +49,11 @@ type Server struct {
@@ -768,7 +950,7 @@ index e4b34542ae1207cfa402047d80d3fc65db28ab57..4213229cf1827f815e1a40ac8b2d332a
  func useridFromToken(token string) int64 {
  	parts := splitToken(token)
 diff --git a/internal/gameserver/session.go b/internal/gameserver/session.go
-index dfc78c1ec039411f2893002b8c81453bc0641537..c3e7a08a181b1e54745ce5600b84a5107581cce0 100644
+index dfc78c1..c3e7a08 100644
 --- a/internal/gameserver/session.go
 +++ b/internal/gameserver/session.go
 @@ -31,6 +31,7 @@ type Session struct {
@@ -788,7 +970,7 @@ index dfc78c1ec039411f2893002b8c81453bc0641537..c3e7a08a181b1e54745ce5600b84a510
  	}
  	return true
 diff --git a/internal/gateway/login.go b/internal/gateway/login.go
-index ea9842c87491e9ea0bb06d3af90be1e15893ccc7..791117039dcf366e54f240ef5e279bd9d54570a6 100644
+index ea9842c..7911170 100644
 --- a/internal/gateway/login.go
 +++ b/internal/gateway/login.go
 @@ -75,16 +75,17 @@ const legacyBannedLoginXMLTpl = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" +
@@ -842,7 +1024,7 @@ index ea9842c87491e9ea0bb06d3af90be1e15893ccc7..791117039dcf366e54f240ef5e279bd9
  	_ = r.Body.Close()
  
 diff --git a/internal/gateway/realtime.go b/internal/gateway/realtime.go
-index e69e562a4b6ef580998b9f145aa398ad69ccb28c..e8c43c60210b8bfdf3ac627914f0e69674f94772 100644
+index e69e562..e8c43c6 100644
 --- a/internal/gateway/realtime.go
 +++ b/internal/gateway/realtime.go
 @@ -15,6 +15,7 @@ import (
@@ -917,7 +1099,7 @@ index e69e562a4b6ef580998b9f145aa398ad69ccb28c..e8c43c60210b8bfdf3ac627914f0e696
  		return
  	}
 diff --git a/internal/gateway/store.go b/internal/gateway/store.go
-index d904c09a0467f10144acdb5f4136295ea652a966..6f457e027e0c9b05035399dc024f91173d302314 100644
+index d904c09..6f457e0 100644
 --- a/internal/gateway/store.go
 +++ b/internal/gateway/store.go
 @@ -44,7 +44,6 @@ type Store interface {
@@ -929,7 +1111,7 @@ index d904c09a0467f10144acdb5f4136295ea652a966..6f457e027e0c9b05035399dc024f9117
  	// DeleteToken 撤销单个 token（双令牌签发失败时回滚第一枚）。
  	DeleteToken(ctx context.Context, token string) error
 diff --git a/internal/gateway/tunnelclient.go b/internal/gateway/tunnelclient.go
-index 0d192fb1e749703894b1c0e6a809d320e1d8b1ef..9c12b0f31c92407229171f613296d7649276ebf1 100644
+index 0d192fb..9c12b0f 100644
 --- a/internal/gateway/tunnelclient.go
 +++ b/internal/gateway/tunnelclient.go
 @@ -1,6 +1,7 @@
@@ -1070,7 +1252,7 @@ index 0d192fb1e749703894b1c0e6a809d320e1d8b1ef..9c12b0f31c92407229171f613296d764
  	if err != nil {
  		return err
 diff --git a/internal/store/repos.go b/internal/store/repos.go
-index 07dfb7c13486c9218baf7831fca8357647ce3bcb..9926edc3fd2e25ec501252ad109fcab4ec999a43 100644
+index 07dfb7c..9926edc 100644
 --- a/internal/store/repos.go
 +++ b/internal/store/repos.go
 @@ -158,21 +158,24 @@ func nullIfEmpty(s string) interface{} {
@@ -1114,7 +1296,7 @@ index 07dfb7c13486c9218baf7831fca8357647ce3bcb..9926edc3fd2e25ec501252ad109fcab4
  
  // itemCols 物品查询的公共列清单（Scan 顺序）。
 diff --git a/internal/store/repos2.go b/internal/store/repos2.go
-index e877e5737ff6b8297cfabed8034d9871b5aae2c7..25e972a3d0f312a22cb7e6752ff78b81df53ffb2 100644
+index e877e57..25e972a 100644
 --- a/internal/store/repos2.go
 +++ b/internal/store/repos2.go
 @@ -408,13 +408,23 @@ func (d *DB) PlaceAccessInsert(ctx context.Context, uid int64, place, kind strin
@@ -1271,7 +1453,7 @@ index e877e5737ff6b8297cfabed8034d9871b5aae2c7..25e972a3d0f312a22cb7e6752ff78b81
  
  // GetItemByGUID 取单个物品行。
 diff --git a/internal/store/repos_integrity.go b/internal/store/repos_integrity.go
-index 4ff7b50f96108ef2a3e1908a6d81cafbb9cde01e..495efdf53d6e77d3cb42d0f8deaacf8823eac039 100644
+index 4ff7b50..495efdf 100644
 --- a/internal/store/repos_integrity.go
 +++ b/internal/store/repos_integrity.go
 @@ -4,6 +4,7 @@ import (
@@ -1309,7 +1491,7 @@ index 4ff7b50f96108ef2a3e1908a6d81cafbb9cde01e..495efdf53d6e77d3cb42d0f8deaacf88
 +	return strings.HasPrefix(name, "ofcm_") || name == "gw_ofcm_binding"
 +}
 diff --git a/internal/tunnel/tunnel.go b/internal/tunnel/tunnel.go
-index 8b660ea94134629c59c3b363961ccf7e75e5d26b..4847fbec9a309b945d386d4435e614c131eb8145 100644
+index 8b660ea..4847fbe 100644
 --- a/internal/tunnel/tunnel.go
 +++ b/internal/tunnel/tunnel.go
 @@ -22,6 +22,7 @@ import (

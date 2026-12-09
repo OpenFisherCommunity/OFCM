@@ -34,6 +34,7 @@ public interface IContentCatalog
     IReadOnlyList<GearContentDefinition> Gears => Array.Empty<GearContentDefinition>();
     IReadOnlyList<MapContentDefinition> Maps => Array.Empty<MapContentDefinition>();
     IReadOnlyList<AssetContentDefinition> Assets => Array.Empty<AssetContentDefinition>();
+    IReadOnlyList<FishContentDefinition> Fish => Array.Empty<FishContentDefinition>();
 }
 
 public interface IContentRegistry : IContentCatalog
@@ -56,4 +57,7 @@ public interface IContentRegistry : IContentCatalog
 
     void RegisterMap(MapContentDefinition map) =>
         throw new NotSupportedException("This content registry does not support map definitions.");
+
+    void RegisterFish(FishContentDefinition fish) =>
+        throw new NotSupportedException("This content registry does not support fish definitions.");
 }

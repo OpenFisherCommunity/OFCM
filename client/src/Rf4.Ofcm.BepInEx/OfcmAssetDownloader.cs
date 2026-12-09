@@ -1,3 +1,4 @@
+using System.Net;
 using System.Security.Cryptography;
 using BepInEx.Logging;
 
@@ -70,7 +71,7 @@ internal sealed class OfcmAssetDownloader : IDisposable
 
     private async Task DownloadAsync(string sha256)
     {
-        var temp = CachePath(sha256) + $".tmp-{Guid.NewGuid():N}";
+        var temp = CachePath(sha256) + ".part";
         try
         {
             var token = _tokenProvider();
@@ -83,15 +84,31 @@ internal sealed class OfcmAssetDownloader : IDisposable
                 new Uri(_baseUri, "/ofcm/v1/content/" + sha256));
             request.Headers.Authorization =
                 new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token.Trim());
+            var existingBytes = File.Exists(temp) ? new FileInfo(temp).Length : 0;
+            if (existingBytes > 0)
+            {
+                request.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(existingBytes, null);
+            }
             using var response = await _http.SendAsync(
                 request,
                 HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
+            if (existingBytes > 0 && response.StatusCode != HttpStatusCode.PartialContent)
+            {
+                TryDelete(temp);
+                existingBytes = 0;
+            }
             if (!response.IsSuccessStatusCode)
             {
                 throw new HttpRequestException($"HTTP {(int)response.StatusCode}");
             }
             await using (var input = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
-            await using (var output = File.Create(temp))
+            await using (var output = new FileStream(
+                             temp,
+                             existingBytes > 0 ? FileMode.Append : FileMode.Create,
+                             FileAccess.Write,
+                             FileShare.None,
+                             1024 * 1024,
+                             FileOptions.Asynchronous | FileOptions.SequentialScan))
             {
                 await input.CopyToAsync(output).ConfigureAwait(false);
             }

@@ -37,6 +37,11 @@ ZIP 必须：
 
 安装使用 staging 目录和重命名，不会直接覆盖正在使用的目录。
 
+大型 Unity Bundle 不应塞进一个超大 ZIP。可以把拆分后的 Bundle 直接放到
+Mod 包目录，gateway 会按 SHA-256 索引最大 64 GiB 的内容文件，并通过
+`GET /ofcm/v1/content/<sha256>` 支持 HTTP Range 分段下载；客户端缓存也使用
+`.part` 文件断点续传并在完成后复核 SHA-256。ZIP 安装上限仍是 256 MiB。
+
 ## 隔离卸载
 
 卸载不是立即删除：

@@ -412,7 +412,10 @@ func (d *DB) SaveOfcmContentDefinitions(ctx context.Context, contentHash string,
 			}
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	return d.IndexOfcmFishContent(ctx, contentHash, definitions)
 }
 
 func replaceOfcmMapPOIs(ctx context.Context, tx *sql.Tx, contentHash, mapID, dataJSON string) error {

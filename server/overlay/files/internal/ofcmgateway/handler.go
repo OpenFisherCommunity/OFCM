@@ -25,6 +25,10 @@ import (
 const (
 	defaultOfcmHandshakeTTL = 24 * time.Hour
 	defaultOfcmMaxBody      = 64 << 10
+	// Content packs can contain split Unity bundles far larger than the
+	// installer ZIP. Files are streamed and advertised by SHA-256; clients use
+	// Range requests and the gateway never buffers the whole file.
+	maxOfcmIndexedContentFileBytes = 64 << 30
 )
 
 type TokenStore interface {
@@ -133,7 +137,7 @@ func indexOfcmContentFiles(root string) (map[string]string, error) {
 			return nil
 		}
 		info, err := entry.Info()
-		if err != nil || !info.Mode().IsRegular() || info.Size() > 1<<30 {
+		if err != nil || !info.Mode().IsRegular() || info.Size() > maxOfcmIndexedContentFileBytes {
 			return nil
 		}
 		file, err := os.Open(path)

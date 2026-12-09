@@ -23,9 +23,7 @@ internal sealed class BepInExContentRuntime : IDisposable
     private readonly BepInExAssetService _assetService;
     private object? _catalogDictionary;
     private int _catalogVersion = -1;
-    private int _bundleVersion = -1;
     private DateTime _nextCatalogRetryUtc = DateTime.MinValue;
-    private DateTime _nextBundleRetryUtc = DateTime.MinValue;
     private bool _catalogUnavailableLogged;
     private bool _catalogBindingLogged;
 
@@ -73,21 +71,6 @@ internal sealed class BepInExContentRuntime : IDisposable
             }
         }
 
-        var assetCount = _host.Content.Assets.Count + _host.Content.Maps.Count;
-        if (assetCount != _bundleVersion && DateTime.UtcNow >= _nextBundleRetryUtc)
-        {
-            if (LoadContentBundles())
-            {
-                _bundleVersion = assetCount;
-                _nextBundleRetryUtc = DateTime.MinValue;
-            }
-            else
-            {
-                // Large bundles are hashed before loading. Retrying every frame would
-                // repeatedly block the Unity main thread after a bad package.
-                _nextBundleRetryUtc = DateTime.UtcNow.AddSeconds(15);
-            }
-        }
     }
 
     public string Describe()
@@ -96,7 +79,8 @@ internal sealed class BepInExContentRuntime : IDisposable
         var gears = _host.Content.Gears.Count;
         var maps = _host.Content.Maps.Count;
         var assets = _host.Content.Assets.Count;
-        return $"items={items}, gears={gears}, maps={maps}, assets={assets}";
+        var fish = _host.Content.Fish.Count;
+        return $"items={items}, gears={gears}, maps={maps}, assets={assets}, fish={fish}";
     }
 
     public ChatCommandResult ExecuteOfcmCommand(ChatCommandContext context)
@@ -223,12 +207,7 @@ internal sealed class BepInExContentRuntime : IDisposable
             return ChatCommandResult.HandledLocal($"Map not found: {query}");
         }
 
-        if (!string.IsNullOrWhiteSpace(map.AssetBundleFile))
-        {
-            LoadContentBundles();
-        }
-
-        if (!TryLoadUnityScene(map.SceneName))
+        if (!TryLoadUnityScene(map))
         {
             return ChatCommandResult.HandledLocal($"Failed to load map scene: {map.SceneName}");
         }
@@ -415,9 +394,27 @@ internal sealed class BepInExContentRuntime : IDisposable
         return config;
     }
 
-    private bool LoadContentBundles() => _assetService.PreloadAll();
+    public bool TryLoadScene(string sceneName)
+    {
+        var map = _host.Content.Maps.FirstOrDefault(candidate =>
+            string.Equals(candidate.SceneName, sceneName, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(candidate.MapKey, sceneName, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(candidate.SceneAssetPath, sceneName, StringComparison.Ordinal));
+        return map is not null
+            ? TryLoadUnityScene(map)
+            : TryLoadUnityScene(sceneName);
+    }
 
-    public bool TryLoadScene(string sceneName) => TryLoadUnityScene(sceneName);
+    public bool TryLoadScene(MapContentDefinition map) => TryLoadUnityScene(map);
+
+    private bool TryLoadUnityScene(MapContentDefinition map)
+    {
+        if (!string.IsNullOrWhiteSpace(map.AssetBundleFile))
+        {
+            return _assetService.TryLoadMapScene(map);
+        }
+        return TryLoadUnityScene(map.SceneName);
+    }
 
     private bool TryLoadUnityScene(string sceneName)
     {

@@ -77,6 +77,19 @@ func TestOfcmContentFileDownload(t *testing.T) {
 		t.Fatalf("body=%q", body)
 	}
 
+	rangeRequest, _ := http.NewRequest(http.MethodGet, server.URL+"/ofcm/v1/content/"+hash, nil)
+	rangeRequest.Header.Set("Authorization", "Bearer test")
+	rangeRequest.Header.Set("Range", "bytes=5-")
+	rangeResponse, err := server.Client().Do(rangeRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rangeResponse.Body.Close()
+	rangeBody, _ := io.ReadAll(rangeResponse.Body)
+	if rangeResponse.StatusCode != http.StatusPartialContent || string(rangeBody) != string(payload[5:]) {
+		t.Fatalf("range status=%d body=%q", rangeResponse.StatusCode, rangeBody)
+	}
+
 	t.Run("admin-ui", func(t *testing.T) {
 		adminResponse, err := server.Client().Get(server.URL + "/ofcm/admin")
 		if err != nil {
@@ -131,10 +144,11 @@ func TestHandshakePersistsPlayerScopedContent(t *testing.T) {
 	  "clientId":"test",
 	  "contentHash":"` + contentHash + `",
 	  "mods":[{"id":"community.example","version":"1.0.0","sides":["client"]}],
-	  "capabilities":["content.items","content.maps"],
+	  "capabilities":["content.items","content.maps","content.fish"],
 	  "content":[
 	    {"id":"example.shop","ownerModId":"community.example","kind":"shop","displayName":"Example Shop","data":{"items":[]}},
-	    {"id":"example.map","ownerModId":"community.example","kind":"map","displayName":"Example Map","data":{"pointsOfInterest":[{"id":"dock","kind":"shop","interaction":"example.shop"}]}}
+	    {"id":"example.map","ownerModId":"community.example","kind":"map","displayName":"Example Map","properties":{"serverLocationKey":"level_example"},"data":{"fishRoster":[{"fishKey":"mahi_mahi","weight":3}],"pointsOfInterest":[{"id":"dock","kind":"shop","interaction":"example.shop"}]}},
+	    {"id":"example.mahi_mahi","ownerModId":"community.example","kind":"fish","displayName":"Mahi Mahi","properties":{"fishKey":"mahi_mahi","mapKeys":"level_example"},"data":{"fishKey":"mahi_mahi","trophyLineG":140000,"superTrophyLineG":200000,"rarity":2,"lengthK":0.036,"lengthP":0.34}}
 	  ]
 	}`
 	request, _ := http.NewRequest(http.MethodPost, server.URL+ofcmcontent.HandshakePath, strings.NewReader(body))
@@ -162,5 +176,13 @@ func TestHandshakePersistsPlayerScopedContent(t *testing.T) {
 	}
 	if _, found, err := db.ResolveOfcmShop(ctx, 2000002, "example.shop"); err != nil || found {
 		t.Fatalf("unbound player found=%v err=%v", found, err)
+	}
+	roster, err := db.OfcmFishRoster(ctx, 1000001, "level_example")
+	if err != nil || len(roster) != 1 || roster[0].FishKey != "mahi_mahi" || roster[0].Catches != 3 {
+		t.Fatalf("roster=%+v err=%v", roster, err)
+	}
+	fish, found, err := db.OfcmFishProfile(ctx, 1000001, "mahi_mahi")
+	if err != nil || !found || fish.TrophyLineG != 140000 || fish.Rarity != 2 {
+		t.Fatalf("fish=%+v found=%v err=%v", fish, found, err)
 	}
 }

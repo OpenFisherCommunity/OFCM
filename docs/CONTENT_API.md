@@ -66,6 +66,50 @@
 
 `data` 是稳定信封，不等于 OFCM 已实现所有玩法。碰撞、鱼群、交互组件和碰撞体仍由 Mod 或服务端解释器实现。
 
+## 鱼类与地图名册
+
+`kind=fish` 会进入客户端的强类型 fish 目录，并由服务端投影为玩家绑定的
+鱼种参数。鱼类必须声明 `fishKey` 和至少一个 `mapKeys`；`weight` 是该鱼在
+这些地图中的基础权重。
+
+```json
+{
+  "content": [
+    {
+      "id": "community.thai.mahi_mahi",
+      "kind": "fish",
+      "fishKey": "mahi_mahi",
+      "displayName": "鲯鳅",
+      "mapKeys": ["level_local_thailand"],
+      "weight": 12,
+      "minWeightG": 1000,
+      "maxWeightG": 200000,
+      "trophyWeightG": 140000,
+      "trophyLineG": 140000,
+      "superTrophyLineG": 200000,
+      "rarity": 2,
+      "lengthK": 0.036,
+      "lengthP": 0.34,
+      "modelAssetIds": ["community.thai.asset.fish.mahi_mahi"],
+      "baits": ["pilkerlures_2658"]
+    }
+  ]
+}
+```
+
+地图也可以用 `data.fishRoster` 精确声明名册及服务端权重。条目既可以是
+鱼种字符串，也可以是 `{"fishKey":"...","weight":...}`。服务端只对当前
+玩家绑定的内容包可见，不会写上游只读静态库。
+
+```json
+{
+  "fishRoster": [
+    { "fishKey": "mahi_mahi", "weight": 12 },
+    { "fishKey": "cobia", "weight": 4 }
+  ]
+}
+```
+
 ## AssetBundle
 
 Bundle 必须带有完整性属性：
@@ -81,6 +125,26 @@ Bundle 必须带有完整性属性：
 
 运行时加载前会重新计算 SHA-256，检查 Unity 版本、依赖顺序和 PPtr；默认拒绝 MonoBehaviour。使用 `client/tools/bundle/ofcm_bundle.py` 检查和生成元数据。
 
+地图声明了 `assetBundleFile` 和 `sceneAssetPath` 时，场景从已加载的 Bundle
+运行，不再要求写入 `globalgamemanagers`。`assetKind: "FishModel"` 可把原游戏
+资源请求重定向到 OFCM Bundle：
+
+```json
+{
+  "id": "community.thai.asset.fish.mahi_mahi",
+  "kind": "asset",
+  "assetKind": "FishModel",
+  "bundleFile": "assets/fishes.bundle",
+  "assetPath": "mahi_mahi",
+  "sourceBundle": "fishes",
+  "sourceAssetId": "mahi_mahi",
+  "properties": {
+    "sha256": "<64-char lowercase SHA-256>",
+    "unityVersion": "2022.3.62f3"
+  }
+}
+```
+
 ## C# 内容注册
 
 ```csharp
@@ -95,6 +159,7 @@ context.Content.RegisterItem(item);
 context.Content.RegisterGear(gear);
 context.Content.RegisterMap(map);
 context.Content.RegisterAsset(asset);
+context.Content.RegisterFish(fish);
 ```
 
 注册内容必须使用该 Mod 的命名空间。内容在 Mod 作用域内可查询、哈希和回滚。
