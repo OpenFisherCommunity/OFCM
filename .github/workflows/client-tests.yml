@@ -11,24 +11,23 @@ jobs:
       run:
         working-directory: client
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v7
+      - name: Check public tree
+        shell: pwsh
+        working-directory: .
+        run: .\scripts\check-public-tree.ps1
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '10.0.x'
       - name: Build pure-logic tests
         run: dotnet build .\tests\Rf4.Ofcm.Tests\Rf4.Ofcm.Tests.csproj -c Release
       - name: Run pure-logic tests
         run: dotnet run --project .\tests\Rf4.Ofcm.Tests\Rf4.Ofcm.Tests.csproj -c Release --no-build
-      - name: Check public tree
-        shell: pwsh
-        working-directory: .
-        run: .\scripts\check-public-tree.ps1
-
   bundle-tool:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Install bundle tool dependencies
