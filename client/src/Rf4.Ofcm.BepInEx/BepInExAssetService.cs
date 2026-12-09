@@ -20,12 +20,18 @@ internal sealed class BepInExAssetService : IAssetService
     private readonly Dictionary<string, object> _loadedBundlesByHash = new(StringComparer.Ordinal);
     private readonly Dictionary<string, BundleSpec> _specs = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _assetOverrides = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, MapContentDefinition> _mapsById = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, MapContentDefinition> _mapsByScene = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _loading = new(StringComparer.Ordinal);
     private readonly Dictionary<string, IReadOnlyList<object>> _assetCache = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _injectedFishAssetIds = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _injectedMapScenes = new(StringComparer.OrdinalIgnoreCase);
     private OfcmHost? _host;
     private OfcmAssetDownloader? _downloader;
     private string? _runtimeUnityVersion;
     private bool _runtimeUnityVersionLoaded;
+    private DateTime _nextFishCatalogRetryUtc = DateTime.MinValue;
+    private DateTime _nextMapCatalogRetryUtc = DateTime.MinValue;
 
     public BepInExAssetService(ManualLogSource log)
     {
@@ -39,8 +45,12 @@ internal sealed class BepInExAssetService : IAssetService
         _host = host;
         _specs.Clear();
         _assetOverrides.Clear();
+        _mapsById.Clear();
+        _mapsByScene.Clear();
         _loadedBundles.Clear();
         _loadedBundlesByHash.Clear();
+        _injectedFishAssetIds.Clear();
+        _injectedMapScenes.Clear();
         foreach (var asset in host.Content.Assets)
         {
             _specs[asset.Id] = new BundleSpec(
@@ -68,6 +78,88 @@ internal sealed class BepInExAssetService : IAssetService
                 map.Dependencies,
                 map.BundleMetadata);
         }
+        foreach (var map in host.Content.Maps)
+        {
+            AddMapAlias(_mapsById, map.Id, map);
+            AddMapAlias(_mapsByScene, map.SceneName, map);
+            AddMapAlias(_mapsByScene, map.MapKey, map);
+            if (!string.IsNullOrWhiteSpace(map.SceneAssetPath))
+            {
+                AddMapAlias(_mapsByScene, map.SceneAssetPath!, map);
+            }
+        }
+    }
+
+    public bool TryGetMap(string sceneName, out MapContentDefinition map)
+    {
+        if (!string.IsNullOrWhiteSpace(sceneName) &&
+            _mapsByScene.TryGetValue(sceneName, out var resolved) &&
+            resolved is not null)
+        {
+            map = resolved;
+            return true;
+        }
+        if (!string.IsNullOrWhiteSpace(sceneName) &&
+            _mapsById.TryGetValue(sceneName, out resolved) &&
+            resolved is not null)
+        {
+            map = resolved;
+            return true;
+        }
+
+        map = null!;
+        return false;
+    }
+
+    public bool TryPrepareMapScene(string sceneName)
+    {
+        if (!TryGetMap(sceneName, out var map))
+        {
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(map.AssetBundleFile))
+        {
+            _log.LogInfo($"OFCM map scene accepted from built-in scenes: {map.Id} -> {sceneName}");
+            return true;
+        }
+
+        return TryGetBundle(map.Id, out _);
+    }
+
+    public string? GetMapOceanRenderer(string sceneName)
+    {
+        if (!TryGetMap(sceneName, out var map))
+        {
+            return null;
+        }
+
+        foreach (var key in new[] { "oceanRenderer", "ocean_renderer", "renderer" })
+        {
+            var pair = map.Properties.FirstOrDefault(candidate =>
+                string.Equals(candidate.Key, key, StringComparison.OrdinalIgnoreCase));
+            if (!string.IsNullOrWhiteSpace(pair.Value))
+            {
+                return pair.Value.Trim();
+            }
+        }
+
+        return null;
+    }
+
+    public string? ResolveBundleNameForType(Type type)
+    {
+        return type.Name switch
+        {
+            "FishAsset" or "FishFamilyAsset" => "fishes",
+            "PaperMapAsset" or "MapAsset" => "maps",
+            _ => null
+        };
+    }
+
+    public void LogAsyncCallbackFailure(Exception exception)
+    {
+        _log.LogWarning($"OFCM async asset callback failed: {exception.GetBaseException().Message}");
     }
 
     public object? TryLoadOverrideAsset(string sourceBundle, string sourceAssetId, Type componentType)
@@ -176,6 +268,460 @@ internal sealed class BepInExAssetService : IAssetService
             }
         }
         return false;
+    }
+
+    public bool TryInjectFishCatalog()
+    {
+        if (DateTime.UtcNow < _nextFishCatalogRetryUtc)
+        {
+            return false;
+        }
+
+        var type = FindType("RF4.Client.Assets.FishAssetCollection");
+        if (type is null)
+        {
+            _nextFishCatalogRetryUtc = DateTime.UtcNow.AddSeconds(2);
+            return false;
+        }
+
+        var instance = GetStaticMember(type, "ehjeienekge");
+        if (instance is null)
+        {
+            _nextFishCatalogRetryUtc = DateTime.UtcNow.AddSeconds(2);
+            return false;
+        }
+
+        var injected = TryInjectFishAssets(instance);
+        _nextFishCatalogRetryUtc = injected
+            ? DateTime.UtcNow.AddSeconds(10)
+            : DateTime.UtcNow.AddSeconds(2);
+        return injected;
+    }
+
+    public bool TryInjectFishAssets(object collection)
+    {
+        if (collection is null)
+        {
+            return false;
+        }
+
+        var member = FindInstanceMember(collection.GetType(), "assets");
+        if (member is null)
+        {
+            return false;
+        }
+
+        var memberType = GetMemberType(member);
+        if (memberType is null)
+        {
+            return false;
+        }
+
+        var current = GetMemberValue(member, collection);
+        var elementType = GetArrayElementType(memberType) ??
+                          FindType("RF4.Client.Assets.FishFamilyAsset");
+        if (elementType is null)
+        {
+            return false;
+        }
+
+        var additions = new List<object>();
+        foreach (var (sourceBundle, sourceAssetId, contentId) in EnumerateAssetOverrides())
+        {
+            if (!string.Equals(sourceBundle, "fishes", StringComparison.OrdinalIgnoreCase) ||
+                !_injectedFishAssetIds.Add(sourceAssetId))
+            {
+                continue;
+            }
+
+            var loaded = TryLoadOverrideAsset(sourceBundle, sourceAssetId, elementType);
+            if (loaded is not null && elementType.IsInstanceOfType(loaded))
+            {
+                additions.Add(loaded);
+                _log.LogInfo($"OFCM fish catalog asset resolved: {sourceAssetId} -> {contentId}");
+            }
+            else
+            {
+                _injectedFishAssetIds.Remove(sourceAssetId);
+            }
+        }
+
+        if (additions.Count == 0)
+        {
+            return true;
+        }
+
+        var injected = TrySetArrayMember(
+            member,
+            collection,
+            current,
+            additions,
+            elementType);
+        if (injected)
+        {
+            _log.LogInfo($"OFCM fish catalog injected: {additions.Count} asset(s).");
+        }
+        else
+        {
+            _injectedFishAssetIds.Clear();
+        }
+        return injected;
+    }
+
+    public bool TryInjectMapCatalog()
+    {
+        if (DateTime.UtcNow < _nextMapCatalogRetryUtc)
+        {
+            return false;
+        }
+
+        var type = FindType("chjdjiohcbo");
+        if (type is null || _mapsByScene.Count == 0)
+        {
+            _nextMapCatalogRetryUtc = DateTime.UtcNow.AddSeconds(2);
+            return false;
+        }
+
+        var scenes = _mapsByScene.Values
+            .Select(map => map.SceneName)
+            .Where(scene => !string.IsNullOrWhiteSpace(scene))
+            .Cast<string>()
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Where(scene => _injectedMapScenes.Add(scene))
+            .ToList();
+        if (scenes.Count == 0)
+        {
+            _nextMapCatalogRetryUtc = DateTime.UtcNow.AddSeconds(10);
+            return true;
+        }
+
+        var injected = 0;
+        foreach (var memberName in new[] { "difbojhlonk", "lnoceaahppi", "oekoihiijjj" })
+        {
+            var member = FindStaticMember(type, memberName);
+            if (member is null)
+            {
+                continue;
+            }
+
+            var current = GetMemberValue(member, null);
+            var memberType = GetMemberType(member);
+            if (memberType is null)
+            {
+                continue;
+            }
+
+            var elementType = GetArrayElementType(memberType);
+            if (elementType != typeof(string) && elementType != FindType("System.String"))
+            {
+                // Il2Cpp string arrays are returned as generated string-array wrappers.
+                if (elementType is null || elementType.Name != "String")
+                {
+                    continue;
+                }
+            }
+
+            var existing = EnumerateArrayValues(current)
+                .Select(value => value?.ToString())
+                .Where(value => !string.IsNullOrWhiteSpace(value))
+                .Cast<string>()
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var additions = scenes
+                .Where(scene => !existing.Contains(scene))
+                .Cast<object>()
+                .ToList();
+            if (additions.Count == 0)
+            {
+                injected++;
+                continue;
+            }
+
+            if (TrySetArrayMember(member, null!, current, additions, elementType!))
+            {
+                injected++;
+            }
+        }
+
+        if (injected == 0)
+        {
+            _injectedMapScenes.Clear();
+            _nextMapCatalogRetryUtc = DateTime.UtcNow.AddSeconds(2);
+            return false;
+        }
+
+        _nextMapCatalogRetryUtc = DateTime.UtcNow.AddSeconds(10);
+        _log.LogInfo($"OFCM map catalog injected: {scenes.Count} scene(s) into {injected} list(s).");
+        return true;
+    }
+
+    private IEnumerable<(string SourceBundle, string SourceAssetId, string ContentId)> EnumerateAssetOverrides()
+    {
+        foreach (var pair in _assetOverrides)
+        {
+            var separator = pair.Key.IndexOf('\0');
+            if (separator <= 0 || separator >= pair.Key.Length - 1)
+            {
+                continue;
+            }
+
+            yield return (
+                pair.Key[..separator],
+                pair.Key[(separator + 1)..],
+                pair.Value);
+        }
+    }
+
+    private bool TrySetArrayMember(
+        MemberInfo member,
+        object target,
+        object? current,
+        IReadOnlyList<object> additions,
+        Type elementType)
+    {
+        try
+        {
+            var currentLength = GetArrayLength(current);
+            var arrayType = current?.GetType() ??
+                            GetMemberType(member) ??
+                            TryMakeArrayType(elementType);
+            if (arrayType is null)
+            {
+                return false;
+            }
+
+            var capacity = currentLength + additions.Count;
+            var replacement = CreateArray(arrayType, capacity);
+            if (replacement is null)
+            {
+                return false;
+            }
+
+            for (var index = 0; index < currentLength; index++)
+            {
+                SetArrayValue(replacement, index, GetArrayValue(current!, index));
+            }
+            for (var index = 0; index < additions.Count; index++)
+            {
+                SetArrayValue(replacement, currentLength + index, additions[index]);
+            }
+
+            SetMemberValue(member, target, replacement);
+            return true;
+        }
+        catch (Exception exception)
+        {
+            _log.LogWarning($"OFCM catalog array injection failed: {exception.GetBaseException().Message}");
+            return false;
+        }
+    }
+
+    private static Type? TryMakeArrayType(Type elementType)
+    {
+        try
+        {
+            return elementType.MakeArrayType();
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static Type? GetArrayElementType(Type memberType)
+    {
+        if (memberType.IsArray)
+        {
+            return memberType.GetElementType();
+        }
+
+        var itemProperty = memberType.GetProperty(
+            "Item",
+            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+        if (itemProperty is not null)
+        {
+            return itemProperty.PropertyType;
+        }
+
+        return null;
+    }
+
+    private static IEnumerable<object?> EnumerateArrayValues(object? array)
+    {
+        if (array is null)
+        {
+            yield break;
+        }
+
+        var length = GetArrayLength(array);
+        for (var index = 0; index < length; index++)
+        {
+            yield return GetArrayValue(array, index);
+        }
+    }
+
+    private static Type? GetMemberType(MemberInfo member) =>
+        member switch
+        {
+            FieldInfo field => field.FieldType,
+            PropertyInfo property => property.PropertyType,
+            _ => null
+        };
+
+    private static int GetArrayLength(object? array)
+    {
+        if (array is null)
+        {
+            return 0;
+        }
+        if (array is Array managedArray)
+        {
+            return managedArray.Length;
+        }
+
+        var length = array.GetType().GetProperty(
+            "Length",
+            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(array) ??
+                     array.GetType().GetProperty(
+                         "Count",
+                         BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(array);
+        return length is null ? 0 : Convert.ToInt32(length);
+    }
+
+    private static object? GetArrayValue(object array, int index)
+    {
+        if (array is Array managedArray)
+        {
+            return managedArray.GetValue(index);
+        }
+
+        var item = array.GetType().GetProperty(
+            "Item",
+            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+        return item?.GetValue(array, new object[] { index });
+    }
+
+    private static object? CreateArray(Type arrayType, int length)
+    {
+        if (arrayType.IsArray)
+        {
+            return Array.CreateInstance(arrayType.GetElementType()!, length);
+        }
+
+        var ctor = arrayType.GetConstructor(
+            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance,
+            binder: null,
+            types: new[] { typeof(int) },
+            modifiers: null);
+        return ctor?.Invoke(new object[] { length });
+    }
+
+    private static void SetArrayValue(object array, int index, object? value)
+    {
+        if (array is Array managedArray)
+        {
+            managedArray.SetValue(value, index);
+            return;
+        }
+
+        var item = array.GetType().GetProperty(
+            "Item",
+            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+        if (item is not null && item.CanWrite)
+        {
+            item.SetValue(array, value, new object[] { index });
+            return;
+        }
+
+        var setter = array.GetType().GetMethod(
+            "Set",
+            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance,
+            binder: null,
+            types: new[] { typeof(int), item?.PropertyType ?? typeof(object) },
+            modifiers: null);
+        setter?.Invoke(array, new[] { index, value });
+    }
+
+    private static void AddMapAlias(
+        IDictionary<string, MapContentDefinition> aliases,
+        string? alias,
+        MapContentDefinition map)
+    {
+        if (!string.IsNullOrWhiteSpace(alias))
+        {
+            aliases.TryAdd(alias.Trim(), map);
+        }
+    }
+
+    private static MemberInfo? FindInstanceMember(Type type, string name)
+    {
+        var field = type.GetField(
+            name,
+            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+        if (field is not null)
+        {
+            return field;
+        }
+
+        var property = type.GetProperty(
+            name,
+            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+        return property;
+    }
+
+    private static object? GetStaticMember(Type type, string name)
+    {
+        var field = type.GetField(
+            name,
+            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+        if (field is not null)
+        {
+            return field.GetValue(null);
+        }
+
+        var property = type.GetProperty(
+            name,
+            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+        return property?.GetValue(null);
+    }
+
+    private static MemberInfo? FindStaticMember(Type type, string name)
+    {
+        var field = type.GetField(
+            name,
+            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+        if (field is not null)
+        {
+            return field;
+        }
+
+        var property = type.GetProperty(
+            name,
+            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+        return property;
+    }
+
+    private static object? GetMemberValue(MemberInfo member, object? target) =>
+        member switch
+        {
+            FieldInfo field => field.GetValue(target),
+            PropertyInfo property => property.GetValue(target),
+            _ => null
+        };
+
+    private static void SetMemberValue(MemberInfo member, object? target, object? value)
+    {
+        switch (member)
+        {
+            case FieldInfo field:
+                field.SetValue(target, value);
+                break;
+            case PropertyInfo property:
+                if (property.CanWrite)
+                {
+                    property.SetValue(target, value);
+                }
+                break;
+        }
     }
 
     public bool PreloadAll()

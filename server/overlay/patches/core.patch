@@ -685,6 +685,16 @@ index fd9826a..7084ce9 100644
  }
  
  // hTravel 处理 1/14 切图，返回 [dob(205), 护网快照(800), 玩家档案(307), null]。
+@@ -1062,7 +1064,7 @@
+ 	activated := false
+ 	scheduled := false
+ 	if hasPos {
+ 		const waterReachM = 15.0
+-		nearWater, hasData := waterWithin(locNow, px, pz, waterReachM)
++		nearWater, hasData := srv.waterWithinForOfcm(ctx.Sess.pushCtx(), ctx.Sess.Userid, locNow, px, pz, waterReachM)
+ 		ctx.Log.Info("抛竿水体诊断", "loc", locNow, "x", px, "z", pz, "hasData", hasData, "near", nearWater)
+ 		if hasData && !nearWater {
+ 			ctx.Log.Info("距水体过远，本杆不派鱼", "loc", locNow, "x", px, "z", pz, "reach", waterReachM)
 diff --git a/internal/gameserver/items.go b/internal/gameserver/items.go
 index e7ccf24..53642f4 100644
 --- a/internal/gameserver/items.go

@@ -32,6 +32,8 @@ public sealed class OfcmBepInExPlugin : BasePlugin
     private Harmony? _tokenCaptureHarmony;
     private Harmony? _catalogCaptureHarmony;
     private Harmony? _assetOverrideHarmony;
+    private Harmony? _mapCompatibilityHarmony;
+    private Harmony? _fishCatalogHarmony;
     private Harmony? _startupRegionHarmony;
     private bool _probeGameApi;
     private DateTime _nextGeneralProbeUtc = DateTime.MinValue;
@@ -258,6 +260,8 @@ public sealed class OfcmBepInExPlugin : BasePlugin
             InstallTokenCapture();
             InstallCatalogCapture();
             InstallAssetOverride();
+            InstallMapCompatibility();
+            InstallFishCatalog();
             Log.LogInfo($"OFCM API {OfcmApi.CurrentVersion}, game {gameVersion.Value}.");
             Log.LogInfo($"Load order ({result.LoadedMods.Count}): {string.Join(", ", result.LoadOrder)}");
             var contentManifest = _host.CreateContentManifest();
@@ -334,6 +338,12 @@ public sealed class OfcmBepInExPlugin : BasePlugin
         _assetOverrideHarmony?.UnpatchSelf();
         _assetOverrideHarmony = null;
         OfcmAssetOverridePatch.Service = null;
+        _mapCompatibilityHarmony?.UnpatchSelf();
+        _mapCompatibilityHarmony = null;
+        OfcmMapCompatibilityPatch.Service = null;
+        _fishCatalogHarmony?.UnpatchSelf();
+        _fishCatalogHarmony = null;
+        OfcmFishCatalogPatch.Service = null;
         _startupRegionHarmony?.UnpatchSelf();
         _startupRegionHarmony = null;
         if (_contentRuntime is not null)
@@ -499,30 +509,68 @@ public sealed class OfcmBepInExPlugin : BasePlugin
         try
         {
             var assetLoaderType = FindLoadedType("pgohfpicjjd");
-            var method = assetLoaderType?.GetMethods(
-                    System.Reflection.BindingFlags.Public |
-                    System.Reflection.BindingFlags.NonPublic |
-                    System.Reflection.BindingFlags.Static)
-                .FirstOrDefault(candidate =>
-                    candidate.Name == "lcoiijaoppd" &&
-                    candidate.IsGenericMethodDefinition &&
-                    candidate.GetParameters().Length == 2 &&
-                    candidate.GetParameters()[0].ParameterType == typeof(string) &&
-                    candidate.GetParameters()[1].ParameterType == typeof(string));
-            if (method is null)
+            if (assetLoaderType is null)
             {
-                Log.LogWarning("OFCM asset override: pgohfpicjjd.lcoiijaoppd<T> not found.");
+                Log.LogWarning("OFCM asset override: pgohfpicjjd type not found.");
                 return;
             }
 
             OfcmAssetOverridePatch.Service = _assetService;
             _assetOverrideHarmony = new Harmony("community.ofcm.assets");
-            var postfix = new HarmonyMethod(
-                typeof(OfcmAssetOverridePatch).GetMethod(
-                    nameof(OfcmAssetOverridePatch.Postfix),
-                    System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!);
-            _assetOverrideHarmony.Patch(method, postfix: postfix);
-            Log.LogInfo($"OFCM asset override installed: {method.DeclaringType?.FullName}.{method.Name}<T>.");
+            var patched = 0;
+            patched += PatchAssetMethod(
+                assetLoaderType,
+                "lcoiijaoppd",
+                generic: true,
+                parameterCount: 2,
+                nameof(OfcmAssetOverridePatch.SyncPostfix),
+                prefix: false);
+            patched += PatchAssetMethod(
+                assetLoaderType,
+                "gccllnckgck",
+                generic: true,
+                parameterCount: 2,
+                nameof(OfcmAssetOverridePatch.AsyncByIdPrefix),
+                prefix: true);
+            patched += PatchAssetMethod(
+                assetLoaderType,
+                "jjflnmdjdeh",
+                generic: true,
+                parameterCount: 3,
+                nameof(OfcmAssetOverridePatch.AsyncByBundlePrefix),
+                prefix: true);
+            patched += PatchAssetMethod(
+                assetLoaderType,
+                "nnpnjehminp",
+                generic: true,
+                parameterCount: 2,
+                nameof(OfcmAssetOverridePatch.AsyncByMetaPrefix),
+                prefix: true);
+            patched += PatchAssetMethod(
+                assetLoaderType,
+                "nnpnjehminp",
+                generic: false,
+                parameterCount: 2,
+                nameof(OfcmAssetOverridePatch.AsyncByMetaNonGenericPrefix),
+                prefix: true);
+            var resourcesType = FindLoadedType("Resources", "UnityEngine.CoreModule");
+            if (resourcesType is not null)
+            {
+                patched += PatchAssetMethod(
+                    resourcesType,
+                    "Load",
+                    generic: true,
+                    parameterCount: 1,
+                    nameof(OfcmAssetOverridePatch.ResourcesLoadPrefix),
+                    prefix: true);
+            }
+
+            if (patched == 0)
+            {
+                throw new InvalidOperationException("no known asset loading methods were found.");
+            }
+
+            Log.LogInfo($"OFCM asset override installed: {patched} loader method(s).");
         }
         catch (Exception exception)
         {
@@ -532,6 +580,211 @@ public sealed class OfcmBepInExPlugin : BasePlugin
             Log.LogWarning($"OFCM asset override installation failed: {exception.Message}");
         }
     }
+
+    private int PatchAssetMethod(
+        Type assetLoaderType,
+        string methodName,
+        bool generic,
+        int parameterCount,
+        string patchMethodName,
+        bool prefix)
+    {
+        var target = FindStaticMethod(assetLoaderType, methodName, generic, parameterCount);
+        if (target is null)
+        {
+            Log.LogWarning($"OFCM asset override: {assetLoaderType.Name}.{methodName} was not found.");
+            return 0;
+        }
+
+        var patchMethod = typeof(OfcmAssetOverridePatch).GetMethod(
+            patchMethodName,
+            System.Reflection.BindingFlags.Static |
+            System.Reflection.BindingFlags.NonPublic);
+        if (patchMethod is null)
+        {
+            throw new MissingMethodException(typeof(OfcmAssetOverridePatch).FullName, patchMethodName);
+        }
+
+        try
+        {
+            var harmonyMethod = new HarmonyMethod(patchMethod);
+            if (prefix)
+            {
+                _assetOverrideHarmony!.Patch(target, prefix: harmonyMethod);
+            }
+            else
+            {
+                _assetOverrideHarmony!.Patch(target, postfix: harmonyMethod);
+            }
+        }
+        catch (Exception exception)
+        {
+            Log.LogWarning(
+                $"OFCM asset override: {assetLoaderType.Name}.{methodName} patch failed: " +
+                exception.GetBaseException().Message);
+            return 0;
+        }
+
+        Log.LogInfo(
+            $"OFCM asset {(prefix ? "async prefix" : "sync postfix")} installed: " +
+            $"{assetLoaderType.Name}.{methodName}{(generic ? "<T>" : string.Empty)}.");
+        return 1;
+    }
+
+    private void InstallMapCompatibility()
+    {
+        if (_assetService is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var sceneType = FindLoadedType("chjdjiohcbo");
+            if (sceneType is null)
+            {
+                Log.LogWarning("OFCM map compatibility: chjdjiohcbo type not found.");
+                return;
+            }
+
+            OfcmMapCompatibilityPatch.Service = _assetService;
+            _mapCompatibilityHarmony = new Harmony("community.ofcm.maps");
+            var patched = 0;
+            patched += PatchMapMethod(
+                sceneType,
+                "hpkjgmkmkdf",
+                nameof(OfcmMapCompatibilityPatch.ValidScenePostfix));
+            patched += PatchMapMethod(
+                sceneType,
+                "aeeldfdmmhb",
+                nameof(OfcmMapCompatibilityPatch.SceneListPostfix));
+            patched += PatchMapMethod(
+                sceneType,
+                "mfmfphahkne",
+                nameof(OfcmMapCompatibilityPatch.NewOceanPostfix));
+            patched += PatchMapMethod(
+                sceneType,
+                "ldnpplipjdh",
+                nameof(OfcmMapCompatibilityPatch.OldOceanPostfix));
+            if (patched == 0)
+            {
+                throw new InvalidOperationException("no known map compatibility methods were found.");
+            }
+
+            Log.LogInfo($"OFCM map compatibility installed: {patched} scene check(s).");
+            try
+            {
+                _assetService.TryInjectMapCatalog();
+            }
+            catch (Exception exception)
+            {
+                Log.LogWarning($"OFCM map catalog injection failed: {exception.GetBaseException().Message}");
+            }
+        }
+        catch (Exception exception)
+        {
+            _mapCompatibilityHarmony?.UnpatchSelf();
+            _mapCompatibilityHarmony = null;
+            OfcmMapCompatibilityPatch.Service = null;
+            Log.LogWarning($"OFCM map compatibility installation failed: {exception.Message}");
+        }
+    }
+
+    private int PatchMapMethod(Type sceneType, string methodName, string patchMethodName)
+    {
+        var target = FindStaticMethod(sceneType, methodName, generic: false, parameterCount: 1);
+        if (target is null)
+        {
+            Log.LogWarning($"OFCM map compatibility: {sceneType.Name}.{methodName} was not found.");
+            return 0;
+        }
+
+        var patchMethod = typeof(OfcmMapCompatibilityPatch).GetMethod(
+            patchMethodName,
+            System.Reflection.BindingFlags.Static |
+            System.Reflection.BindingFlags.NonPublic);
+        if (patchMethod is null)
+        {
+            throw new MissingMethodException(typeof(OfcmMapCompatibilityPatch).FullName, patchMethodName);
+        }
+
+        try
+        {
+            _mapCompatibilityHarmony!.Patch(target, postfix: new HarmonyMethod(patchMethod));
+        }
+        catch (Exception exception)
+        {
+            Log.LogWarning(
+                $"OFCM map compatibility: {sceneType.Name}.{methodName} patch failed: " +
+                exception.GetBaseException().Message);
+            return 0;
+        }
+        Log.LogInfo($"OFCM map compatibility postfix installed: {sceneType.Name}.{methodName}.");
+        return 1;
+    }
+
+    private void InstallFishCatalog()
+    {
+        if (_assetService is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var collectionType = FindLoadedType("FishAssetCollection");
+            var awake = collectionType?.GetMethod(
+                "Awake",
+                System.Reflection.BindingFlags.Public |
+                System.Reflection.BindingFlags.NonPublic |
+                System.Reflection.BindingFlags.Instance,
+                binder: null,
+                types: Type.EmptyTypes,
+                modifiers: null);
+            if (collectionType is null || awake is null)
+            {
+                Log.LogWarning("OFCM fish catalog: FishAssetCollection.Awake() not found.");
+                return;
+            }
+
+            OfcmFishCatalogPatch.Service = _assetService;
+            _fishCatalogHarmony = new Harmony("community.ofcm.fish-catalog");
+            var postfix = typeof(OfcmFishCatalogPatch).GetMethod(
+                nameof(OfcmFishCatalogPatch.AwakePostfix),
+                System.Reflection.BindingFlags.Static |
+                System.Reflection.BindingFlags.NonPublic);
+            if (postfix is null)
+            {
+                throw new MissingMethodException(
+                    typeof(OfcmFishCatalogPatch).FullName,
+                    nameof(OfcmFishCatalogPatch.AwakePostfix));
+            }
+
+            _fishCatalogHarmony.Patch(awake, postfix: new HarmonyMethod(postfix));
+            Log.LogInfo("OFCM fish catalog injection installed.");
+        }
+        catch (Exception exception)
+        {
+            _fishCatalogHarmony?.UnpatchSelf();
+            _fishCatalogHarmony = null;
+            OfcmFishCatalogPatch.Service = null;
+            Log.LogWarning($"OFCM fish catalog installation failed: {exception.Message}");
+        }
+    }
+
+    private static System.Reflection.MethodInfo? FindStaticMethod(
+        Type type,
+        string name,
+        bool generic,
+        int parameterCount) =>
+        type.GetMethods(
+                System.Reflection.BindingFlags.Public |
+                System.Reflection.BindingFlags.NonPublic |
+                System.Reflection.BindingFlags.Static)
+            .FirstOrDefault(candidate =>
+                candidate.Name == name &&
+                candidate.IsGenericMethodDefinition == generic &&
+                candidate.GetParameters().Length == parameterCount);
 
     private void InstallStartupRegionArgument(string region)
     {
@@ -628,6 +881,15 @@ public sealed class OfcmBepInExPlugin : BasePlugin
         _rpcEventBridge?.DrainMainThread();
         _nativePanelService?.DrainMainThread();
         _ofcmUiService?.DrainMainThread();
+        try
+        {
+            _assetService?.TryInjectFishCatalog();
+            _assetService?.TryInjectMapCatalog();
+        }
+        catch (Exception exception)
+        {
+            Log.LogWarning($"OFCM catalog maintenance failed: {exception.GetBaseException().Message}");
+        }
         _host?.Tick();
         if (_probeGameApi)
         {

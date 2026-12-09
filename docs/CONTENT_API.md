@@ -45,6 +45,9 @@
       "assetBundleFile": "assets/lake.bundle",
       "sceneAssetPath": "Assets/OFCM/Lake.unity",
       "serverLocationKey": "community_example_lake",
+      "properties": {
+        "oceanRenderer": "crest"
+      },
       "data": {
         "spawn": {
           "position": [0.0, 1.2, 0.0],
@@ -57,6 +60,9 @@
             "position": [12.5, 1.0, -8.25],
             "interaction": "community.example.lake.shop"
           }
+        ],
+        "waterRects": [
+          { "x": 0.0, "z": 0.0, "sx": 240.0, "sz": 180.0 }
         ]
       }
     }
@@ -65,6 +71,14 @@
 ```
 
 `data` 是稳定信封，不等于 OFCM 已实现所有玩法。碰撞、鱼群、交互组件和碰撞体仍由 Mod 或服务端解释器实现。
+
+地图声明 `assetBundleFile` 后，场景白名单、场景列表和场景加载都会识别该地图。
+声明 `properties.oceanRenderer` 可选择 `crest`、`crest-old` 或 `none`，避免
+自定义地图套用错误的海洋渲染器。
+
+`data.waterRects`（也接受 `waterBounds`）是服务端抛竿水体距离判定的地图级
+数据，矩形字段为世界坐标 `x`、`z` 和尺寸 `sx`、`sz`。该数据按玩家绑定的
+内容包解析；没有 OFCM 水体数据时继续使用原版静态水体表。
 
 ## 鱼类与地图名册
 
@@ -126,8 +140,9 @@ Bundle 必须带有完整性属性：
 运行时加载前会重新计算 SHA-256，检查 Unity 版本、依赖顺序和 PPtr；默认拒绝 MonoBehaviour。使用 `client/tools/bundle/ofcm_bundle.py` 检查和生成元数据。
 
 地图声明了 `assetBundleFile` 和 `sceneAssetPath` 时，场景从已加载的 Bundle
-运行，不再要求写入 `globalgamemanagers`。`assetKind: "FishModel"` 可把原游戏
-资源请求重定向到 OFCM Bundle：
+运行，不再要求写入 `globalgamemanagers`。同步加载、异步加载和
+`Resources.Load<T>` 的原游戏资源请求都可以重定向到 OFCM Bundle。
+`assetKind: "FishModel"` 可替换鱼类家族模型：
 
 ```json
 {
@@ -138,6 +153,25 @@ Bundle 必须带有完整性属性：
   "assetPath": "mahi_mahi",
   "sourceBundle": "fishes",
   "sourceAssetId": "mahi_mahi",
+  "properties": {
+    "sha256": "<64-char lowercase SHA-256>",
+    "unityVersion": "2022.3.62f3"
+  }
+}
+```
+
+纸地图和小地图纹理使用 `assetKind: "MapThumbnail"`。`sourceAssetId` 应填写
+原游戏请求的 `PaperMapAsset`/`MapAsset` ID，例如地图场景键：
+
+```json
+{
+  "id": "community.thai.asset.map.thumbnail",
+  "kind": "asset",
+  "assetKind": "MapThumbnail",
+  "bundleFile": "assets/maps.bundle",
+  "assetPath": "level_local_thailand",
+  "sourceBundle": "maps",
+  "sourceAssetId": "level_local_thailand",
   "properties": {
     "sha256": "<64-char lowercase SHA-256>",
     "unityVersion": "2022.3.62f3"

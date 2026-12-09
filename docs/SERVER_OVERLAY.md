@@ -67,7 +67,7 @@ go test -count=1 ./...
 - `config.example.yaml` 和 `internal/config` 增加 OFCM 配置。
 - gateway 构建 OFCM handler、realtime admission、RPC forwarder 和 SSE 事件转发。
 - tunnel 增加 sidecar/RPC 元数据和事件通道。
-- gameserver 增加玩家级内容解析、物品、商店、地图和动作执行接入点。
+- gameserver 增加玩家级内容解析、物品、商店、地图、水体边界和动作执行接入点。
 - store/admin 增加 `ofcm_` 迁移、内容、绑定和 Web Manager。
 - 独立模块位于 `files/internal/ofcm*`、`files/cmd/ofcm-*`。
 
