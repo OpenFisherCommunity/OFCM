@@ -574,10 +574,12 @@ public sealed class OfcmBepInExPlugin : BasePlugin
         }
         catch (Exception exception)
         {
-            _assetOverrideHarmony?.UnpatchSelf();
+            SafeUnpatch(_assetOverrideHarmony, "asset override");
             _assetOverrideHarmony = null;
             OfcmAssetOverridePatch.Service = null;
-            Log.LogWarning($"OFCM asset override installation failed: {exception.Message}");
+            Log.LogWarning(
+                $"OFCM asset override unavailable; continuing with game-provided assets: " +
+                exception.GetBaseException().Message);
         }
     }
 
@@ -662,10 +664,6 @@ public sealed class OfcmBepInExPlugin : BasePlugin
                 sceneType,
                 "mfmfphahkne",
                 nameof(OfcmMapCompatibilityPatch.NewOceanPostfix));
-            patched += PatchMapMethod(
-                sceneType,
-                "ldnpplipjdh",
-                nameof(OfcmMapCompatibilityPatch.OldOceanPostfix));
             if (patched == 0)
             {
                 throw new InvalidOperationException("no known map compatibility methods were found.");
@@ -683,7 +681,7 @@ public sealed class OfcmBepInExPlugin : BasePlugin
         }
         catch (Exception exception)
         {
-            _mapCompatibilityHarmony?.UnpatchSelf();
+            SafeUnpatch(_mapCompatibilityHarmony, "map compatibility");
             _mapCompatibilityHarmony = null;
             OfcmMapCompatibilityPatch.Service = null;
             Log.LogWarning($"OFCM map compatibility installation failed: {exception.Message}");
@@ -765,10 +763,30 @@ public sealed class OfcmBepInExPlugin : BasePlugin
         }
         catch (Exception exception)
         {
-            _fishCatalogHarmony?.UnpatchSelf();
+            SafeUnpatch(_fishCatalogHarmony, "fish catalog");
             _fishCatalogHarmony = null;
             OfcmFishCatalogPatch.Service = null;
             Log.LogWarning($"OFCM fish catalog installation failed: {exception.Message}");
+        }
+    }
+
+    private void SafeUnpatch(Harmony? harmony, string component)
+    {
+        if (harmony is null)
+        {
+            return;
+        }
+
+        try
+        {
+            harmony.UnpatchSelf();
+        }
+        catch (Exception exception)
+        {
+            // HarmonyX can throw while rolling back a failed generic IL2CPP patch.
+            // Do not let cleanup failure abort the rest of OFCM initialization.
+            Log.LogWarning(
+                $"OFCM {component} unpatch failed: {exception.GetBaseException().Message}");
         }
     }
 

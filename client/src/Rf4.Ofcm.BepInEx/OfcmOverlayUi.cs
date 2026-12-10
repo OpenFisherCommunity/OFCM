@@ -589,8 +589,10 @@ public sealed class OfcmOverlayUi : MonoBehaviour
         {
             return;
         }
-        _previousCursorVisible = Cursor.visible;
+        // RF4 4.0.25034 interop exposes Cursor.visible as setter-only.
+        // A free cursor is the closest observable approximation of visibility.
         _previousCursorLockMode = Cursor.lockState;
+        _previousCursorVisible = _previousCursorLockMode == CursorLockMode.None;
         Cursor.visible = true;
         Cursor.lockState = CursorLockMode.None;
         _cursorOwned = true;

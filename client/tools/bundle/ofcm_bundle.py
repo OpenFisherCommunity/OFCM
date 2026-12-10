@@ -260,8 +260,17 @@ def validate_mesh(data: Any, path_id: int) -> str | None:
 
 def validate_report(report: dict[str, Any], allow_monobehaviour: bool) -> list[str]:
     errors: list[str] = []
-    if report["read_errors"]:
-        errors.extend("read error: " + item for item in report["read_errors"][:20])
+    read_errors = report["read_errors"]
+    if allow_monobehaviour:
+        # Stripped IL2CPP scene bundles intentionally omit the managed type tree.
+        # Unity resolves those fields from the game's global metadata at runtime,
+        # so read failures scoped to MonoBehaviour bodies are not structural errors.
+        read_errors = [
+            item for item in read_errors
+            if not item.startswith("MonoBehaviour:")
+        ]
+    if read_errors:
+        errors.extend("read error: " + item for item in read_errors[:20])
     if report["mesh_issues"]:
         errors.extend(report["mesh_issues"][:20])
     if report["pptr_issues"]:
@@ -277,13 +286,13 @@ def validate_report(report: dict[str, Any], allow_monobehaviour: bool) -> list[s
 
     asset_bundle_names: list[str] = []
     for bundle in report["asset_bundles"]:
-        if bundle["path_id"] != 1:
-            errors.append(f"AssetBundle path_id must be 1, got {bundle['path_id']}")
+        if bundle["path_id"] <= 0:
+            errors.append(f"AssetBundle path_id must be positive, got {bundle['path_id']}")
         if not bundle["name"]:
             errors.append("AssetBundle m_Name is empty")
-        if not bundle["asset_bundle_name"]:
-            errors.append("m_AssetBundleName is empty")
-        else:
+        # Unity-built bundles commonly leave m_AssetBundleName empty, including
+        # streamed-scene bundles where the AssetBundle object uses path_id 2.
+        if bundle["asset_bundle_name"]:
             asset_bundle_names.append(str(bundle["asset_bundle_name"]))
         if not bundle["container"]:
             errors.append(f"bundle {bundle['name']} has no container entries")
@@ -292,7 +301,7 @@ def validate_report(report: dict[str, Any], allow_monobehaviour: bool) -> list[s
         )
         if duplicate_container:
             errors.append(f"bundle {bundle['name']} has duplicate container paths: {duplicate_container[:5]}")
-        if bundle["asset_bundle_name"] in bundle["native_dependencies"]:
+        if bundle["asset_bundle_name"] and bundle["asset_bundle_name"] in bundle["native_dependencies"]:
             errors.append(f"bundle {bundle['name']} depends on itself")
 
     duplicate_asset_bundle_names = sorted(

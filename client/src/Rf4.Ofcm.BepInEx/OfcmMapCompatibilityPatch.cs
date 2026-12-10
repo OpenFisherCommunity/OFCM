@@ -36,16 +36,4 @@ internal static class OfcmMapCompatibilityPatch
         __result = renderer.Equals("crest", StringComparison.OrdinalIgnoreCase);
     }
 
-    [HarmonyPostfix]
-    internal static void OldOceanPostfix(string __0, ref bool __result)
-    {
-        var renderer = Service?.GetMapOceanRenderer(__0);
-        if (string.IsNullOrWhiteSpace(renderer))
-        {
-            return;
-        }
-
-        __result = renderer.Equals("crest-old", StringComparison.OrdinalIgnoreCase) ||
-                   renderer.Equals("old", StringComparison.OrdinalIgnoreCase);
-    }
 }

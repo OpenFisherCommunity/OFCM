@@ -50,11 +50,20 @@ class OfcmBundleTests(unittest.TestCase):
     def test_validate_accepts_expected_shape(self) -> None:
         self.assertEqual([], ofcm_bundle.validate_report(base_report(), False))
 
-    def test_validate_rejects_wrong_asset_bundle_path_id(self) -> None:
+    def test_validate_rejects_nonpositive_asset_bundle_path_id(self) -> None:
         report = base_report()
-        report["asset_bundles"][0]["path_id"] = 2
+        report["asset_bundles"][0]["path_id"] = 0
         errors = ofcm_bundle.validate_report(report, False)
-        self.assertTrue(any("path_id must be 1" in error for error in errors))
+        self.assertTrue(any("path_id must be positive" in error for error in errors))
+
+    def test_validate_accepts_unity_built_scene_metadata(self) -> None:
+        report = base_report()
+        bundle = report["asset_bundles"][0]
+        bundle["path_id"] = 2
+        bundle["asset_bundle_name"] = ""
+        bundle["is_streamed_scene"] = True
+        bundle["container"] = ["Assets/Scenes/Main.unity"]
+        self.assertEqual([], ofcm_bundle.validate_report(report, False))
 
     def test_validate_rejects_missing_unity_version(self) -> None:
         report = base_report()
@@ -68,6 +77,19 @@ class OfcmBundleTests(unittest.TestCase):
         errors = ofcm_bundle.validate_report(report, False)
         self.assertTrue(any("MonoBehaviour" in error for error in errors))
         self.assertEqual([], ofcm_bundle.validate_report(report, True))
+
+    def test_validate_ignores_monobehaviour_read_errors_when_allowed(self) -> None:
+        report = base_report()
+        report["types"]["MonoBehaviour"] = 1
+        report["read_errors"] = ["MonoBehaviour:42: expected 64 bytes, read 32"]
+        self.assertTrue(ofcm_bundle.validate_report(report, False))
+        self.assertEqual([], ofcm_bundle.validate_report(report, True))
+
+    def test_validate_still_rejects_other_read_errors_when_monobehaviour_allowed(self) -> None:
+        report = base_report()
+        report["read_errors"] = ["Mesh:42: malformed index buffer"]
+        errors = ofcm_bundle.validate_report(report, True)
+        self.assertTrue(any("malformed index buffer" in error for error in errors))
 
     def test_manifest_contains_integrity_metadata(self) -> None:
         manifest = ofcm_bundle.make_manifest(

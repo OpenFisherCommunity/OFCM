@@ -213,11 +213,16 @@ internal sealed class BepInExAssetService : IAssetService
         {
             return false;
         }
-        if (!TryGetBundle(map.Id, out _))
+        if (!TryGetBundle(map.Id, out var bundle) || bundle is null)
         {
             _log.LogWarning($"OFCM map bundle unavailable: {map.Id} -> {map.AssetBundleFile}");
             return false;
         }
+
+        var streamedScenePaths = ReadScenePaths(bundle);
+        _log.LogInfo(
+            $"OFCM scene paths for {map.Id}: " +
+            (streamedScenePaths.Count == 0 ? "<empty>" : string.Join(", ", streamedScenePaths)));
 
         var sceneManager = FindType("UnityEngine.SceneManagement.SceneManager");
         if (sceneManager is null)
@@ -225,7 +230,12 @@ internal sealed class BepInExAssetService : IAssetService
             return false;
         }
 
-        var candidates = new[] { map.SceneAssetPath, map.SceneName }
+        // Unity usually registers streamed-bundle scenes by their short scene
+        // name. The full asset path is a useful fallback, but trying it first
+        // causes SceneManager to log a build-settings error even when the
+        // bundle is valid.
+        var candidates = streamedScenePaths
+            .Concat(new[] { map.SceneAssetPath, map.SceneName })
             .Where(value => !string.IsNullOrWhiteSpace(value))
             .Cast<string>()
             .Distinct(StringComparer.Ordinal)
@@ -234,19 +244,6 @@ internal sealed class BepInExAssetService : IAssetService
         {
             try
             {
-                var load = sceneManager.GetMethod(
-                    "LoadScene",
-                    BindingFlags.Public | BindingFlags.Static,
-                    binder: null,
-                    types: new[] { typeof(string) },
-                    modifiers: null);
-                if (load is not null)
-                {
-                    load.Invoke(null, new object[] { candidate });
-                    _log.LogInfo($"Loaded OFCM scene from bundle: {map.Id} -> {candidate}");
-                    return true;
-                }
-
                 var loadAsync = sceneManager.GetMethod(
                     "LoadSceneAsync",
                     BindingFlags.Public | BindingFlags.Static,
@@ -255,9 +252,13 @@ internal sealed class BepInExAssetService : IAssetService
                     modifiers: null);
                 if (loadAsync is not null)
                 {
-                    loadAsync.Invoke(null, new object[] { candidate });
-                    _log.LogInfo($"Loading OFCM scene from bundle: {map.Id} -> {candidate}");
-                    return true;
+                    var operation = loadAsync.Invoke(null, new object[] { candidate });
+                    if (operation is not null)
+                    {
+                        _log.LogInfo($"Loading OFCM scene from bundle: {map.Id} -> {candidate}");
+                        return true;
+                    }
+                    _log.LogWarning($"OFCM scene async load returned null: {map.Id} -> {candidate}");
                 }
             }
             catch (Exception exception)
@@ -268,6 +269,44 @@ internal sealed class BepInExAssetService : IAssetService
             }
         }
         return false;
+    }
+
+    private static IReadOnlyList<string> ReadScenePaths(object bundle)
+    {
+        try
+        {
+            var method = bundle.GetType().GetMethod(
+                "GetAllScenePaths",
+                BindingFlags.Public | BindingFlags.Instance,
+                binder: null,
+                types: Type.EmptyTypes,
+                modifiers: null);
+            var value = method?.Invoke(bundle, null);
+            if (value is null)
+            {
+                return Array.Empty<string>();
+            }
+            if (value is string text)
+            {
+                return new[] { text };
+            }
+            if (value is System.Collections.IEnumerable enumerable)
+            {
+                return enumerable.Cast<object?>()
+                    .Select(item => item?.ToString())
+                    .Where(item => !string.IsNullOrWhiteSpace(item))
+                    .Cast<string>()
+                    .Distinct(StringComparer.Ordinal)
+                    .ToList();
+            }
+            return new[] { value.ToString() ?? string.Empty }
+                .Where(item => !string.IsNullOrWhiteSpace(item))
+                .ToArray();
+        }
+        catch
+        {
+            return Array.Empty<string>();
+        }
     }
 
     public bool TryInjectFishCatalog()
