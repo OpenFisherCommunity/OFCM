@@ -29,6 +29,11 @@ const (
 	MaxClientIDLen  = 128
 	MaxMods         = 256
 	MaxCapabilities = 64
+
+	// Map data can contain dense water masks and points of interest. Keep a
+	// larger, still bounded payload for maps while ordinary content remains small.
+	maxContentDataBytes    = 64 * 1024
+	maxMapContentDataBytes = 1024 * 1024
 )
 
 // Mod 描述客户端加载的一个 Mod。ContentHash 可为空；总内容哈希仍必须提交。
@@ -455,7 +460,11 @@ func normalizeContent(values []ContentDefinition) ([]ContentDefinition, error) {
 		if len(value.Properties) > 128 {
 			return nil, fmt.Errorf("too_many_content_properties")
 		}
-		data, err := normalizeObjectJSON(value.Data, 65536)
+		dataLimit := maxContentDataBytes
+		if strings.EqualFold(kind, "map") {
+			dataLimit = maxMapContentDataBytes
+		}
+		data, err := normalizeObjectJSON(value.Data, dataLimit)
 		if err != nil {
 			return nil, fmt.Errorf("invalid_content_data:%s", id)
 		}
