@@ -25,7 +25,7 @@ func TestOfcmFishRosterAndDefinitionsArePlayerScoped(t *testing.T) {
 	}
 
 	contentHash := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	mods, _ := json.Marshal([]map[string]string{{"id": "community.thai", "version": "1.0.0"}})
+	mods, _ := json.Marshal([]map[string]string{{"id": "community.example", "version": "1.0.0"}})
 	now := float64(time.Now().Unix())
 	if _, err := db.SQL.ExecContext(ctx, `
 		INSERT INTO gw_ofcm_binding(
@@ -38,15 +38,15 @@ func TestOfcmFishRosterAndDefinitionsArePlayerScoped(t *testing.T) {
 
 	definitions := []OfcmContentDefinition{
 		{
-			ContentHash: contentHash, ContentID: "community.thai.map", ModID: "community.thai",
-			Kind: "map", DisplayName: "Thailand Sea",
-			PropertiesJSON: `{"serverLocationKey":"level_local_thailand"}`,
+			ContentHash: contentHash, ContentID: "community.example.map", ModID: "community.example",
+			Kind: "map", DisplayName: "Example Lake",
+			PropertiesJSON: `{"serverLocationKey":"level_local_example"}`,
 			DataJSON:       `{}`,
 		},
 		{
-			ContentHash: contentHash, ContentID: "community.thai.mahi_mahi", ModID: "community.thai",
+			ContentHash: contentHash, ContentID: "community.example.mahi_mahi", ModID: "community.example",
 			Kind: "fish", DisplayName: "Mahi Mahi",
-			PropertiesJSON: `{"fishKey":"mahi_mahi","mapKeys":"level_local_thailand","weight":"12"}`,
+			PropertiesJSON: `{"fishKey":"mahi_mahi","mapKeys":"level_local_example","weight":"12"}`,
 			DataJSON: `{"fishKey":"mahi_mahi","minWeightG":1000,"maxWeightG":200000,
 			  "trophyWeightG":140000,"trophyLineG":140000,"superTrophyLineG":200000,
 			  "rarity":2,"lengthK":0.036,"lengthP":0.34}`,
@@ -56,7 +56,7 @@ func TestOfcmFishRosterAndDefinitionsArePlayerScoped(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	roster, err := db.LocRosterForOfcm(ctx, 1000001, "level_local_thailand")
+	roster, err := db.LocRosterForOfcm(ctx, 1000001, "level_local_example")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,10 +71,10 @@ func TestOfcmFishRosterAndDefinitionsArePlayerScoped(t *testing.T) {
 	if fish.TrophyLineG != 140000 || fish.Rarity != 2 || fish.LengthK != 0.036 {
 		t.Fatalf("unexpected fish profile: %+v", fish)
 	}
-	if !db.OfcmMapRosterExists(ctx, 1000001, "level_local_thailand") {
+	if !db.OfcmMapRosterExists(ctx, 1000001, "level_local_example") {
 		t.Fatal("OFCM map roster should resolve for bound player")
 	}
-	if db.OfcmMapRosterExists(ctx, 2000002, "level_local_thailand") {
+	if db.OfcmMapRosterExists(ctx, 2000002, "level_local_example") {
 		t.Fatal("unbound player must not resolve another player's map roster")
 	}
 	if _, found, _ := db.OfcmFishProfile(ctx, 2000002, "mahi_mahi"); found {

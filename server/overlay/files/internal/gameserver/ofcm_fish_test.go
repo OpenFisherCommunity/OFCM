@@ -29,7 +29,7 @@ func TestOfcmFishRosterFeedsNormalRollPipeline(t *testing.T) {
 
 	const userID int64 = 1000001
 	contentHash := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	mods, _ := json.Marshal([]map[string]string{{"id": "community.thai", "version": "1.0.0"}})
+	mods, _ := json.Marshal([]map[string]string{{"id": "community.example", "version": "1.0.0"}})
 	now := float64(time.Now().Unix())
 	if _, err := db.SQL.ExecContext(ctx, `
 		INSERT INTO gw_ofcm_binding(
@@ -41,13 +41,13 @@ func TestOfcmFishRosterFeedsNormalRollPipeline(t *testing.T) {
 	}
 	definitions := []store.OfcmContentDefinition{
 		{
-			ContentHash: contentHash, ContentID: "community.thai.map", ModID: "community.thai",
-			Kind: "map", DisplayName: "Thailand Sea",
-			PropertiesJSON: `{"serverLocationKey":"level_local_thailand"}`,
+			ContentHash: contentHash, ContentID: "community.example.map", ModID: "community.example",
+			Kind: "map", DisplayName: "Example Lake",
+			PropertiesJSON: `{"serverLocationKey":"level_local_example"}`,
 			DataJSON:       `{"fishRoster":[{"fishKey":"mahi_mahi","weight":1}]}`,
 		},
 		{
-			ContentHash: contentHash, ContentID: "community.thai.mahi_mahi", ModID: "community.thai",
+			ContentHash: contentHash, ContentID: "community.example.mahi_mahi", ModID: "community.example",
 			Kind: "fish", DisplayName: "Mahi Mahi",
 			PropertiesJSON: `{"fishKey":"mahi_mahi"}`,
 			DataJSON: `{"fishKey":"mahi_mahi","minWeightG":1000,"maxWeightG":200000,
@@ -63,10 +63,10 @@ func TestOfcmFishRosterFeedsNormalRollPipeline(t *testing.T) {
 	srv.attachDB(db, logging.Discard())
 	cache := newFishingRollCache()
 	c := fishRollContext{uid: userID, cache: cache}
-	if statLoc := srv.cachedResolveStatLoc(ctx, c, "level_local_thailand"); statLoc != "level_local_thailand" {
+	if statLoc := srv.cachedResolveStatLoc(ctx, c, "level_local_example"); statLoc != "level_local_example" {
 		t.Fatalf("OFCM map did not resolve: %q", statLoc)
 	}
-	roster, err := srv.cachedLocRoster(ctx, c, "level_local_thailand")
+	roster, err := srv.cachedLocRoster(ctx, c, "level_local_example")
 	if err != nil || len(roster) != 1 || roster[0].FishKey != "mahi_mahi" {
 		t.Fatalf("roster=%+v err=%v", roster, err)
 	}
@@ -74,7 +74,7 @@ func TestOfcmFishRosterFeedsNormalRollPipeline(t *testing.T) {
 	var rolled *RolledFish
 	for i := 0; i < 32 && rolled == nil; i++ {
 		rolled = srv.rollFishFromDBWithRules(
-			"level_local_thailand",
+			"level_local_example",
 			"",
 			0,
 			neutralFishingSkillBonus(),

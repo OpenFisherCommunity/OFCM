@@ -90,11 +90,11 @@
 {
   "content": [
     {
-      "id": "community.thai.mahi_mahi",
+      "id": "community.example.mahi_mahi",
       "kind": "fish",
       "fishKey": "mahi_mahi",
       "displayName": "鲯鳅",
-      "mapKeys": ["level_local_thailand"],
+      "mapKeys": ["level_local_example"],
       "weight": 12,
       "minWeightG": 1000,
       "maxWeightG": 200000,
@@ -104,7 +104,7 @@
       "rarity": 2,
       "lengthK": 0.036,
       "lengthP": 0.34,
-      "modelAssetIds": ["community.thai.asset.fish.mahi_mahi"],
+      "modelAssetIds": ["community.example.asset.fish.mahi_mahi"],
       "baits": ["pilkerlures_2658"]
     }
   ]
@@ -146,7 +146,7 @@ Bundle 必须带有完整性属性：
 
 ```json
 {
-  "id": "community.thai.asset.fish.mahi_mahi",
+  "id": "community.example.asset.fish.mahi_mahi",
   "kind": "asset",
   "assetKind": "FishModel",
   "bundleFile": "assets/fishes.bundle",
@@ -165,13 +165,13 @@ Bundle 必须带有完整性属性：
 
 ```json
 {
-  "id": "community.thai.asset.map.thumbnail",
+  "id": "community.example.asset.map.thumbnail",
   "kind": "asset",
   "assetKind": "MapThumbnail",
   "bundleFile": "assets/maps.bundle",
-  "assetPath": "level_local_thailand",
+  "assetPath": "level_local_example",
   "sourceBundle": "maps",
-  "sourceAssetId": "level_local_thailand",
+  "sourceAssetId": "level_local_example",
   "properties": {
     "sha256": "<64-char lowercase SHA-256>",
     "unityVersion": "2022.3.62f3"
