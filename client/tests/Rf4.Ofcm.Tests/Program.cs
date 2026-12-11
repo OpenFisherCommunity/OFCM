@@ -372,7 +372,7 @@ static void TypedContentPackLoads()
               "kind": "fish",
               "fishKey": "mahi_mahi",
               "displayName": "Mahi Mahi",
-              "mapKeys": ["level_local_thailand"],
+              "mapKeys": ["level_local_example"],
               "weight": 12,
               "minWeightG": 1000,
               "maxWeightG": 200000,
@@ -412,7 +412,7 @@ static void TypedContentPackLoads()
         AssertEqual(1, host.Content.Maps[0].FishRoster.Count);
         AssertEqual("mahi_mahi", host.Content.Maps[0].FishRoster[0].FishKey);
         AssertEqual("fishes", host.Content.Assets.Single(asset => asset.Kind == AssetContentKind.FishModel).SourceBundle);
-        AssertEqual("level_local_thailand", host.Content.Fish[0].MapKeys.Single());
+        AssertEqual("level_local_example", host.Content.Fish[0].MapKeys.Single());
 
         var manifest = host.CreateContentManifest();
         var manifestAgain = host.CreateContentManifest();
