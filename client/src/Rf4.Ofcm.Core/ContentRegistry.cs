@@ -11,6 +11,12 @@ internal sealed class ContentRegistry : IContentCatalog
     private readonly Dictionary<string, TypedEntry<MapContentDefinition>> _maps = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TypedEntry<AssetContentDefinition>> _assets = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TypedEntry<FishContentDefinition>> _fish = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _itemSystemOwners = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _itemNumericOwners = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _fishKeyOwners = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _mapKeyOwners = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _assetResourceOwners = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _assetOverrideOwners = new(StringComparer.OrdinalIgnoreCase);
 
     public IReadOnlyList<ContentDefinition> All => Snapshot(_entries.Values.Select(entry => entry.Definition));
     public IReadOnlyList<ItemContentDefinition> Items => Snapshot(_items.Values.Select(entry => entry.Definition));
@@ -59,6 +65,11 @@ internal sealed class ContentRegistry : IContentCatalog
 
         lock (_gate)
         {
+            ReserveUnique(_itemSystemOwners, item.SystemId, owner, "item systemId");
+            if (item.NumericId > 0)
+            {
+                ReserveUnique(_itemNumericOwners, item.NumericId.Value.ToString(), owner, "item numericId");
+            }
             AddEntry(owner, new ContentDefinition(
                 owner,
                 item.Id,
@@ -116,6 +127,12 @@ internal sealed class ContentRegistry : IContentCatalog
 
         lock (_gate)
         {
+            ReserveUnique(_mapKeyOwners, map.MapKey, owner, "map key");
+            ReserveUnique(_mapKeyOwners, map.SceneName, owner, "map scene");
+            if (!string.IsNullOrWhiteSpace(map.ServerLocationKey))
+            {
+                ReserveUnique(_mapKeyOwners, map.ServerLocationKey, owner, "map server location");
+            }
             AddEntry(owner, new ContentDefinition(
                 owner,
                 map.Id,
@@ -141,6 +158,19 @@ internal sealed class ContentRegistry : IContentCatalog
 
         lock (_gate)
         {
+            ReserveUnique(
+                _assetResourceOwners,
+                NormalizeResourceKey(asset.BundleFile, asset.AssetPath),
+                owner,
+                "asset resource");
+            if (asset.IsAssetOverride)
+            {
+                ReserveUnique(
+                    _assetOverrideOwners,
+                    NormalizeResourceKey(asset.SourceBundle!, asset.SourceAssetId!),
+                    owner,
+                    "asset override");
+            }
             AddEntry(owner, new ContentDefinition(
                 owner,
                 asset.Id,
@@ -167,6 +197,7 @@ internal sealed class ContentRegistry : IContentCatalog
 
         lock (_gate)
         {
+            ReserveUnique(_fishKeyOwners, fish.FishKey, owner, "fish key");
             AddEntry(owner, new ContentDefinition(
                 owner,
                 fish.Id,
@@ -203,6 +234,52 @@ internal sealed class ContentRegistry : IContentCatalog
             RemoveOwned(_maps, ownerModId);
             RemoveOwned(_assets, ownerModId);
             RemoveOwned(_fish, ownerModId);
+            RemoveOwnedKeys(_itemSystemOwners, ownerModId);
+            RemoveOwnedKeys(_itemNumericOwners, ownerModId);
+            RemoveOwnedKeys(_fishKeyOwners, ownerModId);
+            RemoveOwnedKeys(_mapKeyOwners, ownerModId);
+            RemoveOwnedKeys(_assetResourceOwners, ownerModId);
+            RemoveOwnedKeys(_assetOverrideOwners, ownerModId);
+        }
+    }
+
+    private static void ReserveUnique(
+        IDictionary<string, string> owners,
+        string key,
+        string ownerModId,
+        string kind)
+    {
+        if (string.IsNullOrWhiteSpace(key))
+        {
+            return;
+        }
+
+        if (owners.TryGetValue(key, out var existingOwner))
+        {
+            if (string.Equals(existingOwner, ownerModId, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            throw new InvalidOperationException(
+                $"OFCM {kind} conflict: '{key}' is already owned by '{existingOwner}'.");
+        }
+
+        owners[key] = ownerModId;
+    }
+
+    private static string NormalizeResourceKey(string bundleFile, string assetPath) =>
+        bundleFile.Trim().Replace('\\', '/').TrimStart('/', '.').ToLowerInvariant() + "|" +
+        assetPath.Trim().Replace('\\', '/').TrimStart('/', '.').ToLowerInvariant();
+
+    private static void RemoveOwnedKeys(IDictionary<string, string> owners, string ownerModId)
+    {
+        foreach (var key in owners
+                     .Where(pair => string.Equals(pair.Value, ownerModId, StringComparison.Ordinal))
+                     .Select(pair => pair.Key)
+                     .ToList())
+        {
+            owners.Remove(key);
         }
     }
 

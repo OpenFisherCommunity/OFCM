@@ -13,6 +13,9 @@ var tests = new (string Name, Action Run)[]
     ("typed content pack loads", TypedContentPackLoads),
     ("chat command registration executes", ChatCommandsExecute),
     ("failed content registration rolls back", FailedContentRegistrationRollsBack),
+    ("asset override conflicts are rejected", AssetOverrideConflictsAreRejected),
+    ("map identity conflicts are rejected", MapIdentityConflictsAreRejected),
+    ("item numeric conflicts are rejected", ItemNumericConflictsAreRejected),
     ("game api defaults unavailable", GameApiDefaultsUnavailable),
     ("host exposes injected game api", HostExposesInjectedGameApi),
     ("reflection scene reader reads scene", ReflectionSceneReaderReadsScene),
@@ -198,6 +201,83 @@ static void DataOnlyModLoads()
         AssertEqual("Sample Item", definition!.DisplayName);
         AssertTrue(definition.DataJson.Contains("difficulty", StringComparison.Ordinal));
     });
+}
+
+static void AssetOverrideConflictsAreRejected()
+{
+    var registry = new ContentRegistry();
+    var properties = new Dictionary<string, string>
+    {
+        [AssetBundleMetadata.Sha256Property] = new string('a', 64),
+        [AssetBundleMetadata.UnityVersionProperty] = "2022.3.62f3"
+    };
+    registry.RegisterAsset("community.one", new AssetContentDefinition(
+        "community.one.asset.model",
+        AssetContentKind.FishModel,
+        "one.bundle",
+        "one.prefab",
+        properties,
+        sourceBundle: "fishes",
+        sourceAssetId: "shared_fish"));
+
+    var threw = false;
+    try
+    {
+        registry.RegisterAsset("community.two", new AssetContentDefinition(
+            "community.two.asset.model",
+            AssetContentKind.FishModel,
+            "two.bundle",
+            "two.prefab",
+            properties,
+            sourceBundle: "fishes",
+            sourceAssetId: "shared_fish"));
+    }
+    catch (InvalidOperationException exception)
+    {
+        threw = exception.Message.Contains("asset override conflict", StringComparison.Ordinal);
+    }
+
+    AssertTrue(threw);
+}
+
+static void MapIdentityConflictsAreRejected()
+{
+    var registry = new ContentRegistry();
+    registry.RegisterMap("community.one", new MapContentDefinition(
+        "community.one.map.lake", "shared_lake", "Lake One", "shared_lake"));
+
+    var threw = false;
+    try
+    {
+        registry.RegisterMap("community.two", new MapContentDefinition(
+            "community.two.map.lake", "shared_lake", "Lake Two", "shared_lake"));
+    }
+    catch (InvalidOperationException exception)
+    {
+        threw = exception.Message.Contains("map key conflict", StringComparison.Ordinal);
+    }
+
+    AssertTrue(threw);
+}
+
+static void ItemNumericConflictsAreRejected()
+{
+    var registry = new ContentRegistry();
+    registry.RegisterItem("community.one", new ItemContentDefinition(
+        "community.one.item.one", "system_one", "Item One", 1, numericId: 16434));
+
+    var threw = false;
+    try
+    {
+        registry.RegisterItem("community.two", new ItemContentDefinition(
+            "community.two.item.two", "system_two", "Item Two", 1, numericId: 16434));
+    }
+    catch (InvalidOperationException exception)
+    {
+        threw = exception.Message.Contains("item numericId conflict", StringComparison.Ordinal);
+    }
+
+    AssertTrue(threw);
 }
 
 static void TypedContentPackLoads()
