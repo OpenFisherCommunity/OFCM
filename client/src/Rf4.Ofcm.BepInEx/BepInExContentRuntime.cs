@@ -323,7 +323,30 @@ internal sealed class BepInExContentRuntime : IDisposable
 
     private object CreateItemConfig(ItemContentDefinition item, int numericId, object dictionary)
     {
-        var requestedTypeName = item.ConfigTypeName ?? BaseItemConfigType;
+        var template = item.TemplateSystemId is null
+            ? null
+            : GetCatalogItemConfig(dictionary, item.TemplateSystemId);
+        if (item.TemplateSystemId is not null && template is null)
+        {
+            throw new InvalidOperationException(
+                $"Item template not found: {item.SystemId} -> {item.TemplateSystemId}");
+        }
+
+        var templateTypeName = template is null ? null : GetNativeClassName(template);
+        if (template is not null && string.IsNullOrWhiteSpace(templateTypeName))
+        {
+            throw new InvalidOperationException(
+                $"Unable to read native IL2CPP type for item template: {item.TemplateSystemId}");
+        }
+
+        var requestedTypeName = item.ConfigTypeName;
+        if (string.IsNullOrWhiteSpace(requestedTypeName))
+        {
+            requestedTypeName = templateTypeName is null
+                ? BaseItemConfigType
+                : templateTypeName.Split('.', '+').Last();
+        }
+
         var requestedType = FindType(requestedTypeName);
         if (requestedType is null)
         {
@@ -334,35 +357,20 @@ internal sealed class BepInExContentRuntime : IDisposable
                 $"Item config type not found: {requestedTypeName}" +
                 (suggestion is null ? "." : $". Did you mean {suggestion}?"));
         }
-
-        var template = item.TemplateSystemId is null
-            ? null
-            : GetCatalogItemConfig(dictionary, item.TemplateSystemId);
-        if (item.TemplateSystemId is not null && template is null)
-        {
-            throw new InvalidOperationException(
-                $"Item template not found: {item.SystemId} -> {item.TemplateSystemId}");
-        }
         if (template is null && !string.Equals(requestedTypeName, BaseItemConfigType, StringComparison.Ordinal))
         {
             throw new InvalidOperationException(
                 $"Item with configType={requestedTypeName} requires templateSystemId.");
         }
-        if (template is not null)
+        if (template is not null &&
+            !string.Equals(
+                templateTypeName!.Split('.', '+').Last(),
+                requestedTypeName,
+                StringComparison.Ordinal))
         {
-            var templateNativeType = GetNativeClassName(template);
-            if (string.IsNullOrWhiteSpace(templateNativeType))
-            {
-                throw new InvalidOperationException(
-                    $"Unable to read native IL2CPP type for item template: {item.TemplateSystemId}");
-            }
-            var normalizedNativeType = templateNativeType.Split('.', '+').Last();
-            if (!string.Equals(normalizedNativeType, requestedTypeName, StringComparison.Ordinal))
-            {
-                throw new InvalidOperationException(
-                    $"Item template type mismatch: {item.TemplateSystemId} is {normalizedNativeType}, " +
-                    $"but configType is {requestedTypeName}.");
-            }
+            throw new InvalidOperationException(
+                $"Item template type mismatch: {item.TemplateSystemId} is {templateTypeName}, " +
+                $"but configType is {requestedTypeName}.");
         }
 
         _log.LogInfo(
@@ -388,7 +396,37 @@ internal sealed class BepInExContentRuntime : IDisposable
 
         foreach (var pair in item.ConfigFields)
         {
-            SetMember(config, pair.Key, pair.Value);
+            var memberType = GetMemberType(config, pair.Key);
+            if (memberType is not null && IsComplexArrayType(memberType))
+            {
+                // Templates already contain the correct IL2CPP array/reference
+                // values. A scalar JSON field cannot be assigned to these
+                // wrappers, so keep the template value instead of failing the
+                // entire item catalog.
+                if (string.IsNullOrWhiteSpace(pair.Value))
+                {
+                    _log.LogDebug(
+                        $"OFCM item field kept from template: {item.SystemId}.{pair.Key} " +
+                        $"({memberType.FullName}).");
+                    continue;
+                }
+
+                _log.LogWarning(
+                    $"OFCM item field skipped (complex type): {item.SystemId}.{pair.Key} " +
+                    $"({memberType.FullName}).");
+                continue;
+            }
+
+            try
+            {
+                SetMember(config, pair.Key, pair.Value);
+            }
+            catch (Exception exception)
+            {
+                _log.LogWarning(
+                    $"OFCM item field skipped: {item.SystemId}.{pair.Key}: " +
+                    exception.GetBaseException().Message);
+            }
         }
 
         return config;
@@ -783,6 +821,10 @@ internal sealed class BepInExContentRuntime : IDisposable
             property.SetValue(instance, ConvertValue(value, property.PropertyType));
         }
     }
+
+    private static bool IsComplexArrayType(Type type) =>
+        type.IsArray ||
+        type.FullName?.Contains("Il2CppReferenceArray", StringComparison.Ordinal) == true;
 
     private static Type? GetMemberType(object instance, string name) =>
         FindField(instance.GetType(), name)?.FieldType ??
