@@ -201,10 +201,47 @@ public static class ManifestLoader
             }
         }
 
+        var managedScenes = new List<NativeManagedScene>();
+        if (native.TryGetProperty("managedScenes", out var managedArray) && managedArray.ValueKind != JsonValueKind.Null)
+        {
+            if (managedArray.ValueKind != JsonValueKind.Array)
+            {
+                throw new ManifestException("'client.native.managedScenes' must be an array.");
+            }
+            foreach (var item in managedArray.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object)
+                {
+                    throw new ManifestException("Each client.native.managedScenes entry must be an object.");
+                }
+                managedScenes.Add(new NativeManagedScene
+                {
+                    SceneName = OptionalString(item, "sceneName") ?? string.Empty,
+                    SceneAssetPath = OptionalString(item, "sceneAssetPath") ?? string.Empty,
+                    Source = OptionalString(item, "source") ?? string.Empty
+                });
+            }
+        }
+
+        NativeBaselineManifest? baseline = null;
+        if (native.TryGetProperty("baseline", out var baselineElement) && baselineElement.ValueKind != JsonValueKind.Null)
+        {
+            if (baselineElement.ValueKind != JsonValueKind.Object)
+            {
+                throw new ManifestException("'client.native.baseline' must be an object.");
+            }
+            baseline = new NativeBaselineManifest
+            {
+                GlobalGameManagersSha256 = OptionalString(baselineElement, "globalgamemanagersSha256")
+            };
+        }
+
         return new NativeClientManifest
         {
             Files = files,
             BuildScenes = buildScenes,
+            ManagedScenes = managedScenes,
+            Baseline = baseline,
             Region = OptionalString(native, "region")
         };
     }
@@ -446,7 +483,7 @@ public static class ManifestLoader
             return;
         }
 
-        if (native.Files.Count == 0 && native.BuildScenes.Count == 0)
+        if (native.Files.Count == 0 && native.BuildScenes.Count == 0 && native.ManagedScenes.Count == 0)
         {
             throw new ManifestException("client.native must declare at least one file or build scene.");
         }
@@ -524,6 +561,51 @@ public static class ManifestLoader
                 !sceneFiles.Add(scene.SceneFile))
             {
                 throw new ManifestException("client.native.buildScenes contains a duplicate scene identity.");
+            }
+        }
+
+        if (native.BuildScenes.Count > 0 && native.ManagedScenes.Count > 0)
+        {
+            throw new ManifestException(
+                "client.native.buildScenes and client.native.managedScenes cannot be used together; " +
+                "managedScenes lets OFCM allocate build indexes and merge globalgamemanagers.");
+        }
+
+        var managedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var managedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var scene in native.ManagedScenes)
+        {
+            if (string.IsNullOrWhiteSpace(scene.SceneName) ||
+                string.IsNullOrWhiteSpace(scene.SceneAssetPath) ||
+                string.IsNullOrWhiteSpace(scene.Source))
+            {
+                throw new ManifestException(
+                    "client.native.managedScenes entries require sceneName, sceneAssetPath and source.");
+            }
+            ValidateRelativePath(scene.SceneAssetPath, "client.native.managedScenes.sceneAssetPath");
+            ValidateRelativePath(scene.Source, "client.native.managedScenes.source");
+            if (!managedNames.Add(scene.SceneName) || !managedPaths.Add(scene.SceneAssetPath))
+            {
+                throw new ManifestException("client.native.managedScenes contains a duplicate scene identity.");
+            }
+        }
+
+        if (native.ManagedScenes.Count > 0)
+        {
+            const string globalTarget = "rf4_x64_Data/globalgamemanagers";
+            if (native.Files.Any(file => string.Equals(
+                    file.Path.Replace('\\', '/'),
+                    globalTarget,
+                    StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new ManifestException(
+                    "client.native.managedScenes cannot be combined with a native file targeting " +
+                    "rf4_x64_Data/globalgamemanagers; OFCM must generate that file from its clean baseline.");
+            }
+            if (!IsSha256(native.Baseline?.GlobalGameManagersSha256))
+            {
+                throw new ManifestException(
+                    "client.native.baseline.globalgamemanagersSha256 is required when managedScenes are used.");
             }
         }
     }

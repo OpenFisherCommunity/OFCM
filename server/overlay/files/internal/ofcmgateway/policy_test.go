@@ -44,3 +44,9 @@ func TestPolicyBuildsModRequirements(t *testing.T) {
 		t.Fatalf("policy=%+v", policy)
 	}
 }
+
+func TestDefaultHandshakeBodyLimitSupportsContentManifests(t *testing.T) {
+	if got := ofcmMaxBody(config.OFCM{}); got != 4<<20 {
+		t.Fatalf("default OFCM body limit = %d, want %d", got, 4<<20)
+	}
+}

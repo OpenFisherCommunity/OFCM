@@ -160,22 +160,12 @@ func validatePackage(manifest *Manifest, options ScanOptions) error {
 		manifest.GameVersion != options.GameVersion {
 		return fmt.Errorf("gameVersion %s does not match server %s", manifest.GameVersion, options.GameVersion)
 	}
-	if manifest.ClientEntryAsset != "" {
-		if err := requirePackageFile(manifest.Directory, manifest.ClientEntryAsset); err != nil {
-			return err
-		}
-	}
-	clientFiles := append([]string(nil), manifest.ContentFiles...)
-	clientFiles = append(clientFiles, manifest.ServerContentFiles()...)
-	if manifest.Client != nil {
-		clientFiles = append(clientFiles, manifest.Client.ContentFiles...)
-		if manifest.Client.NativeEntry != "" {
-			if err := requirePackageFile(manifest.Directory, manifest.Client.NativeEntry); err != nil {
-				return err
-			}
-		}
-	}
-	for _, relative := range clientFiles {
+	// Server packages may intentionally contain only the server/shared sides of
+	// a dual-sided Mod. Client files are validated and hashed by the OFCM client
+	// on the machine that actually owns them; requiring them here would force
+	// every map/server package to duplicate large client-only resources.
+	serverFiles := append([]string(nil), manifest.ServerContentFiles()...)
+	for _, relative := range serverFiles {
 		if err := requirePackageFile(manifest.Directory, relative); err != nil {
 			return err
 		}

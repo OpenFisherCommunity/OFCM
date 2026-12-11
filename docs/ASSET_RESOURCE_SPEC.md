@@ -50,9 +50,12 @@ The following keys are global:
 
 - fish: `fishKey`
 - item: `systemId`
-- item: `numericId` when present
 
-Numeric item IDs must be contiguous with the running game catalog. Mods should not reuse a numeric ID already claimed by another mod or by the game.
+Numeric item IDs are not mod-owned identities. OFCM allocates them on the client against
+the live catalog, sorts items by stable content ID, persists the result under
+`<mods>/.ofcm/content/item-bindings.json`, and submits the effective `systemId -> numericId`
+map to the server. Mod content files should omit `numericId`; explicit legacy values are
+ignored by the injector and never establish ownership.
 
 ## Conflict Behavior
 
@@ -83,23 +86,29 @@ must back up every existing target and record a transaction under
 `<game>/.ofcm/native/state.json`. Applying a different transaction without restoring the
 current one is rejected.
 
-### Build scenes
+### Managed scenes
 
-`client.native.buildScenes` reserves scene identities before installation:
+Map mods declare `client.native.managedScenes` with only:
 
-- `sceneName`
-- `sceneAssetPath`
-- `sceneBuildIndex`
-- `sceneFile`
+- `sceneName`;
+- `sceneAssetPath`;
+- `source`, the raw Unity scene SerializedFile inside the Mod.
 
-`sceneName`, `sceneAssetPath`, `sceneBuildIndex`, and `sceneFile` are globally unique.
-A mod that declares a build scene must also provide a native patch for
-`rf4_x64_Data/globalgamemanagers`; the installer does not guess or merge BuildSettings
-silently.
+They also declare the clean `client.native.baseline.globalgamemanagersSha256`. OFCM:
 
-Multiple mods that need the same `globalgamemanagers` must be handled by a future
-semantic BuildSettings merge. Until that exists, the installer fails deterministically
-instead of using last-writer-wins.
+1. bootstraps and verifies one clean `globalgamemanagers` baseline;
+2. allocates persistent build indexes in `<game>/.ofcm/native/scene-bindings.json`;
+3. copies each scene source to `rf4_x64_Data/level<buildIndex>`;
+4. appends all scene paths to one merged BuildSettings list;
+5. stages, hashes, applies, and backs up the complete transaction.
+
+No Mod may target `rf4_x64_Data/globalgamemanagers` while using `managedScenes`. Scene
+names and Unity scene paths remain globally unique; build indexes are allocated by OFCM
+and must not be declared by Mods. This lets independent map Mods coexist instead of
+overwriting `level29` or BuildSettings.
+
+Legacy `client.native.buildScenes` is retained only for compatibility and rejects
+cross-Mod build-index collisions. New packages must use `managedScenes`.
 
 ### Region
 

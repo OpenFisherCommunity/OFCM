@@ -255,11 +255,36 @@ internal sealed class BepInExContentRuntime : IDisposable
             }
 
             var usedIds = GetUsedNumericIds(dictionary);
-            var nextId = usedIds.Count == 0 ? 0 : usedIds.Max() + 1;
+            var existingCatalogIds = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var item in items)
+            {
+                if (!CatalogContains(dictionary, item.SystemId))
+                {
+                    continue;
+                }
+                var existing = GetExistingItemNumericId(dictionary, item.SystemId);
+                if (existing.HasValue)
+                {
+                    existingCatalogIds[item.SystemId] = existing.Value;
+                }
+            }
+
+            var allocation = ItemNumericIdAllocator.Allocate(
+                _host.ModsDirectory,
+                items,
+                usedIds,
+                existingCatalogIds);
+            foreach (var item in items.Where(item => item.NumericId.HasValue))
+            {
+                _log.LogWarning(
+                    $"Ignoring mod-declared numericId={item.NumericId} for '{item.Id}'; OFCM assigns IDs centrally.");
+            }
             var injected = 0;
             var bindings = new Dictionary<string, int>(StringComparer.Ordinal);
 
-            foreach (var item in items)
+            foreach (var item in items
+                         .OrderBy(item => item.Id, StringComparer.Ordinal)
+                         .ThenBy(item => item.SystemId, StringComparer.Ordinal))
             {
                 if (CatalogContains(dictionary, item.SystemId))
                 {
@@ -272,17 +297,11 @@ internal sealed class BepInExContentRuntime : IDisposable
                     continue;
                 }
 
-                var numericId = item.NumericId ?? nextId;
+                var numericId = allocation.BySystemId[item.SystemId];
                 if (numericId <= 0 || numericId > int.MaxValue)
                 {
                     throw new InvalidOperationException(
                         $"OFCM numericId must be a positive Int32: {item.SystemId}={numericId}");
-                }
-                if (item.NumericId.HasValue && numericId != nextId)
-                {
-                    throw new InvalidOperationException(
-                        $"OFCM numericId must be contiguous with the item catalog: " +
-                        $"{item.SystemId}={numericId}, expected={nextId}");
                 }
                 if (usedIds.Contains(numericId))
                 {
@@ -294,18 +313,19 @@ internal sealed class BepInExContentRuntime : IDisposable
                 CatalogAdd(dictionary, item.SystemId, config);
                 usedIds.Add(numericId);
                 bindings[item.SystemId] = numericId;
-                nextId = numericId + 1;
                 _log.LogInfo($"Injected item config '{item.Id}' as systemId={item.SystemId}, numericId={numericId}.");
                 injected++;
             }
 
             if (injected == 0 && ReferenceEquals(_catalogDictionary, dictionary))
             {
+                ItemNumericIdAllocator.Commit(_host.ModsDirectory, allocation.State);
                 return true;
             }
 
             rebuild.Invoke(null, new object[] { dictionary });
             _catalogDictionary = dictionary;
+            ItemNumericIdAllocator.Commit(_host.ModsDirectory, allocation.State);
             _log.LogInfo($"Item catalog rebuilt with {injected} OFCM item definition(s).");
             if (bindings.Count > 0)
             {

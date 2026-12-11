@@ -39,16 +39,33 @@ public sealed class NativeBuildSceneClaim
     public string SceneFile { get; init; } = string.Empty;
 }
 
+public sealed class NativeManagedSceneClaim
+{
+    public string OwnerModId { get; init; } = string.Empty;
+    public string SceneName { get; init; } = string.Empty;
+    public string SceneAssetPath { get; init; } = string.Empty;
+    public string SourceRelativePath { get; init; } = string.Empty;
+    public string SourcePath { get; init; } = string.Empty;
+    public string SourceSha256 { get; set; } = string.Empty;
+    public int BuildIndex { get; set; } = -1;
+    public string TargetRelativePath { get; set; } = string.Empty;
+    public string Status { get; set; } = NativePatchStatuses.Pending;
+    public string Message { get; set; } = string.Empty;
+}
+
 public sealed class NativeClientPatchPlan
 {
     public IReadOnlyList<NativeClientPatchEntry> Files { get; init; } = Array.Empty<NativeClientPatchEntry>();
     public IReadOnlyList<NativeBuildSceneClaim> BuildScenes { get; init; } = Array.Empty<NativeBuildSceneClaim>();
+    public IReadOnlyList<NativeManagedSceneClaim> ManagedScenes { get; init; } = Array.Empty<NativeManagedSceneClaim>();
     public IReadOnlyList<OfcmIssue> Issues { get; init; } = Array.Empty<OfcmIssue>();
     public string? Region { get; init; }
+    public string? BaselineGlobalGameManagersSha256 { get; init; }
 
     public bool HasBlockingIssues =>
         Issues.Count > 0 ||
-        Files.Any(file => file.Status is not (NativePatchStatuses.Pending or NativePatchStatuses.UpToDate or NativePatchStatuses.OptionalMissing));
+        Files.Any(file => file.Status is not (NativePatchStatuses.Pending or NativePatchStatuses.UpToDate or NativePatchStatuses.OptionalMissing)) ||
+        ManagedScenes.Any(scene => scene.Status is not (NativePatchStatuses.Pending or NativePatchStatuses.UpToDate));
 }
 
 public sealed class NativeClientPatchApplyResult
@@ -107,12 +124,14 @@ public static class NativeClientPatchService
         var issues = discovery.Issues.Concat(resolution.Issues).ToList();
         var files = new List<NativeClientPatchEntry>();
         var scenes = new List<NativeBuildSceneClaim>();
+        var managedScenes = new List<NativeManagedSceneClaim>();
         var targetOwners = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var sceneNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var scenePaths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var sceneIndices = new Dictionary<int, string>();
         var sceneFiles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var regions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var baselineHashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var manifest in resolution.Ordered)
         {
@@ -178,6 +197,41 @@ public static class NativeClientPatchService
                     sceneIndices[claim.SceneBuildIndex] = manifest.Id;
                 }
             }
+
+            foreach (var scene in native.ManagedScenes)
+            {
+                var sourcePath = SafeCombine(manifest.DirectoryPath, scene.Source);
+                var claim = new NativeManagedSceneClaim
+                {
+                    OwnerModId = manifest.Id,
+                    SceneName = scene.SceneName.Trim(),
+                    SceneAssetPath = scene.SceneAssetPath.Trim(),
+                    SourceRelativePath = NormalizeRelative(scene.Source),
+                    SourcePath = sourcePath
+                };
+                managedScenes.Add(claim);
+                AddSceneConflict(sceneNames, claim.SceneName, manifest.Id, "sceneName", issues);
+                AddSceneConflict(scenePaths, claim.SceneAssetPath, manifest.Id, "sceneAssetPath", issues);
+
+                if (!File.Exists(sourcePath))
+                {
+                    claim.Status = NativePatchStatuses.MissingSource;
+                    claim.Message = $"Managed scene source is missing: {claim.SourceRelativePath}";
+                    issues.Add(new OfcmIssue("native-scene", claim.Message, manifest.Id));
+                }
+                else
+                {
+                    claim.SourceSha256 = Sha256File(sourcePath);
+                    claim.Status = NativePatchStatuses.Pending;
+                    claim.Message = "OFCM will allocate a scene build index and merge BuildSettings.";
+                }
+
+                var baselineHash = native.Baseline?.GlobalGameManagersSha256?.Trim().ToLowerInvariant();
+                if (!string.IsNullOrWhiteSpace(baselineHash))
+                {
+                    baselineHashes.Add(baselineHash);
+                }
+            }
         }
 
         if (regions.Count > 1)
@@ -198,6 +252,14 @@ public static class NativeClientPatchService
                 "Native build scenes require a native patch for rf4_x64_Data/globalgamemanagers."));
         }
 
+        if (baselineHashes.Count > 1)
+        {
+            issues.Add(new OfcmIssue(
+                "native-scene",
+                "Active managed scene mods require different globalgamemanagers baselines: " +
+                string.Join(", ", baselineHashes.OrderBy(value => value, StringComparer.Ordinal))));
+        }
+
         foreach (var entry in files.Where(entry => entry.Status != NativePatchStatuses.Conflict))
         {
             InspectFile(entry, issues);
@@ -207,13 +269,24 @@ public static class NativeClientPatchService
         {
             Files = files,
             BuildScenes = scenes,
+            ManagedScenes = managedScenes,
             Issues = issues,
-            Region = regions.Count == 1 ? regions.Single() : null
+            Region = regions.Count == 1 ? regions.Single() : null,
+            BaselineGlobalGameManagersSha256 = baselineHashes.Count == 1 ? baselineHashes.Single() : null
         };
     }
 
     public static NativeClientPatchApplyResult Apply(NativeClientPatchPlan plan, string gameDirectory)
     {
+        if (plan.ManagedScenes.Any(scene => scene.BuildIndex < 0))
+        {
+            return new NativeClientPatchApplyResult
+            {
+                Ok = false,
+                Messages = new[] { "Managed scenes have not been prepared by the OFCM native scene merger." }
+            };
+        }
+
         if (plan.HasBlockingIssues)
         {
             return new NativeClientPatchApplyResult

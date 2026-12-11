@@ -24,7 +24,7 @@ import (
 
 const (
 	defaultOfcmHandshakeTTL = 24 * time.Hour
-	defaultOfcmMaxBody      = 64 << 10
+	defaultOfcmMaxBody      = 4 << 20
 	// Content packs can contain split Unity bundles far larger than the
 	// installer ZIP. Files are streamed and advertised by SHA-256; clients use
 	// Range requests and the gateway never buffers the whole file.

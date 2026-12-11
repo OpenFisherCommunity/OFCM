@@ -13,7 +13,6 @@
       "displayName": "Lake Float",
       "systemId": "community_example_lake_float",
       "categoryId": 5,
-      "numericId": 16001,
       "configType": "FloatConfig",
       "configFields": {
         "weightG": "8.5"
@@ -29,7 +28,10 @@
 }
 ```
 
-`kind=item` 的必填字段是 `systemId`、`displayName`、`categoryId` 和合法 `numericId`。`configType` 必须是客户端存在的 IL2CPP 配置类型，服务端不会猜测配置结构。
+`kind=item` 的必填字段是 `systemId`、`displayName` 和 `categoryId`。不要写 `numericId`：
+OFCM 在真实游戏物品目录中按稳定顺序为所有已启用 Mod 分配数字 ID，并保存到
+`<mods>/.ofcm/content/item-bindings.json`。显式声明会被忽略并记录警告，实际绑定由客户端
+通过 `/ofcm/v1/item-bindings` 回传。`configType` 必须是客户端存在的 IL2CPP 配置类型，服务端不会猜测配置结构。
 
 ## 地图和 POI
 

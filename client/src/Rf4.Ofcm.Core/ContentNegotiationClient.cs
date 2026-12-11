@@ -59,6 +59,12 @@ public sealed class OfcmNegotiationResponse
     [JsonPropertyName("reason")]
     public string? Reason { get; set; }
 
+    [JsonPropertyName("error")]
+    public string? Error { get; set; }
+
+    [JsonPropertyName("detail")]
+    public string? Detail { get; set; }
+
     [JsonPropertyName("contentHash")]
     public string? ContentHash { get; set; }
 
@@ -81,18 +87,21 @@ public sealed class OfcmNegotiationAttempt
         OfcmTokenCandidate token,
         HttpStatusCode statusCode,
         OfcmNegotiationResponse? response,
-        string? error)
+        string? error,
+        string rawBody = "")
     {
         Token = token;
         StatusCode = statusCode;
         Response = response;
         Error = error;
+        RawBody = rawBody;
     }
 
     public OfcmTokenCandidate Token { get; }
     public HttpStatusCode StatusCode { get; }
     public OfcmNegotiationResponse? Response { get; }
     public string? Error { get; }
+    public string RawBody { get; }
     public bool IsUnauthorized => StatusCode == HttpStatusCode.Unauthorized;
 }
 
@@ -188,7 +197,7 @@ public sealed class OfcmContentNegotiationClient : IDisposable
             }
         }
 
-        return new OfcmNegotiationAttempt(token, response.StatusCode, parsed, body);
+        return new OfcmNegotiationAttempt(token, response.StatusCode, parsed, body, body);
     }
 
     private static JsonElement ParseJsonObject(string json)

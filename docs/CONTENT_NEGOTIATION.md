@@ -82,6 +82,10 @@ OFCM 不修改 RF4 的既有 Hermes 命令表，而是新增独立的 HTTPS/SSE 
 
 绑定按玩家保存。玩家 A 和玩家 B 可以给不同 mod 内容使用同一个 numeric ID。实例记录同时保存创建时的 `contentHash` 和定义 ID，Mod 升级或卸载后仍能按来源解码。
 
+客户端不会从 Mod 文件读取固定 numeric ID。OFCM 在游戏目录中为已启用 Mod 的
+`systemId` 稳定分配 ID，将分配写入 `item-bindings.json` 后，再提交上面的实际绑定。
+这避免两个地图 Mod 同时从 `16434` 开始而互相覆盖。
+
 ## RPC
 
 ```json

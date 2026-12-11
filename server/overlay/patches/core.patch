@@ -17,8 +17,8 @@ index d3aa0ce..c74ef31 100644
 +    required_api_version: ""        # Mod 包 apiVersion 准入（ZIP 安装时校验）；留空不校验
 +    required_game_version: ""       # Mod 包 gameVersion 准入（ZIP 安装时校验）；留空不校验
 +    handshake_ttl_hours: 24          # 协商绑定有效期；重连需在此窗口内
-+    handshake_grace_sec: 0           # realtime 等待客户端异步协商的宽限秒数（0..30）
-+    max_request_bytes: 65536         # 握手/RPC JSON 最大字节数
++    handshake_grace_sec: 10          # realtime 等待客户端异步协商的宽限秒数（0..30）
++    max_request_bytes: 4194304       # 握手/RPC JSON 最大字节数
 +    rpc_requests_per_minute: 120     # 每个 user 的 OFCM RPC 每分钟上限
 +    rpc_timeout_seconds: 5           # 单个 OFCM RPC handler 超时
 +
@@ -148,7 +148,7 @@ index d5b4c55..a79639f 100644
  			TransportKeepaliveSec: 5.0,
  			Tunnel:                Tunnel{Addr: "127.0.0.1:9401", PSK: "change-me"},
  			ObsAddr:               ":9501",
-+			OFCM:                  OFCM{Enabled: false, Required: false, HandshakeTTLHours: 24, MaxRequestBytes: 64 << 10, RPCRequestsPerMinute: 120, RPCTimeoutSeconds: 5},
++			OFCM:                  OFCM{Enabled: false, Required: false, HandshakeTTLHours: 24, HandshakeGraceSec: 10, MaxRequestBytes: 4 << 20, RPCRequestsPerMinute: 120, RPCTimeoutSeconds: 5},
  			TokenTTL:              365,
  			UseridStart:           1000001,
  			JoinConfigKeyFile:     "certs/join-config.key",

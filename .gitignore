@@ -7,6 +7,8 @@
 **/artifacts/
 **/build/
 **/dist/
+**/__pycache__/
+*.pyc
 
 # Local game/build inputs
 GameAssembly.dll

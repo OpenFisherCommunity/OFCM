@@ -90,11 +90,34 @@ static int Native(string[] args)
         gameDirectory,
         gameVersion,
         OfcmApi.ParsedVersion);
-    PrintNativePlan(plan);
     if (plan.HasBlockingIssues)
+    {
+        PrintNativePlan(plan);
+        return 1;
+    }
+
+    var python = ReadOption(args, "--python") ??
+                 Environment.GetEnvironmentVariable("OFCM_PYTHON") ??
+                 "python";
+    var sceneTool = ReadOption(args, "--scene-tool") ??
+                    Environment.GetEnvironmentVariable("OFCM_SCENE_TOOL") ??
+                    FindDefaultSceneTool();
+    var prepared = NativeSceneMergeService.Prepare(
+        plan,
+        gameDirectory,
+        python,
+        sceneTool,
+        persistBindings: action == "apply");
+    foreach (var message in prepared.Messages)
+    {
+        Console.WriteLine($"  {message}");
+    }
+    if (!prepared.Ok)
     {
         return 1;
     }
+    plan = prepared.Plan;
+    PrintNativePlan(plan);
     if (action == "plan")
     {
         return 0;
@@ -113,7 +136,9 @@ static int Native(string[] args)
 
 static void PrintNativePlan(NativeClientPatchPlan plan)
 {
-    Console.WriteLine($"Native plan: files={plan.Files.Count}, scenes={plan.BuildScenes.Count}, region={plan.Region ?? "<none>"}");
+    Console.WriteLine(
+        $"Native plan: files={plan.Files.Count}, legacyScenes={plan.BuildScenes.Count}, " +
+        $"managedScenes={plan.ManagedScenes.Count}, region={plan.Region ?? "<none>"}");
     foreach (var file in plan.Files)
     {
         Console.WriteLine($"  {file.Status,-14} {file.OwnerModId} {file.TargetRelativePath}");
@@ -128,10 +153,38 @@ static void PrintNativePlan(NativeClientPatchPlan plan)
             $"  SCENE          {scene.OwnerModId} index={scene.SceneBuildIndex} " +
             $"{scene.SceneName} <- {scene.SceneFile}");
     }
+    foreach (var scene in plan.ManagedScenes.OrderBy(scene => scene.BuildIndex))
+    {
+        Console.WriteLine(
+            $"  MANAGED-SCENE  {scene.OwnerModId} index={scene.BuildIndex} " +
+            $"{scene.SceneName} -> {scene.TargetRelativePath}");
+    }
     foreach (var issue in plan.Issues)
     {
         Console.WriteLine($"  ISSUE {issue}");
     }
+}
+
+static string FindDefaultSceneTool()
+{
+    var fromBuild = Path.GetFullPath(Path.Combine(
+        AppContext.BaseDirectory,
+        "..",
+        "..",
+        "..",
+        "..",
+        "native",
+        "ofcm_native_scene.py"));
+    if (File.Exists(fromBuild))
+    {
+        return fromBuild;
+    }
+    return Path.GetFullPath(Path.Combine(
+        Environment.CurrentDirectory,
+        "client",
+        "tools",
+        "native",
+        "ofcm_native_scene.py"));
 }
 
 static int ListMods(string modsDirectory, string gameVersion)
@@ -352,8 +405,8 @@ static void PrintUsage()
     Console.WriteLine("  validate <mods-dir> [--game-version 4.0.25034]");
     Console.WriteLine("  manifest <mods-dir> [--game-version 4.0.25034]");
     Console.WriteLine("  run      <mods-dir> [--game-version 4.0.25034]");
-    Console.WriteLine("  native plan    <mods-dir> --game-dir <game-dir>");
-    Console.WriteLine("  native apply   <mods-dir> --game-dir <game-dir>");
+    Console.WriteLine("  native plan    <mods-dir> --game-dir <game-dir> [--python <python-exe>]");
+    Console.WriteLine("  native apply   <mods-dir> --game-dir <game-dir> [--python <python-exe>]");
     Console.WriteLine("  native verify  --game-dir <game-dir>");
     Console.WriteLine("  native restore --game-dir <game-dir>");
 }

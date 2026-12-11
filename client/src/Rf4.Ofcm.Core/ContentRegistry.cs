@@ -12,7 +12,6 @@ internal sealed class ContentRegistry : IContentCatalog
     private readonly Dictionary<string, TypedEntry<AssetContentDefinition>> _assets = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TypedEntry<FishContentDefinition>> _fish = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _itemSystemOwners = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, string> _itemNumericOwners = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _fishKeyOwners = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _mapKeyOwners = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _assetResourceOwners = new(StringComparer.OrdinalIgnoreCase);
@@ -66,10 +65,6 @@ internal sealed class ContentRegistry : IContentCatalog
         lock (_gate)
         {
             ReserveUnique(_itemSystemOwners, item.SystemId, owner, "item systemId");
-            if (item.NumericId > 0)
-            {
-                ReserveUnique(_itemNumericOwners, item.NumericId.Value.ToString(), owner, "item numericId");
-            }
             AddEntry(owner, new ContentDefinition(
                 owner,
                 item.Id,
@@ -235,7 +230,6 @@ internal sealed class ContentRegistry : IContentCatalog
             RemoveOwned(_assets, ownerModId);
             RemoveOwned(_fish, ownerModId);
             RemoveOwnedKeys(_itemSystemOwners, ownerModId);
-            RemoveOwnedKeys(_itemNumericOwners, ownerModId);
             RemoveOwnedKeys(_fishKeyOwners, ownerModId);
             RemoveOwnedKeys(_mapKeyOwners, ownerModId);
             RemoveOwnedKeys(_assetResourceOwners, ownerModId);

@@ -103,7 +103,7 @@ Hook 必须提供 `export`、`rva` 或 `pattern` 之一。Pattern 必须唯一�
 - 依赖必须存在；循环依赖整组拒绝。
 - 路径必须位于包内，拒绝符号链接逃逸和 ZIP Slip。
 - 内容 ID 必须以 `mod.id + "."` 开头。
-- numeric ID 由服务端按玩家绑定，多个玩家可以使用相同数字。
+- 物品 numeric ID 由 OFCM 客户端在真实游戏目录上统一分配并持久化；Mod 内容文件不得自行声明或占用固定 ID。分配结果通过 `/ofcm/v1/item-bindings` 回传服务端。
 - 声明 `hook.install` 才能提交 Hook 状态和安装 Hook。
 
 ## Native Client Patches
@@ -116,24 +116,26 @@ Native scene/file patches are optional and are installed before the game process
     "runtime": "declarative",
     "native": {
       "region": "CN",
+      "baseline": {
+        "globalgamemanagersSha256": "<clean-client-hash>"
+      },
       "files": [
         {
-          "id": "globalgamemanagers",
-          "path": "rf4_x64_Data/globalgamemanagers",
-          "source": "client/native/globalgamemanagers",
+          "id": "resources",
+          "path": "rf4_x64_Data/resources.assets",
+          "source": "client/native/resources.assets",
           "mode": "copy",
           "baseSha256": "<clean-client-hash>",
-          "targetSha256": "<patched-file-hash>",
+          "targetSha256": "<target-file-hash>",
           "backup": true,
           "required": true
         }
       ],
-      "buildScenes": [
+      "managedScenes": [
         {
           "sceneName": "level_local_example",
           "sceneAssetPath": "Assets/Levels/level_local_example/level_local_example.unity",
-          "sceneBuildIndex": 29,
-          "sceneFile": "rf4_x64_Data/level29"
+          "source": "client/native/level29"
         }
       ]
     }
@@ -141,15 +143,19 @@ Native scene/file patches are optional and are installed before the game process
 }
 ```
 
-`native.files` target paths and `native.buildScenes` identities are global. Production
-packages must use exact hashes and a transaction-capable pre-launch installer. See
+`native.files` target paths are global. `managedScenes` do not contain build indexes or a
+`globalgamemanagers` payload: OFCM reads the clean baseline, allocates persistent scene
+indexes (26 built-in RF4 scenes make the first custom scene `level29`), copies each scene
+source to its allocated `levelNN`, and semantically merges BuildSettings once for all
+enabled mods. Legacy `buildScenes` remains readable for compatibility but is not the
+production format because it cannot support simultaneous map mods safely. See
 `ASSET_RESOURCE_SPEC.md`.
 
 CLI:
 
 ```text
-ofcm native plan    <mods-dir> --game-dir <game-dir>
-ofcm native apply   <mods-dir> --game-dir <game-dir>
+ofcm native plan    <mods-dir> --game-dir <game-dir> --python <python-exe>
+ofcm native apply   <mods-dir> --game-dir <game-dir> --python <python-exe>
 ofcm native verify  --game-dir <game-dir>
 ofcm native restore --game-dir <game-dir>
 ```

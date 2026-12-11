@@ -56,7 +56,7 @@ gateway:
       - content.items
     handshake_ttl_hours: 24
     handshake_grace_sec: 5
-    max_request_bytes: 65536
+    max_request_bytes: 4194304
     rpc_requests_per_minute: 120
     rpc_timeout_seconds: 5
 ```

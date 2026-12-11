@@ -83,6 +83,7 @@ public sealed class OfcmHost : IDisposable
     public INativePanelService NativePanels => _nativePanels;
     public IOfcmUiService Ui => _ui;
     public IChatCommandRegistry Chat => _chatRegistry;
+    public string ModsDirectory => _options.ModsDirectory;
     public IReadOnlyDictionary<string, string> ModDirectories =>
         _loaded.ToDictionary(
             loaded => loaded.Manifest.Id,

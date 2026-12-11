@@ -15,7 +15,7 @@ var tests = new (string Name, Action Run)[]
     ("failed content registration rolls back", FailedContentRegistrationRollsBack),
     ("asset override conflicts are rejected", AssetOverrideConflictsAreRejected),
     ("map identity conflicts are rejected", MapIdentityConflictsAreRejected),
-    ("item numeric conflicts are rejected", ItemNumericConflictsAreRejected),
+    ("item numeric IDs are allocated and persisted by OFCM", ItemNumericIdsAreAllocatedAndPersisted),
     ("game api defaults unavailable", GameApiDefaultsUnavailable),
     ("host exposes injected game api", HostExposesInjectedGameApi),
     ("reflection scene reader reads scene", ReflectionSceneReaderReadsScene),
@@ -42,6 +42,7 @@ var tests = new (string Name, Action Run)[]
     ("manifest parses content-only server runtime", ManifestParsesContentOnlyServerRuntime),
     ("manifest parses native runtime and hook metadata", ManifestParsesNativeRuntimeAndHooks),
     ("manifest parses native client patch", ManifestParsesNativeClientPatch),
+    ("managed scenes are planned without mod-owned build indexes", ManagedScenesArePlannedWithoutModBuildIndexes),
     ("native client patch applies and restores", NativeClientPatchAppliesAndRestores),
     ("native client patch rejects conflicting targets", NativeClientPatchRejectsConflictingTargets),
     ("manifest rejects native hook without target", ManifestRejectsNativeHookWithoutTarget),
@@ -263,24 +264,44 @@ static void MapIdentityConflictsAreRejected()
     AssertTrue(threw);
 }
 
-static void ItemNumericConflictsAreRejected()
+static void ItemNumericIdsAreAllocatedAndPersisted()
 {
-    var registry = new ContentRegistry();
-    registry.RegisterItem("community.one", new ItemContentDefinition(
-        "community.one.item.one", "system_one", "Item One", 1, numericId: 16434));
-
-    var threw = false;
-    try
+    WithTempRoot(root =>
     {
-        registry.RegisterItem("community.two", new ItemContentDefinition(
-            "community.two.item.two", "system_two", "Item Two", 1, numericId: 16434));
-    }
-    catch (InvalidOperationException exception)
-    {
-        threw = exception.Message.Contains("item numericId conflict", StringComparison.Ordinal);
-    }
+        var mods = Path.Combine(root, "mods");
+        var items = new[]
+        {
+            new ItemContentDefinition("example.item.third", "system_third", "Third", 1, numericId: 16434),
+            new ItemContentDefinition("example.item.first", "system_first", "First", 1, numericId: 16434),
+            new ItemContentDefinition("example.item.second", "system_second", "Second", 1, numericId: 16434)
+        };
+        var first = ItemNumericIdAllocator.Allocate(
+            mods,
+            items,
+            new[] { 16433 },
+            new Dictionary<string, int>());
+        AssertEqual(16434, first.ByContentId["example.item.first"]);
+        AssertEqual(16435, first.ByContentId["example.item.second"]);
+        AssertEqual(16436, first.ByContentId["example.item.third"]);
+        ItemNumericIdAllocator.Commit(mods, first.State);
 
-    AssertTrue(threw);
+        var second = ItemNumericIdAllocator.Allocate(
+            mods,
+            items.Reverse().ToArray(),
+            new[] { 16433 },
+            new Dictionary<string, int>());
+        AssertEqual(16434, second.ByContentId["example.item.first"]);
+        AssertEqual(16435, second.ByContentId["example.item.second"]);
+        AssertEqual(16436, second.ByContentId["example.item.third"]);
+
+        var collision = ItemNumericIdAllocator.Allocate(
+            mods,
+            items,
+            new[] { 16433, 16434 },
+            new Dictionary<string, int>());
+        AssertTrue(collision.ByContentId.Values.Distinct().Count() == items.Length);
+        AssertTrue(!collision.ByContentId.Values.Contains(16434));
+    });
 }
 
 static void TypedContentPackLoads()
@@ -1733,6 +1754,53 @@ static void ManifestParsesNativeClientPatch()
         AssertEqual(1, manifest.Native.BuildScenes.Count);
         AssertEqual("CN", manifest.Native.Region);
         AssertEqual(globalHash, manifest.Native.Files[0].TargetSha256);
+    });
+}
+
+static void ManagedScenesArePlannedWithoutModBuildIndexes()
+{
+    WithTempRoot(root =>
+    {
+        var mods = Path.Combine(root, "mods");
+        var game = Path.Combine(root, "game");
+        Directory.CreateDirectory(Path.Combine(game, "rf4_x64_Data"));
+        const string baselineHash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        for (var index = 1; index <= 2; index++)
+        {
+            var mod = Path.Combine(mods, $"example.managed{index}");
+            var source = Path.Combine(mod, "client", "native", "level29");
+            Directory.CreateDirectory(Path.GetDirectoryName(source)!);
+            File.WriteAllText(source, $"scene-source-{index}");
+            File.WriteAllText(Path.Combine(mod, "mod.json"), $$"""
+            {
+              "id": "example.managed{{index}}",
+              "version": "1.0.0",
+              "apiVersion": "0.8.0",
+              "gameVersion": "4.0.25034",
+              "client": {
+                "runtime": "none",
+                "native": {
+                  "region": "CN",
+                  "baseline": { "globalgamemanagersSha256": "{{baselineHash}}" },
+                  "managedScenes": [
+                    {
+                      "sceneName": "level_local_example{{index}}",
+                      "sceneAssetPath": "Assets/Levels/level_local_example{{index}}/level_local_example{{index}}.unity",
+                      "source": "client/native/level29"
+                    }
+                  ]
+                }
+              }
+            }
+            """);
+        }
+
+        var plan = NativeClientPatchService.Plan(mods, game, "4.0.25034", OfcmApi.ParsedVersion);
+        AssertEqual(0, plan.Issues.Count);
+        AssertEqual(2, plan.ManagedScenes.Count);
+        AssertTrue(plan.ManagedScenes.All(scene => scene.BuildIndex == -1));
+        AssertEqual(baselineHash, plan.BaselineGlobalGameManagersSha256);
+        AssertTrue(plan.ManagedScenes.All(scene => scene.SourceSha256.Length == 64));
     });
 }
 

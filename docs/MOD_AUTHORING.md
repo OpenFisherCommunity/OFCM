@@ -47,7 +47,6 @@ public sealed class LakeMod : Rf4ModBase
             systemId: "community_example_lake_float",
             displayName: "Lake Float",
             categoryId: 5,
-            numericId: 16001,
             configTypeName: "FloatConfig"));
 
         context.Events.Subscribe<GameReadyEvent>(_ =>

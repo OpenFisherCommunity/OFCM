@@ -45,10 +45,24 @@ public sealed class NativeBuildScene
     public string SceneFile { get; init; } = string.Empty;
 }
 
+public sealed class NativeManagedScene
+{
+    public string SceneName { get; init; } = string.Empty;
+    public string SceneAssetPath { get; init; } = string.Empty;
+    public string Source { get; init; } = string.Empty;
+}
+
+public sealed class NativeBaselineManifest
+{
+    public string? GlobalGameManagersSha256 { get; init; }
+}
+
 public sealed class NativeClientManifest
 {
     public IReadOnlyList<NativeClientFile> Files { get; init; } = Array.Empty<NativeClientFile>();
     public IReadOnlyList<NativeBuildScene> BuildScenes { get; init; } = Array.Empty<NativeBuildScene>();
+    public IReadOnlyList<NativeManagedScene> ManagedScenes { get; init; } = Array.Empty<NativeManagedScene>();
+    public NativeBaselineManifest? Baseline { get; init; }
     public string? Region { get; init; }
 }
 

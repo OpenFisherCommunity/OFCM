@@ -102,3 +102,34 @@ func TestScanRejectsUnknownCapability(t *testing.T) {
 		t.Fatal("expected unknown capability rejection")
 	}
 }
+
+func TestScanAllowsServerOnlySplitPackage(t *testing.T) {
+	root := t.TempDir()
+	writePackage(t, root, "community.example.split", `{
+	  "id": "community.example.split",
+	  "version": "1.0.0",
+	  "apiVersion": "0.8.0",
+	  "gameVersion": "4.0.25034",
+	  "client": {
+	    "runtime": "declarative",
+	    "contentFiles": ["client/content/items.json"],
+	    "nativeEntry": "client/native/example.dll"
+	  },
+	  "server": {
+	    "contentFiles": ["server/content.json"],
+	    "capabilities": ["content.items"]
+	  }
+	}`, map[string]string{"server/content.json": `{"content":[]}`})
+
+	result, err := Scan(root, ScanOptions{
+		OfcmAPIVersion:      "0.8.0",
+		GameVersion:         "4.0.25034",
+		AllowedCapabilities: []string{"content.items"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Packages) != 1 || result.Packages[0].Manifest.ID != "community.example.split" {
+		t.Fatalf("result=%+v", result)
+	}
+}

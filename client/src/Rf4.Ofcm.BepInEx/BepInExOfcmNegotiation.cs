@@ -498,8 +498,10 @@ internal sealed class BepInExOfcmNegotiationRunner : IDisposable
 
                         _log.LogError(
                             $"OFCM content rejected by server: reason={result.Response.Reason ?? "unknown"}, " +
+                            $"error={result.Response.Error ?? "n/a"}, detail={result.Response.Detail ?? "n/a"}, " +
                             $"required_hash={result.Response.RequiredContentHash ?? "n/a"}, " +
-                            $"required_capabilities={string.Join(",", result.Response.RequiredCapabilities)}.");
+                            $"required_capabilities={string.Join(",", result.Response.RequiredCapabilities)}, " +
+                            $"body={Truncate(result.RawBody, 500)}.");
                         return;
                     }
 
