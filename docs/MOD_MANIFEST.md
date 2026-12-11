@@ -105,3 +105,51 @@ Hook 必须提供 `export`、`rva` 或 `pattern` 之一。Pattern 必须唯一�
 - 内容 ID 必须以 `mod.id + "."` 开头。
 - numeric ID 由服务端按玩家绑定，多个玩家可以使用相同数字。
 - 声明 `hook.install` 才能提交 Hook 状态和安装 Hook。
+
+## Native Client Patches
+
+Native scene/file patches are optional and are installed before the game process starts:
+
+```json
+{
+  "client": {
+    "runtime": "declarative",
+    "native": {
+      "region": "CN",
+      "files": [
+        {
+          "id": "globalgamemanagers",
+          "path": "rf4_x64_Data/globalgamemanagers",
+          "source": "client/native/globalgamemanagers",
+          "mode": "copy",
+          "baseSha256": "<clean-client-hash>",
+          "targetSha256": "<patched-file-hash>",
+          "backup": true,
+          "required": true
+        }
+      ],
+      "buildScenes": [
+        {
+          "sceneName": "level_local_example",
+          "sceneAssetPath": "Assets/Levels/level_local_example/level_local_example.unity",
+          "sceneBuildIndex": 29,
+          "sceneFile": "rf4_x64_Data/level29"
+        }
+      ]
+    }
+  }
+}
+```
+
+`native.files` target paths and `native.buildScenes` identities are global. Production
+packages must use exact hashes and a transaction-capable pre-launch installer. See
+`ASSET_RESOURCE_SPEC.md`.
+
+CLI:
+
+```text
+ofcm native plan    <mods-dir> --game-dir <game-dir>
+ofcm native apply   <mods-dir> --game-dir <game-dir>
+ofcm native verify  --game-dir <game-dir>
+ofcm native restore --game-dir <game-dir>
+```

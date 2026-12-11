@@ -34,6 +34,7 @@ public sealed class ModManifest
     public string? NativeEntry { get; init; }
     public IReadOnlyList<HookDescriptor> Hooks { get; init; } = Array.Empty<HookDescriptor>();
     public ClientModManifest? Client { get; init; }
+    public NativeClientManifest? Native { get; init; }
     public bool Enabled { get; init; } = true;
     public string? EntryAssembly { get; init; }
     public string? EntryType { get; init; }
@@ -64,6 +65,7 @@ public sealed class ModManifest
         NativeEntry = NativeEntry,
         Hooks = Hooks,
         Client = Client,
+        Native = Native,
         Enabled = enabled,
         EntryAssembly = EntryAssembly,
         EntryType = EntryType,

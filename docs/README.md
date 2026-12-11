@@ -15,6 +15,7 @@
 - [Mod 开发](MOD_AUTHORING.md)
 - [清单规范](MOD_MANIFEST.md)
 - [内容与聊天 API](CONTENT_API.md)
+- [资产与资源接入规范](ASSET_RESOURCE_SPEC.md)
 - [Native ABI](NATIVE_MOD_ABI.md)
 
 ## 协议与实现

@@ -50,6 +50,11 @@ foreach ($name in @('Rf4.Ofcm.BepInEx.dll', 'Rf4.Ofcm.Api.dll', 'Rf4.Ofcm.Core.d
     Copy-Item -LiteralPath (Join-Path $pluginSource $name) -Destination $pluginTarget -Force
 }
 
+$cliSource = Join-Path $clientRoot "tools\Rf4.Ofcm.Cli\bin\$Configuration\net10.0"
+$cliTarget = Join-Path $artifactRoot 'tools\ofcm'
+New-Item -ItemType Directory -Path $cliTarget -Force | Out-Null
+Copy-Item -Path (Join-Path $cliSource '*') -Destination $cliTarget -Recurse -Force
+
 if (-not $SkipInterop) {
     if (-not (Test-Path -LiteralPath (Join-Path $UnityInteropRoot 'Assembly-CSharp.dll'))) {
         throw "Generated interop assemblies not found: $UnityInteropRoot"
@@ -143,7 +148,9 @@ $noticeLines = @(
     'a Harmony chat command bridge, deterministic content hashes,',
     'token-bound HTTPS content negotiation and realtime admission.',
     '',
-    'Bundle authors should run tools/bundle/ofcm_bundle.py validate and manifest.'
+    'Bundle authors should run tools/bundle/ofcm_bundle.py validate and manifest.',
+    'Native scene mods must run tools/ofcm/Rf4.Ofcm.Cli.exe native apply before launch.',
+    'Always pass -region to rf4_x64.exe for native scene packages (for example: -region CN).'
 )
 $noticeLines | Set-Content -LiteralPath (Join-Path $artifactRoot 'PRIVATE_SERVER_ONLY.txt') -Encoding utf8
 

@@ -1,0 +1,566 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using Rf4.Ofcm.Api;
+
+namespace Rf4.Ofcm.Core;
+
+public static class NativePatchStatuses
+{
+    public const string Pending = "pending";
+    public const string UpToDate = "up-to-date";
+    public const string OptionalMissing = "optional-missing";
+    public const string MissingSource = "missing-source";
+    public const string HashMismatch = "hash-mismatch";
+    public const string BaseMismatch = "base-mismatch";
+    public const string Conflict = "conflict";
+}
+
+public sealed class NativeClientPatchEntry
+{
+    public string Id { get; init; } = string.Empty;
+    public string OwnerModId { get; init; } = string.Empty;
+    public string SourcePath { get; init; } = string.Empty;
+    public string TargetRelativePath { get; init; } = string.Empty;
+    public string TargetPath { get; init; } = string.Empty;
+    public string? BaseSha256 { get; init; }
+    public string TargetSha256 { get; init; } = string.Empty;
+    public bool Backup { get; init; } = true;
+    public bool Required { get; init; } = true;
+    public string Status { get; set; } = NativePatchStatuses.Pending;
+    public string Message { get; set; } = string.Empty;
+}
+
+public sealed class NativeBuildSceneClaim
+{
+    public string OwnerModId { get; init; } = string.Empty;
+    public string SceneName { get; init; } = string.Empty;
+    public string SceneAssetPath { get; init; } = string.Empty;
+    public int SceneBuildIndex { get; init; }
+    public string SceneFile { get; init; } = string.Empty;
+}
+
+public sealed class NativeClientPatchPlan
+{
+    public IReadOnlyList<NativeClientPatchEntry> Files { get; init; } = Array.Empty<NativeClientPatchEntry>();
+    public IReadOnlyList<NativeBuildSceneClaim> BuildScenes { get; init; } = Array.Empty<NativeBuildSceneClaim>();
+    public IReadOnlyList<OfcmIssue> Issues { get; init; } = Array.Empty<OfcmIssue>();
+    public string? Region { get; init; }
+
+    public bool HasBlockingIssues =>
+        Issues.Count > 0 ||
+        Files.Any(file => file.Status is not (NativePatchStatuses.Pending or NativePatchStatuses.UpToDate or NativePatchStatuses.OptionalMissing));
+}
+
+public sealed class NativeClientPatchApplyResult
+{
+    public bool Ok { get; init; }
+    public bool Changed { get; init; }
+    public string? StatePath { get; init; }
+    public string? BackupDirectory { get; init; }
+    public IReadOnlyList<string> Messages { get; init; } = Array.Empty<string>();
+}
+
+public sealed class NativeClientPatchState
+{
+    public int Schema { get; init; } = 1;
+    public string CreatedUtc { get; init; } = string.Empty;
+    public string GameDirectory { get; init; } = string.Empty;
+    public string BackupDirectory { get; init; } = string.Empty;
+    public IReadOnlyList<NativeClientPatchStateFile> Files { get; init; } = Array.Empty<NativeClientPatchStateFile>();
+}
+
+public sealed class NativeClientPatchStateFile
+{
+    public string Id { get; init; } = string.Empty;
+    public string OwnerModId { get; init; } = string.Empty;
+    public string TargetRelativePath { get; init; } = string.Empty;
+    public string TargetPath { get; init; } = string.Empty;
+    public string BackupPath { get; init; } = string.Empty;
+    public bool OriginalExists { get; init; }
+    public string? OriginalSha256 { get; init; }
+    public string InstalledSha256 { get; init; } = string.Empty;
+}
+
+public static class NativeClientPatchService
+{
+    private const string StateDirectoryName = ".ofcm/native";
+    private const string StateFileName = "state.json";
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        WriteIndented = true,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+    };
+
+    public static NativeClientPatchPlan Plan(
+        string modsDirectory,
+        string gameDirectory,
+        string supportedGameVersion,
+        Version supportedApiVersion)
+    {
+        var gameRoot = Path.GetFullPath(gameDirectory);
+        var discovery = ModDiscovery.Discover(modsDirectory);
+        var disabled = ModControlFile.LoadDisabledModIds(modsDirectory);
+        var effective = discovery.Manifests
+            .Select(manifest => disabled.Contains(manifest.Id) ? manifest.WithEnabled(false) : manifest)
+            .ToList();
+        var resolution = new DependencyResolver().Resolve(effective, supportedGameVersion, supportedApiVersion);
+        var issues = discovery.Issues.Concat(resolution.Issues).ToList();
+        var files = new List<NativeClientPatchEntry>();
+        var scenes = new List<NativeBuildSceneClaim>();
+        var targetOwners = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var sceneNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var scenePaths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var sceneIndices = new Dictionary<int, string>();
+        var sceneFiles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var regions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var manifest in resolution.Ordered)
+        {
+            var native = manifest.Native;
+            if (native is null)
+            {
+                continue;
+            }
+            if (!string.IsNullOrWhiteSpace(native.Region))
+            {
+                regions.Add(native.Region);
+            }
+
+            foreach (var file in native.Files)
+            {
+                var target = SafeCombine(gameRoot, file.Path);
+                var source = SafeCombine(manifest.DirectoryPath, file.Source);
+                var entry = new NativeClientPatchEntry
+                {
+                    Id = $"{manifest.Id}.{file.Id}",
+                    OwnerModId = manifest.Id,
+                    SourcePath = source,
+                    TargetRelativePath = NormalizeRelative(file.Path),
+                    TargetPath = target,
+                    BaseSha256 = file.BaseSha256?.Trim().ToLowerInvariant(),
+                    TargetSha256 = file.TargetSha256.Trim().ToLowerInvariant(),
+                    Backup = file.Backup,
+                    Required = file.Required
+                };
+                if (!targetOwners.TryAdd(entry.TargetRelativePath, manifest.Id))
+                {
+                    entry.Status = NativePatchStatuses.Conflict;
+                    entry.Message = $"Native target '{entry.TargetRelativePath}' is claimed by " +
+                                    $"'{targetOwners[entry.TargetRelativePath]}' and '{manifest.Id}'.";
+                    issues.Add(new OfcmIssue("native-conflict", entry.Message, manifest.Id));
+                }
+                files.Add(entry);
+            }
+
+            foreach (var scene in native.BuildScenes)
+            {
+                var claim = new NativeBuildSceneClaim
+                {
+                    OwnerModId = manifest.Id,
+                    SceneName = scene.SceneName.Trim(),
+                    SceneAssetPath = scene.SceneAssetPath.Trim(),
+                    SceneBuildIndex = scene.SceneBuildIndex,
+                    SceneFile = NormalizeRelative(scene.SceneFile)
+                };
+                scenes.Add(claim);
+                AddSceneConflict(sceneNames, claim.SceneName, manifest.Id, "sceneName", issues);
+                AddSceneConflict(scenePaths, claim.SceneAssetPath, manifest.Id, "sceneAssetPath", issues);
+                AddSceneConflict(sceneFiles, claim.SceneFile, manifest.Id, "sceneFile", issues);
+                if (sceneIndices.TryGetValue(claim.SceneBuildIndex, out var existingIndexOwner))
+                {
+                    issues.Add(new OfcmIssue(
+                        "native-conflict",
+                        $"Build scene index {claim.SceneBuildIndex} is claimed by '{existingIndexOwner}' and '{manifest.Id}'.",
+                        manifest.Id));
+                }
+                else
+                {
+                    sceneIndices[claim.SceneBuildIndex] = manifest.Id;
+                }
+            }
+        }
+
+        if (regions.Count > 1)
+        {
+            issues.Add(new OfcmIssue(
+                "native-conflict",
+                "Active native mods require different client regions: " + string.Join(", ", regions)));
+        }
+
+        if (scenes.Count > 0 &&
+            !files.Any(file => string.Equals(
+                file.TargetRelativePath,
+                "rf4_x64_Data/globalgamemanagers",
+                StringComparison.OrdinalIgnoreCase)))
+        {
+            issues.Add(new OfcmIssue(
+                "native-scene",
+                "Native build scenes require a native patch for rf4_x64_Data/globalgamemanagers."));
+        }
+
+        foreach (var entry in files.Where(entry => entry.Status != NativePatchStatuses.Conflict))
+        {
+            InspectFile(entry, issues);
+        }
+
+        return new NativeClientPatchPlan
+        {
+            Files = files,
+            BuildScenes = scenes,
+            Issues = issues,
+            Region = regions.Count == 1 ? regions.Single() : null
+        };
+    }
+
+    public static NativeClientPatchApplyResult Apply(NativeClientPatchPlan plan, string gameDirectory)
+    {
+        if (plan.HasBlockingIssues)
+        {
+            return new NativeClientPatchApplyResult
+            {
+                Ok = false,
+                Messages = plan.Issues.Select(issue => issue.ToString())
+                    .Concat(plan.Files
+                        .Where(file => file.Status is not (NativePatchStatuses.Pending or NativePatchStatuses.UpToDate or NativePatchStatuses.OptionalMissing))
+                        .Select(file => $"{file.Id}: {file.Message}"))
+                    .ToArray()
+            };
+        }
+
+        var pending = plan.Files.Where(file => file.Status == NativePatchStatuses.Pending).ToList();
+        if (pending.Count == 0)
+        {
+            return new NativeClientPatchApplyResult
+            {
+                Ok = true,
+                Changed = false,
+                Messages = new[] { "All native files already match the requested targets." }
+            };
+        }
+
+        var gameRoot = Path.GetFullPath(gameDirectory);
+        var stateDirectory = Path.Combine(gameRoot, StateDirectoryName.Replace('/', Path.DirectorySeparatorChar));
+        var statePath = Path.Combine(stateDirectory, StateFileName);
+        if (File.Exists(statePath))
+        {
+            var existing = ReadState(statePath);
+            var same = existing.Files.Count == pending.Count &&
+                       pending.All(file => existing.Files.Any(row =>
+                           string.Equals(row.TargetRelativePath, file.TargetRelativePath, StringComparison.OrdinalIgnoreCase) &&
+                           string.Equals(row.InstalledSha256, file.TargetSha256, StringComparison.OrdinalIgnoreCase)));
+            if (!same)
+            {
+                return new NativeClientPatchApplyResult
+                {
+                    Ok = false,
+                    StatePath = statePath,
+                    Messages = new[]
+                    {
+                        "A different native patch transaction is already installed. Restore it before applying a new plan."
+                    }
+                };
+            }
+        }
+
+        var stamp = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss");
+        var backupDirectory = Path.Combine(stateDirectory, "backup", stamp);
+        var stagingDirectory = Path.Combine(stateDirectory, "staging", stamp);
+        Directory.CreateDirectory(backupDirectory);
+        Directory.CreateDirectory(stagingDirectory);
+
+        var staged = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var stateFiles = new List<NativeClientPatchStateFile>();
+        try
+        {
+            foreach (var file in pending)
+            {
+                if (!file.Backup && File.Exists(file.TargetPath))
+                {
+                    throw new InvalidOperationException(
+                        $"Native backup is disabled for existing target '{file.TargetRelativePath}'.");
+                }
+                var stagedPath = SafeCombine(stagingDirectory, file.TargetRelativePath);
+                Directory.CreateDirectory(Path.GetDirectoryName(stagedPath)!);
+                File.Copy(file.SourcePath, stagedPath, overwrite: true);
+                var stagedHash = Sha256File(stagedPath);
+                if (!string.Equals(stagedHash, file.TargetSha256, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new InvalidOperationException(
+                        $"Staged native file hash mismatch for '{file.Id}'. Expected {file.TargetSha256}, got {stagedHash}.");
+                }
+                staged[file.TargetRelativePath] = stagedPath;
+            }
+
+            foreach (var file in pending)
+            {
+                var backupPath = SafeCombine(backupDirectory, file.TargetRelativePath);
+                Directory.CreateDirectory(Path.GetDirectoryName(backupPath)!);
+                var exists = File.Exists(file.TargetPath);
+                if (exists)
+                {
+                    File.Copy(file.TargetPath, backupPath, overwrite: true);
+                }
+                stateFiles.Add(new NativeClientPatchStateFile
+                {
+                    Id = file.Id,
+                    OwnerModId = file.OwnerModId,
+                    TargetRelativePath = file.TargetRelativePath,
+                    TargetPath = file.TargetPath,
+                    BackupPath = exists ? backupPath : string.Empty,
+                    OriginalExists = exists,
+                    OriginalSha256 = exists ? Sha256File(backupPath) : null,
+                    InstalledSha256 = file.TargetSha256
+                });
+            }
+
+            var state = new NativeClientPatchState
+            {
+                CreatedUtc = DateTime.UtcNow.ToString("O"),
+                GameDirectory = gameRoot,
+                BackupDirectory = backupDirectory,
+                Files = stateFiles
+            };
+            WriteState(statePath, state);
+
+            foreach (var file in pending)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(file.TargetPath)!);
+                File.Copy(staged[file.TargetRelativePath], file.TargetPath, overwrite: true);
+                var installedHash = Sha256File(file.TargetPath);
+                if (!string.Equals(installedHash, file.TargetSha256, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new InvalidOperationException(
+                        $"Installed native file hash mismatch for '{file.Id}'. Expected {file.TargetSha256}, got {installedHash}.");
+                }
+            }
+
+            return new NativeClientPatchApplyResult
+            {
+                Ok = true,
+                Changed = true,
+                StatePath = statePath,
+                BackupDirectory = backupDirectory,
+                Messages = pending.Select(file => $"installed {file.TargetRelativePath}").ToArray()
+            };
+        }
+        catch (Exception exception)
+        {
+            var rollbackMessages = Rollback(stateFiles, gameRoot);
+            return new NativeClientPatchApplyResult
+            {
+                Ok = false,
+                StatePath = statePath,
+                BackupDirectory = backupDirectory,
+                Messages = new[] { exception.Message }.Concat(rollbackMessages).ToArray()
+            };
+        }
+    }
+
+    public static NativeClientPatchApplyResult Restore(string gameDirectory)
+    {
+        var gameRoot = Path.GetFullPath(gameDirectory);
+        var statePath = Path.Combine(gameRoot, StateDirectoryName.Replace('/', Path.DirectorySeparatorChar), StateFileName);
+        if (!File.Exists(statePath))
+        {
+            return new NativeClientPatchApplyResult
+            {
+                Ok = true,
+                Changed = false,
+                StatePath = statePath,
+                Messages = new[] { "No native patch transaction is installed." }
+            };
+        }
+
+        var state = ReadState(statePath);
+        var messages = Rollback(state.Files, gameRoot);
+        File.Delete(statePath);
+        messages.Add("native patch state removed");
+        return new NativeClientPatchApplyResult
+        {
+            Ok = true,
+            Changed = true,
+            StatePath = statePath,
+            BackupDirectory = state.BackupDirectory,
+            Messages = messages
+        };
+    }
+
+    public static IReadOnlyList<string> Verify(string gameDirectory)
+    {
+        var gameRoot = Path.GetFullPath(gameDirectory);
+        var statePath = Path.Combine(gameRoot, StateDirectoryName.Replace('/', Path.DirectorySeparatorChar), StateFileName);
+        if (!File.Exists(statePath))
+        {
+            return new[] { "No native patch transaction is installed." };
+        }
+        var state = ReadState(statePath);
+        var messages = new List<string>();
+        foreach (var file in state.Files)
+        {
+            if (!File.Exists(file.TargetPath))
+            {
+                messages.Add($"missing {file.TargetRelativePath}");
+            }
+            else if (!string.Equals(Sha256File(file.TargetPath), file.InstalledSha256, StringComparison.OrdinalIgnoreCase))
+            {
+                messages.Add($"changed {file.TargetRelativePath}");
+            }
+            else
+            {
+                messages.Add($"ok {file.TargetRelativePath}");
+            }
+        }
+        return messages;
+    }
+
+    private static void InspectFile(NativeClientPatchEntry entry, ICollection<OfcmIssue> issues)
+    {
+        if (!File.Exists(entry.SourcePath))
+        {
+            entry.Status = entry.Required ? NativePatchStatuses.MissingSource : NativePatchStatuses.OptionalMissing;
+            entry.Message = $"Native source file is missing: {entry.SourcePath}";
+            if (entry.Required)
+            {
+                issues.Add(new OfcmIssue("native-source", entry.Message, entry.OwnerModId));
+            }
+            return;
+        }
+
+        var sourceHash = Sha256File(entry.SourcePath);
+        if (!string.Equals(sourceHash, entry.TargetSha256, StringComparison.OrdinalIgnoreCase))
+        {
+            entry.Status = NativePatchStatuses.HashMismatch;
+            entry.Message = $"Native source hash mismatch: expected {entry.TargetSha256}, got {sourceHash}.";
+            issues.Add(new OfcmIssue("native-source", entry.Message, entry.OwnerModId));
+            return;
+        }
+
+        if (!File.Exists(entry.TargetPath))
+        {
+            if (!string.IsNullOrWhiteSpace(entry.BaseSha256))
+            {
+                entry.Status = NativePatchStatuses.BaseMismatch;
+                entry.Message = $"Native target is missing, but baseSha256 is declared: {entry.TargetRelativePath}";
+                issues.Add(new OfcmIssue("native-base", entry.Message, entry.OwnerModId));
+            }
+            else
+            {
+                entry.Status = NativePatchStatuses.Pending;
+                entry.Message = "Native target will be created.";
+            }
+            return;
+        }
+
+        var targetHash = Sha256File(entry.TargetPath);
+        if (string.Equals(targetHash, entry.TargetSha256, StringComparison.OrdinalIgnoreCase))
+        {
+            entry.Status = NativePatchStatuses.UpToDate;
+            entry.Message = "Native target already matches.";
+            return;
+        }
+        if (!string.IsNullOrWhiteSpace(entry.BaseSha256) &&
+            string.Equals(targetHash, entry.BaseSha256, StringComparison.OrdinalIgnoreCase))
+        {
+            entry.Status = NativePatchStatuses.Pending;
+            entry.Message = "Native target matches the declared base and can be patched.";
+            return;
+        }
+
+        entry.Status = NativePatchStatuses.BaseMismatch;
+        entry.Message = string.IsNullOrWhiteSpace(entry.BaseSha256)
+            ? $"Native target exists but no baseSha256 was declared: {entry.TargetRelativePath}"
+            : $"Native target hash does not match the declared base: expected {entry.BaseSha256}, got {targetHash}.";
+        issues.Add(new OfcmIssue("native-base", entry.Message, entry.OwnerModId));
+    }
+
+    private static List<string> Rollback(IReadOnlyList<NativeClientPatchStateFile> files, string gameRoot)
+    {
+        var messages = new List<string>();
+        foreach (var file in files.Reverse())
+        {
+            try
+            {
+                if (file.OriginalExists)
+                {
+                    if (!File.Exists(file.BackupPath))
+                    {
+                        throw new FileNotFoundException("native backup is missing", file.BackupPath);
+                    }
+                    Directory.CreateDirectory(Path.GetDirectoryName(file.TargetPath)!);
+                    File.Copy(file.BackupPath, file.TargetPath, overwrite: true);
+                    messages.Add($"restored {file.TargetRelativePath}");
+                }
+                else if (File.Exists(file.TargetPath))
+                {
+                    var hash = Sha256File(file.TargetPath);
+                    if (string.Equals(hash, file.InstalledSha256, StringComparison.OrdinalIgnoreCase))
+                    {
+                        File.Delete(file.TargetPath);
+                        messages.Add($"removed {file.TargetRelativePath}");
+                    }
+                    else
+                    {
+                        messages.Add($"left changed file {file.TargetRelativePath}");
+                    }
+                }
+            }
+            catch (Exception exception)
+            {
+                messages.Add($"rollback failed for {file.TargetRelativePath}: {exception.Message}");
+            }
+        }
+        return messages;
+    }
+
+    private static string SafeCombine(string root, string relativePath)
+    {
+        var fullRoot = Path.GetFullPath(root);
+        var candidate = Path.GetFullPath(Path.Combine(fullRoot, relativePath));
+        var prefix = fullRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) +
+                     Path.DirectorySeparatorChar;
+        if (!candidate.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ManifestException($"Path escapes its root: {relativePath}");
+        }
+        return candidate;
+    }
+
+    private static string NormalizeRelative(string path) => path.Trim().Replace('\\', '/');
+
+    private static void AddSceneConflict(
+        IDictionary<string, string> seen,
+        string value,
+        string owner,
+        string field,
+        ICollection<OfcmIssue> issues)
+    {
+        if (seen.TryGetValue(value, out var existingOwner))
+        {
+            issues.Add(new OfcmIssue(
+                "native-conflict",
+                $"Native build scene {field} '{value}' is claimed by '{existingOwner}' and '{owner}'.",
+                owner));
+        }
+        else
+        {
+            seen[value] = owner;
+        }
+    }
+
+    private static string Sha256File(string path)
+    {
+        using var stream = File.OpenRead(path);
+        using var sha = SHA256.Create();
+        return Convert.ToHexString(sha.ComputeHash(stream)).ToLowerInvariant();
+    }
+
+    private static NativeClientPatchState ReadState(string path) =>
+        JsonSerializer.Deserialize<NativeClientPatchState>(File.ReadAllText(path), JsonOptions) ??
+        throw new InvalidDataException($"Invalid native patch state: {path}");
+
+    private static void WriteState(string path, NativeClientPatchState state)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, JsonSerializer.Serialize(state, JsonOptions));
+    }
+}

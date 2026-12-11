@@ -82,3 +82,24 @@ https://127.0.0.1:<gateway-https-port>/ofcm/admin
 5. 客户端背包和目录不再转圈，物品 numeric ID 绑定成功。
 6. 玩家 A/B 对同一 numeric ID 的自定义内容互不串线。
 7. 卸载 Mod 后未绑定玩家仍可走原版路径。
+
+## Native scene patches
+
+Native scene mods are installed before `rf4_x64.exe` starts. The OFCM CLI is included
+in the staging package under `tools\ofcm` and requires the .NET 10 runtime:
+
+```text
+Rf4.Ofcm.Cli.exe native plan    <mods-dir> --game-dir <game-dir>
+Rf4.Ofcm.Cli.exe native apply   <mods-dir> --game-dir <game-dir>
+Rf4.Ofcm.Cli.exe native verify  --game-dir <game-dir>
+Rf4.Ofcm.Cli.exe native restore --game-dir <game-dir>
+```
+
+The game must be closed during `apply` and `restore`. Native patches use
+`baseSha256`, `targetSha256`, a game-local backup transaction and a global scene/file
+ownership check. Always launch the client with the required region, for example:
+
+```powershell
+$env:RF4_OFCM_PRIVATE_SERVER_ONLY = '1'
+.\rf4_x64.exe -region CN
+```

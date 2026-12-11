@@ -4,6 +4,7 @@
 
 - Windows x64。
 - .NET 10 SDK。注意不要误用 `C:\Program Files (x86)\dotnet\dotnet.exe`。
+- 项目目标框架：`Rf4.Ofcm.Api` / `Rf4.Ofcm.Core` 多目标 `net6.0;net10.0`；BepInEx 适配层固定 `net6.0`；测试、CLI 和构建工具统一 `net10.0`。
 - Go 1.27.3（仅服务端 Overlay 验证需要）。
 - 自有 RF4 客户端的 `GameAssembly.dll` 和匹配 metadata（仅生成 interop 时需要）。
 - BepInEx `6.0.0-be.793+dbc82f0`。

@@ -12,6 +12,11 @@ static int CliMain(string[] args)
     }
 
     var command = args[0];
+    if (string.Equals(command, "native", StringComparison.OrdinalIgnoreCase))
+    {
+        return Native(args);
+    }
+
     if (args.Length < 2)
     {
         Console.Error.WriteLine("Missing mods directory.");
@@ -32,6 +37,101 @@ static int CliMain(string[] args)
         "run" => Run(modsDirectory, gameVersion),
         _ => Unknown(command)
     };
+}
+
+
+static int Native(string[] args)
+{
+    if (args.Length < 2)
+    {
+        Console.Error.WriteLine("Usage: native <plan|apply|verify|restore> [mods-dir] --game-dir <game-dir>");
+        return 2;
+    }
+
+    var action = args[1].ToLowerInvariant();
+    var gameVersion = ReadOption(args, "--game-version") ?? "4.0.25034";
+    var gameDirectory = ReadOption(args, "--game-dir") ?? Environment.GetEnvironmentVariable("RF4_GAME_DIR");
+    if (string.IsNullOrWhiteSpace(gameDirectory))
+    {
+        Console.Error.WriteLine("Missing --game-dir (or RF4_GAME_DIR).");
+        return 2;
+    }
+
+    if (action == "verify")
+    {
+        var messages = NativeClientPatchService.Verify(gameDirectory);
+        foreach (var message in messages)
+        {
+            Console.WriteLine($"  {message}");
+        }
+        return messages.All(message => message.StartsWith("ok ", StringComparison.Ordinal)) ? 0 : 1;
+    }
+
+    if (action == "restore")
+    {
+        var result = NativeClientPatchService.Restore(gameDirectory);
+        foreach (var message in result.Messages)
+        {
+            Console.WriteLine($"  {message}");
+        }
+        Console.WriteLine(result.Ok ? "NATIVE PATCH RESTORED" : "NATIVE PATCH RESTORE FAILED");
+        return result.Ok ? 0 : 1;
+    }
+
+    if (action is not ("plan" or "apply") || args.Length < 3)
+    {
+        Console.Error.WriteLine($"Unknown or incomplete native action: {action}");
+        return 2;
+    }
+
+    var modsDirectory = Path.GetFullPath(args[2]);
+    var plan = NativeClientPatchService.Plan(
+        modsDirectory,
+        gameDirectory,
+        gameVersion,
+        OfcmApi.ParsedVersion);
+    PrintNativePlan(plan);
+    if (plan.HasBlockingIssues)
+    {
+        return 1;
+    }
+    if (action == "plan")
+    {
+        return 0;
+    }
+
+    var apply = NativeClientPatchService.Apply(plan, gameDirectory);
+    foreach (var message in apply.Messages)
+    {
+        Console.WriteLine($"  {message}");
+    }
+    Console.WriteLine(apply.Ok
+        ? apply.Changed ? "NATIVE PATCH APPLIED" : "NATIVE PATCH ALREADY CURRENT"
+        : "NATIVE PATCH FAILED");
+    return apply.Ok ? 0 : 1;
+}
+
+static void PrintNativePlan(NativeClientPatchPlan plan)
+{
+    Console.WriteLine($"Native plan: files={plan.Files.Count}, scenes={plan.BuildScenes.Count}, region={plan.Region ?? "<none>"}");
+    foreach (var file in plan.Files)
+    {
+        Console.WriteLine($"  {file.Status,-14} {file.OwnerModId} {file.TargetRelativePath}");
+        if (!string.IsNullOrWhiteSpace(file.Message))
+        {
+            Console.WriteLine($"    {file.Message}");
+        }
+    }
+    foreach (var scene in plan.BuildScenes)
+    {
+        Console.WriteLine(
+            $"  SCENE          {scene.OwnerModId} index={scene.SceneBuildIndex} " +
+            $"{scene.SceneName} <- {scene.SceneFile}");
+    }
+    foreach (var issue in plan.Issues)
+    {
+        Console.WriteLine($"  ISSUE {issue}");
+    }
 }
 
 static int ListMods(string modsDirectory, string gameVersion)
@@ -252,6 +352,10 @@ static void PrintUsage()
     Console.WriteLine("  validate <mods-dir> [--game-version 4.0.25034]");
     Console.WriteLine("  manifest <mods-dir> [--game-version 4.0.25034]");
     Console.WriteLine("  run      <mods-dir> [--game-version 4.0.25034]");
+    Console.WriteLine("  native plan    <mods-dir> --game-dir <game-dir>");
+    Console.WriteLine("  native apply   <mods-dir> --game-dir <game-dir>");
+    Console.WriteLine("  native verify  --game-dir <game-dir>");
+    Console.WriteLine("  native restore --game-dir <game-dir>");
 }
 
 internal sealed class DemoSession : ISessionContext

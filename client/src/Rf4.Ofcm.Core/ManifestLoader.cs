@@ -71,7 +71,8 @@ public static class ManifestLoader
                 NativeEntry = nativeEntry,
                 ContentFiles = contentFiles,
                 Capabilities = capabilities,
-                Hooks = hooks
+                Hooks = hooks,
+                Native = client?.Native
             };
             var manifest = new ModManifest
             {
@@ -88,6 +89,7 @@ public static class ManifestLoader
                 NativeEntry = nativeEntry,
                 Hooks = hooks,
                 Client = normalizedClient,
+                Native = client?.Native,
                 Dependencies = StringArray(root, "dependencies"),
                 LoadAfter = StringArray(root, "loadAfter"),
                 ContentFiles = contentFiles,
@@ -133,7 +135,77 @@ public static class ManifestLoader
             NativeEntry = OptionalString(client, "nativeEntry"),
             ContentFiles = StringArray(client, "contentFiles"),
             Capabilities = StringArray(client, "capabilities"),
-            Hooks = ReadHooks(client)
+            Hooks = ReadHooks(client),
+            Native = ReadNativeClientPart(client)
+        };
+    }
+
+    private static NativeClientManifest? ReadNativeClientPart(JsonElement client)
+    {
+        if (!client.TryGetProperty("native", out var native) || native.ValueKind == JsonValueKind.Null)
+        {
+            return null;
+        }
+        if (native.ValueKind != JsonValueKind.Object)
+        {
+            throw new ManifestException("'client.native' must be an object.");
+        }
+
+        var files = new List<NativeClientFile>();
+        if (native.TryGetProperty("files", out var fileArray) && fileArray.ValueKind != JsonValueKind.Null)
+        {
+            if (fileArray.ValueKind != JsonValueKind.Array)
+            {
+                throw new ManifestException("'client.native.files' must be an array.");
+            }
+            foreach (var item in fileArray.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object)
+                {
+                    throw new ManifestException("Each client.native.files entry must be an object.");
+                }
+                files.Add(new NativeClientFile
+                {
+                    Id = OptionalString(item, "id") ?? string.Empty,
+                    Path = OptionalString(item, "path") ?? string.Empty,
+                    Source = OptionalString(item, "source") ?? string.Empty,
+                    Mode = (OptionalString(item, "mode") ?? "copy").ToLowerInvariant(),
+                    BaseSha256 = OptionalString(item, "baseSha256"),
+                    TargetSha256 = OptionalString(item, "targetSha256") ?? string.Empty,
+                    Backup = OptionalBool(item, "backup") ?? true,
+                    Required = OptionalBool(item, "required") ?? true
+                });
+            }
+        }
+
+        var buildScenes = new List<NativeBuildScene>();
+        if (native.TryGetProperty("buildScenes", out var sceneArray) && sceneArray.ValueKind != JsonValueKind.Null)
+        {
+            if (sceneArray.ValueKind != JsonValueKind.Array)
+            {
+                throw new ManifestException("'client.native.buildScenes' must be an array.");
+            }
+            foreach (var item in sceneArray.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object)
+                {
+                    throw new ManifestException("Each client.native.buildScenes entry must be an object.");
+                }
+                buildScenes.Add(new NativeBuildScene
+                {
+                    SceneName = OptionalString(item, "sceneName") ?? string.Empty,
+                    SceneAssetPath = OptionalString(item, "sceneAssetPath") ?? string.Empty,
+                    SceneBuildIndex = OptionalInt(item, "sceneBuildIndex") ?? -1,
+                    SceneFile = OptionalString(item, "sceneFile") ?? string.Empty
+                });
+            }
+        }
+
+        return new NativeClientManifest
+        {
+            Files = files,
+            BuildScenes = buildScenes,
+            Region = OptionalString(native, "region")
         };
     }
 
@@ -275,6 +347,8 @@ public static class ManifestLoader
             ValidateRelativePath(libraryPath, "nativeLibraryPaths");
         }
 
+        ValidateNativeClient(manifest.Native);
+
         if (manifest.Capabilities.Count > 64)
         {
             throw new ManifestException("capabilities cannot contain more than 64 entries.");
@@ -363,6 +437,101 @@ public static class ManifestLoader
             }
         }
     }
+
+
+    private static void ValidateNativeClient(NativeClientManifest? native)
+    {
+        if (native is null)
+        {
+            return;
+        }
+
+        if (native.Files.Count == 0 && native.BuildScenes.Count == 0)
+        {
+            throw new ManifestException("client.native must declare at least one file or build scene.");
+        }
+
+        if (!string.IsNullOrWhiteSpace(native.Region) &&
+            (native.Region.Length > 16 ||
+             native.Region.Any(character => !((character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z') || (character >= '0' && character <= '9') || character is '-' or '_'))))
+        {
+            throw new ManifestException("client.native.region must contain only letters, digits, '-' or '_'.");
+        }
+
+        var fileIds = new HashSet<string>(StringComparer.Ordinal);
+        var targetPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var file in native.Files)
+        {
+            if (string.IsNullOrWhiteSpace(file.Id) ||
+                file.Id.Length > 128 ||
+                file.Id.Any(character => !(IsAsciiLetterOrDigit(character) || character is '.' or '_' or '-')))
+            {
+                throw new ManifestException($"Invalid client.native.files id '{file.Id}'.");
+            }
+            if (!fileIds.Add(file.Id))
+            {
+                throw new ManifestException($"Duplicate client.native.files id '{file.Id}'.");
+            }
+            ValidateRelativePath(file.Path, "client.native.files.path");
+            ValidateRelativePath(file.Source, "client.native.files.source");
+            if (string.IsNullOrWhiteSpace(file.Path) || string.IsNullOrWhiteSpace(file.Source))
+            {
+                throw new ManifestException("client.native.files entries require path and source.");
+            }
+            if (!targetPaths.Add(file.Path))
+            {
+                throw new ManifestException($"Duplicate client.native target path '{file.Path}'.");
+            }
+            if (!string.Equals(file.Mode, "copy", StringComparison.Ordinal))
+            {
+                throw new ManifestException($"Unsupported client.native file mode '{file.Mode}'.");
+            }
+            if (!IsSha256(file.TargetSha256))
+            {
+                throw new ManifestException(
+                    $"client.native.files '{file.Id}' requires a 64-character targetSha256.");
+            }
+            if (!string.IsNullOrWhiteSpace(file.BaseSha256) && !IsSha256(file.BaseSha256))
+            {
+                throw new ManifestException(
+                    $"client.native.files '{file.Id}' has an invalid baseSha256.");
+            }
+        }
+
+        var sceneNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var scenePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var sceneIndices = new HashSet<int>();
+        var sceneFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var scene in native.BuildScenes)
+        {
+            if (string.IsNullOrWhiteSpace(scene.SceneName) || string.IsNullOrWhiteSpace(scene.SceneAssetPath))
+            {
+                throw new ManifestException("client.native.buildScenes entries require sceneName and sceneAssetPath.");
+            }
+            ValidateRelativePath(scene.SceneAssetPath, "client.native.buildScenes.sceneAssetPath");
+            ValidateRelativePath(scene.SceneFile, "client.native.buildScenes.sceneFile");
+            if (string.IsNullOrWhiteSpace(scene.SceneFile))
+            {
+                throw new ManifestException("client.native.buildScenes entries require sceneFile.");
+            }
+            if (scene.SceneBuildIndex < 0)
+            {
+                throw new ManifestException("client.native.buildScenes.sceneBuildIndex must be non-negative.");
+            }
+            if (!sceneNames.Add(scene.SceneName) ||
+                !scenePaths.Add(scene.SceneAssetPath) ||
+                !sceneIndices.Add(scene.SceneBuildIndex) ||
+                !sceneFiles.Add(scene.SceneFile))
+            {
+                throw new ManifestException("client.native.buildScenes contains a duplicate scene identity.");
+            }
+        }
+    }
+
+    private static bool IsSha256(string? value) =>
+        !string.IsNullOrWhiteSpace(value) &&
+        value.Length == 64 &&
+        value.All(Uri.IsHexDigit);
 
     private static ServerModManifest? ReadServerPart(JsonElement root)
     {

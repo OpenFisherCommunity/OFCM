@@ -25,6 +25,33 @@ public sealed class HookDescriptor
     public string Mode { get; init; } = "inline";
 }
 
+public sealed class NativeClientFile
+{
+    public string Id { get; init; } = string.Empty;
+    public string Path { get; init; } = string.Empty;
+    public string Source { get; init; } = string.Empty;
+    public string Mode { get; init; } = "copy";
+    public string? BaseSha256 { get; init; }
+    public string TargetSha256 { get; init; } = string.Empty;
+    public bool Backup { get; init; } = true;
+    public bool Required { get; init; } = true;
+}
+
+public sealed class NativeBuildScene
+{
+    public string SceneName { get; init; } = string.Empty;
+    public string SceneAssetPath { get; init; } = string.Empty;
+    public int SceneBuildIndex { get; init; }
+    public string SceneFile { get; init; } = string.Empty;
+}
+
+public sealed class NativeClientManifest
+{
+    public IReadOnlyList<NativeClientFile> Files { get; init; } = Array.Empty<NativeClientFile>();
+    public IReadOnlyList<NativeBuildScene> BuildScenes { get; init; } = Array.Empty<NativeBuildScene>();
+    public string? Region { get; init; }
+}
+
 public sealed class ClientModManifest
 {
     public bool Enabled { get; init; } = true;
@@ -35,4 +62,5 @@ public sealed class ClientModManifest
     public IReadOnlyList<string> ContentFiles { get; init; } = Array.Empty<string>();
     public IReadOnlyList<string> Capabilities { get; init; } = Array.Empty<string>();
     public IReadOnlyList<HookDescriptor> Hooks { get; init; } = Array.Empty<HookDescriptor>();
+    public NativeClientManifest? Native { get; init; }
 }

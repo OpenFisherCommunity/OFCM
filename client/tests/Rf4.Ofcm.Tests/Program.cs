@@ -41,6 +41,9 @@ var tests = new (string Name, Action Run)[]
     ("manifest parses server and shared parts", ManifestParsesServerAndSharedParts),
     ("manifest parses content-only server runtime", ManifestParsesContentOnlyServerRuntime),
     ("manifest parses native runtime and hook metadata", ManifestParsesNativeRuntimeAndHooks),
+    ("manifest parses native client patch", ManifestParsesNativeClientPatch),
+    ("native client patch applies and restores", NativeClientPatchAppliesAndRestores),
+    ("native client patch rejects conflicting targets", NativeClientPatchRejectsConflictingTargets),
     ("manifest rejects native hook without target", ManifestRejectsNativeHookWithoutTarget),
     ("manifest requires hook capability", ManifestRequiresHookCapability),
     ("manifest rejects managed hooks", ManifestRejectsManagedHooks),
@@ -1674,6 +1677,192 @@ static void ModStateRefreshAndCasUpdate()
     service.DrainMainThread();
     AssertEqual(2L, service.Revision);
 }
+
+static void ManifestParsesNativeClientPatch()
+{
+    WithTempRoot(root =>
+    {
+        var mod = Path.Combine(root, "example.native");
+        var sourceDir = Path.Combine(mod, "client", "native");
+        Directory.CreateDirectory(sourceDir);
+        File.WriteAllText(Path.Combine(sourceDir, "globalgamemanagers"), "target-global");
+        File.WriteAllText(Path.Combine(sourceDir, "level29"), "target-level");
+        var globalHash = Sha256Hex(Path.Combine(sourceDir, "globalgamemanagers"));
+        var levelHash = Sha256Hex(Path.Combine(sourceDir, "level29"));
+        File.WriteAllText(Path.Combine(mod, "mod.json"), $$"""
+        {
+          "id": "example.native",
+          "version": "1.0.0",
+          "apiVersion": "0.8.0",
+          "gameVersion": "4.0.25034",
+          "client": {
+            "runtime": "none",
+            "native": {
+              "region": "CN",
+              "files": [
+                {
+                  "id": "global",
+                  "path": "rf4_x64_Data/globalgamemanagers",
+                  "source": "client/native/globalgamemanagers",
+                  "baseSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "targetSha256": "{{globalHash}}"
+                },
+                {
+                  "id": "level29",
+                  "path": "rf4_x64_Data/level29",
+                  "source": "client/native/level29",
+                  "targetSha256": "{{levelHash}}"
+                }
+              ],
+              "buildScenes": [
+                {
+                  "sceneName": "level_local_test",
+                  "sceneAssetPath": "Assets/Levels/level_local_test/level_local_test.unity",
+                  "sceneBuildIndex": 29,
+                  "sceneFile": "rf4_x64_Data/level29"
+                }
+              ]
+            }
+          }
+        }
+        """);
+
+        var manifest = ManifestLoader.LoadFromDirectory(mod);
+        AssertTrue(manifest.Native is not null);
+        AssertEqual(2, manifest.Native!.Files.Count);
+        AssertEqual(1, manifest.Native.BuildScenes.Count);
+        AssertEqual("CN", manifest.Native.Region);
+        AssertEqual(globalHash, manifest.Native.Files[0].TargetSha256);
+    });
+}
+
+static void NativeClientPatchAppliesAndRestores()
+{
+    WithTempRoot(root =>
+    {
+        var mods = Path.Combine(root, "mods");
+        var mod = Path.Combine(mods, "example.native");
+        var sources = Path.Combine(mod, "client", "native");
+        var game = Path.Combine(root, "game");
+        var data = Path.Combine(game, "rf4_x64_Data");
+        Directory.CreateDirectory(sources);
+        Directory.CreateDirectory(data);
+        File.WriteAllText(Path.Combine(sources, "globalgamemanagers"), "global-target");
+        File.WriteAllText(Path.Combine(sources, "level29"), "level-target");
+        File.WriteAllText(Path.Combine(data, "globalgamemanagers"), "global-base");
+        File.WriteAllText(Path.Combine(data, "level29"), "level-base");
+        var globalBase = Sha256Hex(Path.Combine(data, "globalgamemanagers"));
+        var levelBase = Sha256Hex(Path.Combine(data, "level29"));
+        var globalTarget = Sha256Hex(Path.Combine(sources, "globalgamemanagers"));
+        var levelTarget = Sha256Hex(Path.Combine(sources, "level29"));
+        File.WriteAllText(Path.Combine(mod, "mod.json"), $$"""
+        {
+          "id": "example.native",
+          "version": "1.0.0",
+          "apiVersion": "0.8.0",
+          "gameVersion": "4.0.25034",
+          "client": {
+            "runtime": "none",
+            "native": {
+              "region": "CN",
+              "files": [
+                {
+                  "id": "global",
+                  "path": "rf4_x64_Data/globalgamemanagers",
+                  "source": "client/native/globalgamemanagers",
+                  "baseSha256": "{{globalBase}}",
+                  "targetSha256": "{{globalTarget}}"
+                },
+                {
+                  "id": "level29",
+                  "path": "rf4_x64_Data/level29",
+                  "source": "client/native/level29",
+                  "baseSha256": "{{levelBase}}",
+                  "targetSha256": "{{levelTarget}}"
+                }
+              ],
+              "buildScenes": [
+                {
+                  "sceneName": "level_local_test",
+                  "sceneAssetPath": "Assets/Levels/level_local_test/level_local_test.unity",
+                  "sceneBuildIndex": 29,
+                  "sceneFile": "rf4_x64_Data/level29"
+                }
+              ]
+            }
+          }
+        }
+        """);
+
+        var plan = NativeClientPatchService.Plan(mods, game, "4.0.25034", OfcmApi.ParsedVersion);
+        AssertEqual(0, plan.Issues.Count);
+        AssertEqual(2, plan.Files.Count(file => file.Status == NativePatchStatuses.Pending));
+        AssertEqual("CN", plan.Region);
+
+        var applied = NativeClientPatchService.Apply(plan, game);
+        AssertTrue(applied.Ok);
+        AssertTrue(applied.Changed);
+        AssertEqual("global-target", File.ReadAllText(Path.Combine(data, "globalgamemanagers")));
+        AssertEqual("level-target", File.ReadAllText(Path.Combine(data, "level29")));
+        AssertTrue(NativeClientPatchService.Verify(game).All(message => message.StartsWith("ok ", StringComparison.Ordinal)));
+
+        var restored = NativeClientPatchService.Restore(game);
+        AssertTrue(restored.Ok);
+        AssertEqual("global-base", File.ReadAllText(Path.Combine(data, "globalgamemanagers")));
+        AssertEqual("level-base", File.ReadAllText(Path.Combine(data, "level29")));
+    });
+}
+
+static void NativeClientPatchRejectsConflictingTargets()
+{
+    WithTempRoot(root =>
+    {
+        var mods = Path.Combine(root, "mods");
+        var game = Path.Combine(root, "game");
+        Directory.CreateDirectory(Path.Combine(game, "rf4_x64_Data"));
+        File.WriteAllText(Path.Combine(game, "rf4_x64_Data", "level29"), "base");
+        var baseHash = Sha256Hex(Path.Combine(game, "rf4_x64_Data", "level29"));
+        for (var index = 1; index <= 2; index++)
+        {
+            var mod = Path.Combine(mods, $"example.native{index}");
+            var source = Path.Combine(mod, "client", "native");
+            Directory.CreateDirectory(source);
+            File.WriteAllText(Path.Combine(source, "level29"), $"target-{index}");
+            var targetHash = Sha256Hex(Path.Combine(source, "level29"));
+            File.WriteAllText(Path.Combine(mod, "mod.json"), $$"""
+            {
+              "id": "example.native{{index}}",
+              "version": "1.0.0",
+              "apiVersion": "0.8.0",
+              "gameVersion": "4.0.25034",
+              "client": {
+                "runtime": "none",
+                "native": {
+                  "files": [
+                    {
+                      "id": "level29",
+                      "path": "rf4_x64_Data/level29",
+                      "source": "client/native/level29",
+                      "baseSha256": "{{baseHash}}",
+                      "targetSha256": "{{targetHash}}"
+                    }
+                  ],
+                  "buildScenes": []
+                }
+              }
+            }
+            """);
+        }
+
+        var plan = NativeClientPatchService.Plan(mods, game, "4.0.25034", OfcmApi.ParsedVersion);
+        AssertTrue(plan.HasBlockingIssues);
+        AssertTrue(plan.Issues.Any(issue => issue.Stage == "native-conflict"));
+    });
+}
+
+static string Sha256Hex(string path) =>
+    Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(path))).ToLowerInvariant();
+
 static void WithTempRoot(Action<string> action)
 {
     var root = Path.Combine(Path.GetTempPath(), "rf4-ofcm-tests", Guid.NewGuid().ToString("N"));

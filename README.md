@@ -11,10 +11,11 @@ OFCM 不把 RF4 的混淆内部结构伪装成一套永久稳定的游戏 API。
 - 四种运行方式：`managed`、`native`、`declarative`、`sidecar`。
 - `mod.json` 清单、依赖排序、循环检测、作用域日志、内容回滚和生命周期。
 - 玩家级内容隔离：`contentHash + contentId` 寻址，numeric ID 按玩家绑定。
-- 物品、钓具、地图、鱼种/地图名册、POI、商店、AssetBundle、聊天命令和 RPC 扩展。
+- 物品、钓具、地图、鱼种/地图名册、POI、商店、AssetBundle、原生客户端场景补丁、聊天命令和 RPC 扩展。
 - 客户端与服务端的 HTTPS 握手、内容哈希、能力校验和 realtime 会话准入。
 - 带 Bearer 鉴权、超时和限速的 RPC，以及 SSE 服务端事件。
 - 服务端 Web Manager：ZIP 安装、启停、隔离卸载、恢复、永久删除、Trust Store 和 Hook 状态。
+- 原生客户端补丁 CLI：`plan` / `apply` / `verify` / `restore`，带基础哈希、事务备份和跨 Mod 目标冲突检测。
 - Ed25519 包签名、密钥 ID、信任库和撤销。
 - 服务端以 Overlay 形式叠加到用户自己的 `rf4_server_simulator` 上，不复制上游本体。
 
@@ -48,7 +49,7 @@ scripts/                仓库级验证脚本
 
 ### 客户端测试
 
-需要 .NET 10 SDK。Core、API 和 BepInEx 插件目标为 `net6.0`，测试和 CLI 目标为 `net10.0`。
+需要 .NET 10 SDK。API 和 Core 多目标 `net6.0;net10.0`；BepInEx 插件保持 `net6.0` 以匹配宿主运行时；测试和 CLI 统一为 `net10.0`。
 
 ```powershell
 dotnet build .\client\tests\Rf4.Ofcm.Tests\Rf4.Ofcm.Tests.csproj -c Debug
