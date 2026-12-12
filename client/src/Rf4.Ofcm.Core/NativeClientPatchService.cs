@@ -22,6 +22,7 @@ public sealed class NativeClientPatchEntry
     public string SourcePath { get; init; } = string.Empty;
     public string TargetRelativePath { get; init; } = string.Empty;
     public string TargetPath { get; init; } = string.Empty;
+    public string Mode { get; init; } = "copy";
     public string? BaseSha256 { get; init; }
     public string TargetSha256 { get; init; } = string.Empty;
     public bool Backup { get; init; } = true;
@@ -156,6 +157,7 @@ public static class NativeClientPatchService
                     SourcePath = source,
                     TargetRelativePath = NormalizeRelative(file.Path),
                     TargetPath = target,
+                    Mode = file.Mode,
                     BaseSha256 = file.BaseSha256?.Trim().ToLowerInvariant(),
                     TargetSha256 = file.TargetSha256.Trim().ToLowerInvariant(),
                     Backup = file.Backup,
@@ -354,7 +356,7 @@ public static class NativeClientPatchService
                 }
                 var stagedPath = SafeCombine(stagingDirectory, file.TargetRelativePath);
                 Directory.CreateDirectory(Path.GetDirectoryName(stagedPath)!);
-                File.Copy(file.SourcePath, stagedPath, overwrite: true);
+                MaterializeSource(file, stagedPath);
                 var stagedHash = Sha256File(stagedPath);
                 if (!string.Equals(stagedHash, file.TargetSha256, StringComparison.OrdinalIgnoreCase))
                 {
@@ -500,7 +502,8 @@ public static class NativeClientPatchService
         }
 
         var sourceHash = Sha256File(entry.SourcePath);
-        if (!string.Equals(sourceHash, entry.TargetSha256, StringComparison.OrdinalIgnoreCase))
+        if (entry.Mode == "copy" &&
+            !string.Equals(sourceHash, entry.TargetSha256, StringComparison.OrdinalIgnoreCase))
         {
             entry.Status = NativePatchStatuses.HashMismatch;
             entry.Message = $"Native source hash mismatch: expected {entry.TargetSha256}, got {sourceHash}.";
@@ -596,6 +599,21 @@ public static class NativeClientPatchService
             throw new ManifestException($"Path escapes its root: {relativePath}");
         }
         return candidate;
+    }
+
+    private static void MaterializeSource(NativeClientPatchEntry file, string destination)
+    {
+        switch (file.Mode)
+        {
+            case "copy":
+                File.Copy(file.SourcePath, destination, overwrite: true);
+                return;
+            case "qdp":
+                Qdp1Codec.DecodeFile(file.SourcePath, file.TargetPath, destination);
+                return;
+            default:
+                throw new InvalidOperationException($"Unsupported native file mode '{file.Mode}'.");
+        }
     }
 
     private static string NormalizeRelative(string path) => path.Trim().Replace('\\', '/');

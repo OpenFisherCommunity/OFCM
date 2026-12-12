@@ -151,6 +151,13 @@ enabled mods. Legacy `buildScenes` remains readable for compatibility but is not
 production format because it cannot support simultaneous map mods safely. See
 `ASSET_RESOURCE_SPEC.md`.
 
+`native.files[].mode` accepts:
+
+- `copy`: the source bytes are the target bytes and `targetSha256` must match the source;
+- `qdp`: the source is a QDP1 patch applied against the declared `baseSha256` target file,
+  and `targetSha256` verifies the materialized result. OFCM supports both COPY and LITERAL
+  opcodes and rejects unknown opcodes or out-of-range COPY spans.
+
 CLI:
 
 ```text

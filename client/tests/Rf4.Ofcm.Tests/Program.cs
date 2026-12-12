@@ -44,6 +44,7 @@ var tests = new (string Name, Action Run)[]
     ("manifest parses native client patch", ManifestParsesNativeClientPatch),
     ("managed scenes are planned without mod-owned build indexes", ManagedScenesArePlannedWithoutModBuildIndexes),
     ("native client patch applies and restores", NativeClientPatchAppliesAndRestores),
+    ("native qdp patch applies and restores", NativeQdpLiteralPatchAppliesAndRestores),
     ("native client patch rejects conflicting targets", NativeClientPatchRejectsConflictingTargets),
     ("manifest rejects native hook without target", ManifestRejectsNativeHookWithoutTarget),
     ("manifest requires hook capability", ManifestRequiresHookCapability),
@@ -1796,7 +1797,10 @@ static void ManagedScenesArePlannedWithoutModBuildIndexes()
         }
 
         var plan = NativeClientPatchService.Plan(mods, game, "4.0.25034", OfcmApi.ParsedVersion);
-        AssertEqual(0, plan.Issues.Count);
+        if (plan.Issues.Count != 0)
+        {
+            throw new InvalidOperationException(string.Join(" | ", plan.Issues.Select(issue => issue.ToString())));
+        }
         AssertEqual(2, plan.ManagedScenes.Count);
         AssertTrue(plan.ManagedScenes.All(scene => scene.BuildIndex == -1));
         AssertEqual(baselineHash, plan.BaselineGlobalGameManagersSha256);
@@ -1926,6 +1930,105 @@ static void NativeClientPatchRejectsConflictingTargets()
         AssertTrue(plan.HasBlockingIssues);
         AssertTrue(plan.Issues.Any(issue => issue.Stage == "native-conflict"));
     });
+}
+
+static void NativeQdpLiteralPatchAppliesAndRestores()
+{
+    WithTempRoot(root =>
+    {
+        var mods = Path.Combine(root, "mods");
+        var mod = Path.Combine(mods, "example.qdp");
+        var sourceDir = Path.Combine(mod, "client", "native");
+        var game = Path.Combine(root, "game");
+        var data = Path.Combine(game, "rf4_x64_Data", "Data");
+        Directory.CreateDirectory(sourceDir);
+        Directory.CreateDirectory(data);
+        var basePath = Path.Combine(data, "example.bin");
+        var targetBytes = System.Text.Encoding.UTF8.GetBytes("base-target");
+        File.WriteAllText(basePath, "base-payload");
+        var patchPath = Path.Combine(sourceDir, "example.qdp");
+        File.WriteAllBytes(patchPath, BuildQdp1CopyAndLiteral(4, 7));
+        var baseHash = Sha256Hex(basePath);
+        var targetHash = Convert.ToHexString(
+            System.Security.Cryptography.SHA256.HashData(targetBytes)).ToLowerInvariant();
+        File.WriteAllText(Path.Combine(mod, "mod.json"), $$"""
+        {
+          "id": "example.qdp",
+          "version": "1.0.0",
+          "apiVersion": "0.8.0",
+          "gameVersion": "4.0.25034",
+          "client": {
+            "runtime": "none",
+            "native": {
+              "files": [
+                {
+                  "id": "qdp",
+                  "path": "rf4_x64_Data/Data/example.bin",
+                  "source": "client/native/example.qdp",
+                  "mode": "qdp",
+                  "baseSha256": "{{baseHash}}",
+                  "targetSha256": "{{targetHash}}"
+                }
+              ]
+            }
+          }
+        }
+        """);
+
+        var plan = NativeClientPatchService.Plan(mods, game, "4.0.25034", OfcmApi.ParsedVersion);
+        if (plan.Issues.Count != 0)
+        {
+            throw new InvalidOperationException(string.Join(" | ", plan.Issues.Select(issue => issue.ToString())));
+        }
+        AssertEqual("qdp", plan.Files[0].Mode);
+        var applied = NativeClientPatchService.Apply(plan, game);
+        AssertTrue(applied.Ok);
+        AssertEqual("base-target", File.ReadAllText(basePath));
+        var restored = NativeClientPatchService.Restore(game);
+        AssertTrue(restored.Ok);
+        AssertEqual("base-payload", File.ReadAllText(basePath));
+    });
+}
+
+static byte[] BuildQdp1CopyAndLiteral(ulong copyLength, ulong literalLength)
+{
+    var operation = new MemoryStream();
+    operation.WriteByte(0x01);
+    WriteUvarint(operation, 0);
+    WriteUvarint(operation, copyLength);
+    operation.WriteByte(0x02);
+    WriteUvarint(operation, literalLength);
+    operation.Write(System.Text.Encoding.UTF8.GetBytes("-target"));
+    operation.WriteByte(0);
+
+    using var compressed = new MemoryStream();
+    using (var zlib = new System.IO.Compression.ZLibStream(
+               compressed,
+               System.IO.Compression.CompressionLevel.SmallestSize,
+               leaveOpen: true))
+    {
+        operation.Position = 0;
+        operation.CopyTo(zlib);
+    }
+
+    var header = new byte[104];
+    System.Text.Encoding.ASCII.GetBytes("QDP1").CopyTo(header, 0);
+    System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(header.AsSpan(16, 8), copyLength + literalLength);
+    var result = new byte[header.Length + compressed.Length];
+    header.CopyTo(result, 0);
+    compressed.ToArray().CopyTo(result, header.Length);
+    return result;
+}
+
+static void WriteUvarint(Stream stream, ulong value)
+{
+    var length = value;
+    while (length >= 0x80)
+    {
+        stream.WriteByte((byte)((length & 0x7F) | 0x80));
+        length >>= 7;
+    }
+    stream.WriteByte((byte)length);
 }
 
 static string Sha256Hex(string path) =>

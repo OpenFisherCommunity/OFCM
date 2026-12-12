@@ -413,6 +413,7 @@ public static class NativeSceneMergeService
             SourcePath = source,
             TargetRelativePath = target,
             TargetPath = Path.Combine(gameRoot, target.Replace('/', Path.DirectorySeparatorChar)),
+            Mode = "copy",
             TargetSha256 = Sha256File(source),
             Backup = true,
             Required = true,

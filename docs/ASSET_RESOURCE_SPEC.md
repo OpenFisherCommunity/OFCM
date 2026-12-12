@@ -86,6 +86,12 @@ must back up every existing target and record a transaction under
 `<game>/.ofcm/native/state.json`. Applying a different transaction without restoring the
 current one is rejected.
 
+Legacy Workshop resources may use `mode: "qdp"`. OFCM resolves QDP1 COPY operations
+against the exact verified base file, appends LITERAL operations, and verifies the final
+`targetSha256` in staging before touching the game directory. QDP is a transport format,
+not an ownership boundary: item IDs, scene indexes, and shared target paths remain under
+OFCM allocation/conflict control.
+
 ### Managed scenes
 
 Map mods declare `client.native.managedScenes` with only:

@@ -519,7 +519,7 @@ public static class ManifestLoader
             {
                 throw new ManifestException($"Duplicate client.native target path '{file.Path}'.");
             }
-            if (!string.Equals(file.Mode, "copy", StringComparison.Ordinal))
+            if (file.Mode is not ("copy" or "qdp"))
             {
                 throw new ManifestException($"Unsupported client.native file mode '{file.Mode}'.");
             }
