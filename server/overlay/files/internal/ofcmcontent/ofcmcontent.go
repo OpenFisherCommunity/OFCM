@@ -32,8 +32,9 @@ const (
 
 	// Map data can contain dense water masks and points of interest. Keep a
 	// larger, still bounded payload for maps while ordinary content remains small.
-	maxContentDataBytes    = 64 * 1024
-	maxMapContentDataBytes = 1024 * 1024
+	maxContentDataBytes     = 64 * 1024
+	maxMapContentDataBytes  = 1024 * 1024
+	maxShopContentDataBytes = 8 * 1024 * 1024
 )
 
 // Mod 描述客户端加载的一个 Mod。ContentHash 可为空；总内容哈希仍必须提交。
@@ -461,8 +462,11 @@ func normalizeContent(values []ContentDefinition) ([]ContentDefinition, error) {
 			return nil, fmt.Errorf("too_many_content_properties")
 		}
 		dataLimit := maxContentDataBytes
-		if strings.EqualFold(kind, "map") {
+		switch {
+		case strings.EqualFold(kind, "map"):
 			dataLimit = maxMapContentDataBytes
+		case strings.EqualFold(kind, "shop"):
+			dataLimit = maxShopContentDataBytes
 		}
 		data, err := normalizeObjectJSON(value.Data, dataLimit)
 		if err != nil {

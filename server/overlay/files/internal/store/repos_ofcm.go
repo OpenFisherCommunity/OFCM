@@ -538,7 +538,7 @@ func (d *DB) ResolveOfcmShop(ctx context.Context, userID int64, shopID string) (
 		    ON d.content_hash=s.content_hash AND d.content_id=s.shop_id AND lower(d.kind)='shop'
 		  LEFT JOIN current b ON 1=1
 		  LEFT JOIN ofcm_mod_install mi ON mi.mod_id=d.mod_id
-		 WHERE s.shop_id=?
+		 WHERE (s.shop_id=? OR json_extract(d.properties_json,'$.nativeStoreId')=?)
 		   AND (
 		     COALESCE(mi.enabled,1)=1
 		     AND lower(COALESCE(json_extract(mi.manifest_json,'$.scope'),'player'))='global'
@@ -547,13 +547,14 @@ func (d *DB) ResolveOfcmShop(ctx context.Context, userID int64, shopID string) (
 		        WHERE lower(COALESCE(json_extract(j.value,'$.id'),''))=lower(d.mod_id)
 		     ))
 		   )
-		 ORDER BY CASE
+		 ORDER BY CASE WHEN s.shop_id=? THEN 0 ELSE 1 END,
+		          CASE
 		            WHEN s.content_hash=COALESCE(NULLIF(mi.contract_hash,''),NULLIF(mi.server_hash,''),'#') THEN 0
 		            WHEN s.content_hash=COALESCE(b.content_hash,'') THEN 1
 		            ELSE 2
 		          END,
 		          s.updated_at DESC
-		 LIMIT 1`, userID, float64(time.Now().Unix()), strings.TrimSpace(shopID)).
+		 LIMIT 1`, userID, float64(time.Now().Unix()), strings.TrimSpace(shopID), strings.TrimSpace(shopID), strings.TrimSpace(shopID)).
 		Scan(&shop.ContentHash, &shop.ShopID, &shop.ModID, &shop.DisplayName, &shop.DataJSON)
 	if err == sql.ErrNoRows {
 		return shop, false, nil

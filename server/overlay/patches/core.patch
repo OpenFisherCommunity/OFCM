@@ -1462,6 +1462,51 @@ index e877e57..25e972a 100644
  }
  
  // GetItemByGUID 取单个物品行。
+--- a/internal/store/repos2.go
++++ b/internal/store/repos2.go
+@@ -677,24 +677,40 @@
+ 
+ // ShopItems 返回某店最终生效货架：优先精确门店数据，其次同 kind/品牌，
+ // 再使用同类代表货架，最后按 store_id 应用后台覆盖。未知店或缺少货架定义时
+ // 返回空货架，不使用全局价目伪造商品集合。
+ func (d *DB) ShopItems(ctx context.Context, storeID string) ([]*ShopPrice, error) {
++	if ofcmItems, found, err := d.ofcmNativeShopItems(ctx, storeID); err != nil {
++		return nil, err
++	} else if found {
++		return ofcmItems, nil
++	}
+ 	shelf, err := d.effectiveShopShelf(ctx, storeID)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+ 	return shelf.Effective, nil
+ }
+ 
+ // ShopItemGet 单 SKU 的最终价格/库存；商品不在该店生效货架时返回 sql.ErrNoRows。
+ func (d *DB) ShopItemGet(ctx context.Context, storeID, itemID string) (*ShopPrice, error) {
++	itemID = strings.TrimSpace(itemID)
++	if ofcmItems, found, err := d.ofcmNativeShopItems(ctx, storeID); err != nil {
++		return nil, err
++	} else if found {
++		for _, p := range ofcmItems {
++			if p.ItemID == itemID {
++				v := *p
++				return &v, nil
++			}
++		}
++		return nil, sql.ErrNoRows
++	}
+ 	shelf, err := d.effectiveShopShelf(ctx, storeID)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	itemID = strings.TrimSpace(itemID)
+ 	for _, p := range shelf.Effective {
+ 		if p.ItemID == itemID {
+ 			v := *p
+ 			return &v, nil
+ 		}
+
 diff --git a/internal/store/repos_integrity.go b/internal/store/repos_integrity.go
 index 4ff7b50..495efdf 100644
 --- a/internal/store/repos_integrity.go

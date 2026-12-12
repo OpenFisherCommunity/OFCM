@@ -165,6 +165,16 @@ func TestNormalizeMapContentData(t *testing.T) {
 		t.Fatal("expected oversized map content data rejection")
 	}
 
+	req.Content[0].Kind = "shop"
+	req.Content[0].Data = json.RawMessage(`{"items":"` + strings.Repeat("x", 300*1024) + `"}`)
+	if _, err := NormalizeRequest(req); err != nil {
+		t.Fatalf("shop payload up to 8 MiB should be accepted: %v", err)
+	}
+	req.Content[0].Data = json.RawMessage(`{"items":"` + strings.Repeat("x", 8*1024*1024+1024) + `"}`)
+	if _, err := NormalizeRequest(req); err == nil {
+		t.Fatal("expected oversized shop content data rejection")
+	}
+
 	req.Content[0].Kind = "fish"
 	req.Content[0].Data = json.RawMessage(`{"body":"` + strings.Repeat("x", 65536) + `"}`)
 	if _, err := NormalizeRequest(req); err == nil {

@@ -181,6 +181,34 @@ Bundle 必须带有完整性属性：
 }
 ```
 
+## 原生商店货架
+
+`kind:"shop"` 既可用于 OFCM 自定义商店，也可映射到原版 `22/1` 商店列表和 `22/2/3` 购买路径。映射时使用 `properties.nativeStoreId`，内容 ID 仍必须属于 Mod 命名空间：
+
+```json
+{
+  "id": "community.example.shop.tool_store_901",
+  "kind": "shop",
+  "displayName": "Industrial Goods",
+  "properties": {
+    "nativeStoreId": "tool_store_901"
+  },
+  "data": {
+    "items": [
+      {
+        "id": "example_item",
+        "itemId": "example_item",
+        "silver": 1200,
+        "gold": 8,
+        "stock": 25
+      }
+    ]
+  }
+}
+```
+
+存在该映射时，原生商店列表和购买价格都从当前玩家绑定的 OFCM 内容解析，不使用原版 `shop_item` 行。`silver` 与 `gold` 可同时存在；`stock` 是展示余量，当前本地商店模型不扣减库存。单个商店数据上限为 8 MiB，适合迁移大型原生货架。
+
 ## C# 内容注册
 
 ```csharp
