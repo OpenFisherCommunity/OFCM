@@ -1305,6 +1305,22 @@ index 07dfb7c..9926edc 100644
  }
  
  // itemCols 物品查询的公共列清单（Scan 顺序）。
+diff --git a/internal/gameserver/shop.go b/internal/gameserver/shop.go
+--- a/internal/gameserver/shop.go
++++ b/internal/gameserver/shop.go
+@@ -34,10 +34,11 @@
+ 	items, err := srv.DB.ShopItems(cctx, storeID)
+ 	if err != nil {
+ 		ctx.Log.Warn("读取商店货架失败", "store", storeID, "err", err)
+ 		items = nil
+ 	}
++	ctx.Log.Info("22/1 商店货架", "user", ctx.Sess.Userid, "store", storeID, "items", len(items))
+ 	// 房产货架行必须保留：实测缺失时客户端点击房屋直接转圈（房屋 UI 的
+ 	// 必要数据源），所有权改由档案 f20/f22 携带（见 profilebuild.go）。
+ 	// f3 是货架展示余量：本地商店持续供货，购买只校验价格并扣款，不扣减该值。
+ 	for _, p := range items {
+ 		out.Items = append(out.Items, wiregen.MustMakeObj("ifdefblccde", map[int]*proto.Value{
+
 diff --git a/internal/store/repos2.go b/internal/store/repos2.go
 index e877e57..25e972a 100644
 --- a/internal/store/repos2.go
