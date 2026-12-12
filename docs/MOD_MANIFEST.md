@@ -71,6 +71,7 @@ Hook 必须提供 `export`、`rva` 或 `pattern` 之一。Pattern 必须唯一�
     "runtime": "sidecar",
     "entry": "server/lake-sidecar.exe",
     "contentFiles": ["server/content/items.json"],
+    "configWireDirectory": "server/config_wire",
     "capabilities": ["content.items", "items.grant", "chat.send"],
     "expectedClientContentHash": "",
     "stateSchemaVersion": 1
@@ -82,6 +83,9 @@ Hook 必须提供 `export`、`rva` 或 `pattern` 之一。Pattern 必须唯一�
 - `entry` 是 sidecar 可执行文件，使用 `ofcm.mod.v1` stdio JSON。
 - 服务端不能直接链接上游 Go 内部包。
 - 服务端内容文件由 OFCM 扫描、校验、持久化和玩家隔离解析。
+- `configWireDirectory` 声明该 Mod 需要的原生 `config_wire` 资源目录。它是全局单例资源：
+  多个启用 Mod 声明不同内容时启动失败；内容指纹完全相同才允许复用。目录内必须包含
+  `index.json` 与 `type_1.bin` 至 `type_9.bin`，OFCM 启动时会校验文件大小、SHA1 和版本表。
 
 ## 共享契约
 

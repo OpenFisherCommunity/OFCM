@@ -143,6 +143,7 @@ public sealed class OfcmHost : IDisposable
                     _nativePanels,
                     _ui);
                 ContentFileLoader.Load(_contentRegistry, manifest);
+                _contentRegistry.ValidateOwnerReferences(manifest.Id);
                 var instance = ModEntryLoader.LoadInstance(manifest, context);
                 instance?.OnLoad(context);
                 _loaded.Add(new LoadedMod(manifest, instance, context));

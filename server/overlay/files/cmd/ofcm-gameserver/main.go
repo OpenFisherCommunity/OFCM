@@ -40,6 +40,21 @@ func main() {
 	log.Info("gameserver 启动",
 		"version", buildinfo.Version, "commit", buildinfo.GitCommit,
 		"env", cfg.Env, "tunnel", cfg.Game.Tunnel.Addr)
+	wireStatus, err := gameserver.ConfigureConfigWire(cfg.Gateway.OFCM.ModsDirectory)
+	if err != nil {
+		log.Error("OFCM config_wire 配置无效", "err", err)
+		os.Exit(1)
+	}
+	if wireStatus.Warning != "" {
+		log.Warn("OFCM config_wire 使用内嵌基线", "warning", wireStatus.Warning)
+	}
+	if wireStatus.Source != "embedded" {
+		log.Info("OFCM config_wire 已加载", "source", wireStatus.Source,
+			"mod", wireStatus.ModID, "directory", wireStatus.Directory,
+			"fingerprint", wireStatus.Fingerprint)
+	} else if wireStatus.Warning == "" {
+		log.Info("OFCM config_wire 使用内嵌基线")
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

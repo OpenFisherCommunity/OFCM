@@ -15,10 +15,13 @@ if (-not $SkipServer) {
 }
 
 if (-not $SkipBundle) {
-    $python = Get-Command python -ErrorAction SilentlyContinue
-    if (-not $python) {
+    $pythonCandidates = @(
+        (Join-Path $repoRoot '.deps\native-tool-venv\Scripts\python.exe'),
+        (Get-Command python -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source)
+    ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -Unique
+    if ($pythonCandidates.Count -eq 0) {
         throw 'python not found'
     }
-    & $python.Source -m unittest discover -s (Join-Path $repoRoot 'client\tools\bundle') -p 'test_*.py' -v
+    & $pythonCandidates[0] -m unittest discover -s (Join-Path $repoRoot 'client\tools\bundle') -p 'test_*.py' -v
     if ($LASTEXITCODE -ne 0) { throw 'bundle tool tests failed' }
 }

@@ -61,6 +61,10 @@ var tests = new (string Name, Action Run)[]
     ("ofcm rpc client dispatches filtered sse events", OfcmRpcClientDispatchesFilteredSseEvents),
     ("ofcm ui presentation parses server payloads", OfcmUiPresentationParsesServerPayloads),
     ("asset dependencies enter content manifest", AssetDependenciesEnterContentManifest),
+    ("missing asset dependency is rejected", MissingAssetDependencyIsRejected),
+    ("asset dependency cycle is rejected", AssetDependencyCycleIsRejected),
+    ("asset bundle file must exist", AssetBundleFileMustExist),
+    ("partial asset override is rejected", PartialAssetOverrideIsRejected),
     ("asset bundle metadata parses", AssetBundleMetadataParses),
     ("asset bundle integrity verifies matching hash", AssetBundleIntegrityVerifiesMatchingHash),
     ("asset bundle integrity rejects changed bytes", AssetBundleIntegrityRejectsChangedBytes),
@@ -411,6 +415,9 @@ static void TypedContentPackLoads()
           ]
         }
         """);
+        Directory.CreateDirectory(Path.Combine(mod, "assets"));
+        File.WriteAllText(Path.Combine(mod, "assets", "test-lake.bundle"), "test-lake");
+        File.WriteAllText(Path.Combine(mod, "assets", "fishes.bundle"), "fish-models");
         File.WriteAllText(Path.Combine(mod, "mod.json"), """
         {
           "id": "example.typed",
@@ -856,6 +863,9 @@ static void AssetDependenciesEnterContentManifest()
           ]
         }
         """);
+        Directory.CreateDirectory(Path.Combine(mod, "assets"));
+        File.WriteAllText(Path.Combine(mod, "assets", "base.bundle"), "base");
+        File.WriteAllText(Path.Combine(mod, "assets", "rod.bundle"), "rod");
         File.WriteAllText(Path.Combine(mod, "mod.json"), """
         {
           "id": "example.assets",
@@ -873,6 +883,162 @@ static void AssetDependenciesEnterContentManifest()
         var rod = manifest.Content.Single(entry => entry.Id == "example.assets.rod");
         AssertEqual("example.assets.base", rod.Properties["dependencies"]);
     });
+}
+
+static void MissingAssetDependencyIsRejected()
+{
+    WithTempRoot(root =>
+    {
+        var mods = Path.Combine(root, "Mods");
+        var mod = Path.Combine(mods, "example.assets");
+        Directory.CreateDirectory(Path.Combine(mod, "content"));
+        Directory.CreateDirectory(Path.Combine(mod, "assets"));
+        File.WriteAllText(Path.Combine(mod, "assets", "main.bundle"), "main");
+        File.WriteAllText(Path.Combine(mod, "content", "assets.json"), """
+        {
+          "content": [
+            {
+              "id": "example.assets.main",
+              "kind": "asset",
+              "assetKind": "AssetBundle",
+              "bundleFile": "assets/main.bundle",
+              "assetPath": "Assets/Main.prefab",
+              "dependencies": ["example.assets.missing"],
+              "properties": {
+                "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "unityVersion": "2022.3.62f3"
+              }
+            }
+          ]
+        }
+        """);
+        File.WriteAllText(Path.Combine(mod, "mod.json"), """
+        {
+          "id": "example.assets",
+          "version": "1.0.0",
+          "apiVersion": "0.8.0",
+          "contentFiles": ["content/assets.json"]
+        }
+        """);
+
+        using var host = new OfcmHost(new OfcmHostOptions(mods));
+        var result = host.Load();
+        AssertTrue(result.Issues.Any(issue => issue.Message.Contains("dependency missing", StringComparison.Ordinal)));
+        AssertEqual(0, host.Content.Assets.Count);
+    });
+}
+
+static void AssetDependencyCycleIsRejected()
+{
+    WithTempRoot(root =>
+    {
+        var mods = Path.Combine(root, "Mods");
+        var mod = Path.Combine(mods, "example.assets");
+        Directory.CreateDirectory(Path.Combine(mod, "content"));
+        Directory.CreateDirectory(Path.Combine(mod, "assets"));
+        File.WriteAllText(Path.Combine(mod, "assets", "a.bundle"), "a");
+        File.WriteAllText(Path.Combine(mod, "assets", "b.bundle"), "b");
+        File.WriteAllText(Path.Combine(mod, "content", "assets.json"), """
+        {
+          "content": [
+            {
+              "id": "example.assets.a",
+              "kind": "asset",
+              "assetKind": "AssetBundle",
+              "bundleFile": "assets/a.bundle",
+              "assetPath": "Assets/A.prefab",
+              "dependencies": ["example.assets.b"],
+              "properties": {"sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "unityVersion": "2022.3.62f3"}
+            },
+            {
+              "id": "example.assets.b",
+              "kind": "asset",
+              "assetKind": "AssetBundle",
+              "bundleFile": "assets/b.bundle",
+              "assetPath": "Assets/B.prefab",
+              "dependencies": ["example.assets.a"],
+              "properties": {"sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "unityVersion": "2022.3.62f3"}
+            }
+          ]
+        }
+        """);
+        File.WriteAllText(Path.Combine(mod, "mod.json"), """
+        {
+          "id": "example.assets",
+          "version": "1.0.0",
+          "apiVersion": "0.8.0",
+          "contentFiles": ["content/assets.json"]
+        }
+        """);
+
+        using var host = new OfcmHost(new OfcmHostOptions(mods));
+        var result = host.Load();
+        AssertTrue(result.Issues.Any(issue => issue.Message.Contains("dependency cycle", StringComparison.Ordinal)));
+        AssertEqual(0, host.Content.Assets.Count);
+    });
+}
+
+static void AssetBundleFileMustExist()
+{
+    WithTempRoot(root =>
+    {
+        var mods = Path.Combine(root, "Mods");
+        var mod = Path.Combine(mods, "example.assets");
+        Directory.CreateDirectory(Path.Combine(mod, "content"));
+        File.WriteAllText(Path.Combine(mod, "content", "assets.json"), """
+        {
+          "content": [
+            {
+              "id": "example.assets.missing",
+              "kind": "asset",
+              "assetKind": "AssetBundle",
+              "bundleFile": "assets/missing.bundle",
+              "assetPath": "Assets/Missing.prefab",
+              "properties": {"sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "unityVersion": "2022.3.62f3"}
+            }
+          ]
+        }
+        """);
+        File.WriteAllText(Path.Combine(mod, "mod.json"), """
+        {
+          "id": "example.assets",
+          "version": "1.0.0",
+          "apiVersion": "0.8.0",
+          "contentFiles": ["content/assets.json"]
+        }
+        """);
+
+        using var host = new OfcmHost(new OfcmHostOptions(mods));
+        var result = host.Load();
+        AssertTrue(result.Issues.Any(issue => issue.Message.Contains("bundleFile not found", StringComparison.Ordinal)));
+        AssertEqual(0, host.Content.Assets.Count);
+    });
+}
+
+static void PartialAssetOverrideIsRejected()
+{
+    var registry = new ContentRegistry();
+    var properties = new Dictionary<string, string>
+    {
+        [AssetBundleMetadata.Sha256Property] = new string('a', 64),
+        [AssetBundleMetadata.UnityVersionProperty] = "2022.3.62f3"
+    };
+    var threw = false;
+    try
+    {
+        registry.RegisterAsset("example.assets", new AssetContentDefinition(
+            "example.assets.model",
+            AssetContentKind.FishModel,
+            "assets/model.bundle",
+            "model",
+            properties,
+            sourceBundle: "fishes"));
+    }
+    catch (InvalidDataException exception)
+    {
+        threw = exception.Message.Contains("both sourceBundle and sourceAssetId", StringComparison.Ordinal);
+    }
+    AssertTrue(threw);
 }
 
 static void HostExposesInjectedAssetService()
@@ -942,7 +1108,8 @@ static void ManifestParsesServerAndSharedParts()
             "entry": "server/Example.Server.exe",
             "contentFiles": ["shared/items.json", "server/shops.json"],
             "capabilities": ["content.items", "items.grant"],
-            "stateSchemaVersion": 2
+            "stateSchemaVersion": 2,
+            "configWireDirectory": "server/config_wire"
           },
           "shared": {
             "contractFile": "shared/contract.json",
@@ -956,6 +1123,7 @@ static void ManifestParsesServerAndSharedParts()
         AssertEqual("server/Example.Server.exe", manifest.Server.Entry);
         AssertSequence(new[] { "content.items", "items.grant" }, manifest.Server.Capabilities);
         AssertEqual(2, manifest.Server.StateSchemaVersion);
+        AssertEqual("server/config_wire", manifest.Server.ConfigWireDirectory);
         AssertTrue(manifest.Shared is not null);
         AssertEqual("shared/contract.json", manifest.Shared!.ContractFile);
         AssertEqual(3, manifest.Shared.ContractVersion);
@@ -1606,6 +1774,8 @@ static void BundleContentRequiresIntegrityMetadata()
           ]
         }
         """);
+        Directory.CreateDirectory(Path.Combine(mod, "assets"));
+        File.WriteAllText(Path.Combine(mod, "assets", "example.bundle"), "bundle");
         File.WriteAllText(Path.Combine(mod, "mod.json"), """
         {
           "id": "example.assets",

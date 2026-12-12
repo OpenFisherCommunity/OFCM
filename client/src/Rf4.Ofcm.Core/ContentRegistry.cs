@@ -148,6 +148,16 @@ internal sealed class ContentRegistry : IContentCatalog
         {
             throw new ArgumentException("Asset bundle file and asset path are required.", nameof(asset));
         }
+        ValidateRelativeAssetPath(asset.BundleFile, "bundleFile");
+        if (!string.IsNullOrWhiteSpace(asset.SourceBundle))
+        {
+            ValidateRelativeAssetPath(asset.SourceBundle, "sourceBundle");
+        }
+        if ((asset.SourceBundle is null) != (asset.SourceAssetId is null))
+        {
+            throw new InvalidDataException(
+                $"Asset '{asset.Id}' must declare both sourceBundle and sourceAssetId, or neither.");
+        }
 
         ValidateBundleMetadata("asset", asset.BundleMetadata);
 
@@ -217,6 +227,86 @@ internal sealed class ContentRegistry : IContentCatalog
 
         definition = null;
         return false;
+    }
+
+    public void ValidateOwnerReferences(string ownerModId)
+    {
+        lock (_gate)
+        {
+            var ownedAssets = _assets.Values
+                .Where(entry => string.Equals(entry.OwnerModId, ownerModId, StringComparison.Ordinal))
+                .Select(entry => entry.Definition)
+                .ToList();
+            foreach (var asset in ownedAssets)
+            {
+                foreach (var dependency in asset.Dependencies)
+                {
+                    if (string.Equals(dependency, asset.Id, StringComparison.Ordinal))
+                    {
+                        throw new InvalidDataException($"OFCM asset dependency cycle: asset '{asset.Id}' depends on itself.");
+                    }
+                    if (!_assets.ContainsKey(dependency))
+                    {
+                        throw new InvalidDataException(
+                            $"OFCM asset dependency missing: '{asset.Id}' requires '{dependency}'.");
+                    }
+                }
+            }
+
+            foreach (var fish in _fish.Values
+                         .Where(entry => string.Equals(entry.OwnerModId, ownerModId, StringComparison.Ordinal))
+                         .Select(entry => entry.Definition))
+            {
+                foreach (var assetId in fish.ModelAssetIds)
+                {
+                    if (!_assets.ContainsKey(assetId))
+                    {
+                        throw new InvalidDataException(
+                            $"OFCM fish model asset missing: fish '{fish.Id}' requires '{assetId}'.");
+                    }
+                }
+            }
+
+            var states = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var asset in ownedAssets)
+            {
+                VisitAsset(asset.Id, states);
+            }
+        }
+    }
+
+    private void VisitAsset(string assetId, IDictionary<string, int> states)
+    {
+        if (states.TryGetValue(assetId, out var state))
+        {
+            if (state == 1)
+            {
+                throw new InvalidDataException($"OFCM asset dependency cycle detected at '{assetId}'.");
+            }
+            return;
+        }
+
+        states[assetId] = 1;
+        if (_assets.TryGetValue(assetId, out var entry))
+        {
+            foreach (var dependency in entry.Definition.Dependencies)
+            {
+                VisitAsset(dependency, states);
+            }
+        }
+        states[assetId] = 2;
+    }
+
+    private static void ValidateRelativeAssetPath(string path, string fieldName)
+    {
+        var normalized = path.Trim().Replace('\\', '/');
+        if (normalized.Length == 0 || normalized.StartsWith("/", StringComparison.Ordinal) ||
+            normalized.Split('/').Any(part => part == "..") ||
+            (normalized.Length >= 2 && normalized[1] == ':'))
+        {
+            throw new InvalidDataException(
+                $"Asset {fieldName} must be a relative path inside the Mod: {path}");
+        }
     }
 
     public void RemoveAllByOwner(string ownerModId)

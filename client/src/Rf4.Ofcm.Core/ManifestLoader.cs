@@ -413,6 +413,7 @@ public static class ManifestLoader
         if (manifest.Server is { } server)
         {
             ValidateRelativePath(server.Entry, "server.entry");
+            ValidateRelativePath(server.ConfigWireDirectory, "server.configWireDirectory");
             foreach (var contentFile in server.ContentFiles)
             {
                 ValidateRelativePath(contentFile, "server.contentFiles");
@@ -450,9 +451,10 @@ public static class ManifestLoader
 
             if (server.Enabled &&
                 string.IsNullOrWhiteSpace(server.Entry) &&
-                server.ContentFiles.Count == 0)
+                server.ContentFiles.Count == 0 &&
+                string.IsNullOrWhiteSpace(server.ConfigWireDirectory))
             {
-                throw new ManifestException("server part requires entry or contentFiles.");
+                throw new ManifestException("server part requires entry, contentFiles or configWireDirectory.");
             }
         }
 
@@ -637,6 +639,7 @@ public static class ManifestLoader
             Capabilities = StringArray(server, "capabilities"),
             ExpectedClientContentHash = OptionalString(server, "expectedClientContentHash"),
             StateSchemaVersion = OptionalInt(server, "stateSchemaVersion") ?? 1,
+            ConfigWireDirectory = OptionalString(server, "configWireDirectory"),
             Settings = StringDictionary(server, "settings")
         };
     }

@@ -24,6 +24,11 @@ Every file-backed asset and map scene declares:
 
 The same `bundleFile + assetPath` pair may be registered by only one mod. If two mods need the same resource, one mod must export it and the other must declare a dependency instead of registering a duplicate resource.
 
+The client validates the resource graph before invoking a Mod entrypoint: the declared bundle
+file must exist inside the owning Mod, every asset `dependencies` ID must already resolve,
+cycles are rejected, and fish `modelAssetIds` must resolve to registered assets. A failed
+graph removes all content owned by that Mod from the live registry.
+
 ## Asset Overrides
 
 An asset override is identified by:
@@ -61,6 +66,25 @@ ignored by the injector and never establish ownership.
 
 Conflicts are deterministic and fail the affected mod load with an explicit `OFCM ... conflict` error. OFCM does not silently choose a winner based on filesystem or load order. This keeps diagnostics stable when several mods are enabled.
 
+
+## Server Global Resource Overrides
+
+`server.configWireDirectory` is a server-side global resource, not a per-player content entry.
+At most one distinct resource fingerprint may be enabled across all server Mods.
+
+- The directory must stay inside the owning Mod package.
+- `index.json` must declare exactly nine `versions` and nine `types` entries.
+- Every `type_1.bin` through `type_9.bin` must exist, match its declared byte length,
+  and match both its SHA1 and the corresponding version entry.
+- Multiple enabled Mods may declare byte-identical resource sets.
+- Different declarations fail startup with an explicit `config_wire conflict`; load order
+  never selects a winner.
+- `RF4_CONFIG_WIRE_DIR` may override discovery for development. An invalid override is
+  rejected loudly and falls back to the embedded OFCM baseline; it is never read partially.
+
+The resource fingerprint covers `index.json`, every type file name, byte length, and SHA1.
+Server Mod hashes include the declared resource directory so changing wire data changes the
+published `serverHash`.
 
 ## Native Client Patches
 

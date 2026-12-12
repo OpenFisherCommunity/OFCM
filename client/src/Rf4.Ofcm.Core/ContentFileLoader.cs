@@ -74,7 +74,9 @@ internal static class ContentFileLoader
                 switch (kind.Trim().ToLowerInvariant())
                 {
                     case "asset":
-                        registry.RegisterAsset(manifest.Id, ParseAsset(id, entry, relativePath));
+                        var asset = ParseAsset(id, entry, relativePath);
+                        PathSafety.ResolveExistingFile(manifest.DirectoryPath, asset.BundleFile, "bundleFile");
+                        registry.RegisterAsset(manifest.Id, asset);
                         break;
                     case "item" when entry.TryGetProperty("systemId", out _) &&
                                        entry.TryGetProperty("categoryId", out _):
@@ -84,7 +86,12 @@ internal static class ContentFileLoader
                         registry.RegisterGear(manifest.Id, ParseGear(id, displayName, entry, relativePath));
                         break;
                     case "map":
-                        registry.RegisterMap(manifest.Id, ParseMap(id, displayName, entry, relativePath));
+                        var map = ParseMap(id, displayName, entry, relativePath);
+                        if (!string.IsNullOrWhiteSpace(map.AssetBundleFile))
+                        {
+                            PathSafety.ResolveExistingFile(manifest.DirectoryPath, map.AssetBundleFile, "assetBundleFile");
+                        }
+                        registry.RegisterMap(manifest.Id, map);
                         break;
                     case "fish":
                         registry.RegisterFish(manifest.Id, ParseFish(id, displayName, entry, relativePath));

@@ -58,6 +58,13 @@ func ServerHash(manifest *Manifest) (string, error) {
 	if strings.TrimSpace(manifest.Server.Entry) != "" {
 		files = append(files, manifest.Server.Entry)
 	}
+	if strings.TrimSpace(manifest.Server.ConfigWireDirectory) != "" {
+		wireFiles, err := directoryFiles(manifest.Directory, manifest.Server.ConfigWireDirectory)
+		if err != nil {
+			return "", fmt.Errorf("read server.configWireDirectory: %w", err)
+		}
+		files = append(files, wireFiles...)
+	}
 	files = uniqueRelativePaths(files)
 	hasher := sha256.New()
 	writeField(hasher, serverHashDomain)
@@ -97,6 +104,40 @@ func packageFile(root string, relative string) (string, error) {
 		return "", fmt.Errorf("package file escapes mod directory: %s", relative)
 	}
 	return fileAbs, nil
+}
+
+func directoryFiles(root, relativeDir string) ([]string, error) {
+	base, err := packageFile(root, relativeDir)
+	if err != nil {
+		return nil, err
+	}
+	info, err := os.Stat(base)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("not a directory: %s", relativeDir)
+	}
+	var files []string
+	err = filepath.WalkDir(base, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		if entry.Type()&os.ModeSymlink != 0 || !entry.Type().IsRegular() {
+			return fmt.Errorf("unsupported file in %s: %s", relativeDir, path)
+		}
+		relative, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		files = append(files, slash(relative))
+		return nil
+	})
+	sort.Strings(files)
+	return files, err
 }
 
 func uniqueRelativePaths(values []string) []string {

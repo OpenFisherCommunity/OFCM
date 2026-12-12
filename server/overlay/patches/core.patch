@@ -1647,3 +1647,28 @@ index 8b660ea..4847fbe 100644
  }
  
  var ErrClosed = errors.New("tunnel: connection closed")
+
+diff --git a/internal/gameserver/handlers.go b/internal/gameserver/handlers.go
+index 98531a0..abc4f70 100644
+--- a/internal/gameserver/handlers.go
++++ b/internal/gameserver/handlers.go
+@@ -91,6 +91,9 @@ func hGameConfigsVersion(ctx *Ctx) ([]byte, bool) {
+ // ---- config_wire 资产 ----
+ 
+ func configBlob(typ int) ([]byte, error) {
++	if blob, configured, err := configuredConfigBlob(typ); configured {
++		return blob, err
++	}
+ 	if typ < 1 || typ > 9 {
+ 		return nil, fmt.Errorf("类型越界 %d", typ)
+ 	}
+@@ -99,6 +102,9 @@ func configBlob(typ int) ([]byte, error) {
+ }
+ 
+ func configVersions() ([][]byte, error) {
++	if versions, configured := configuredConfigVersions(); configured {
++		return versions, nil
++	}
+ 	raw, err := configWireFS.ReadFile("assets/config_wire/index.json")
+ 	if err != nil {
+ 		return nil, err

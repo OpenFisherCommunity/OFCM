@@ -97,3 +97,35 @@ func TestContractHashChangesWithSharedContent(t *testing.T) {
 		t.Fatal("contract hash must change when shared content changes")
 	}
 }
+
+func TestServerHashChangesWithConfigWire(t *testing.T) {
+	dir := t.TempDir()
+	writePackageFile(t, dir, "mod.json", `{
+	  "id": "community.example.wire",
+	  "version": "1.0.0",
+	  "server": {
+	    "configWireDirectory": "server/config_wire"
+	  }
+	}`)
+	writePackageFile(t, dir, "server/config_wire/index.json", `{"versions":[]}`)
+	manifest, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := ServerHash(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writePackageFile(t, dir, "server/config_wire/index.json", `{"versions":["changed"]}`)
+	manifest, err = Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := ServerHash(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first == second {
+		t.Fatal("server hash must include configWireDirectory files")
+	}
+}

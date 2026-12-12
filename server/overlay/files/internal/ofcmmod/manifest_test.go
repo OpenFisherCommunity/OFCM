@@ -74,3 +74,37 @@ func TestLoadRejectsEmptyServerPart(t *testing.T) {
 		t.Fatal("expected empty server part rejection")
 	}
 }
+
+func TestLoadAcceptsConfigWireDirectory(t *testing.T) {
+	dir := writeManifest(t, `{
+	  "id": "community.example.wire",
+	  "version": "1.0.0",
+	  "server": {
+	    "enabled": true,
+	    "configWireDirectory": "server/config_wire"
+	  }
+	}`)
+	if err := os.MkdirAll(filepath.Join(dir, "server", "config_wire"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if manifest.Server == nil || manifest.Server.ConfigWireDirectory != "server/config_wire" {
+		t.Fatalf("server=%+v", manifest.Server)
+	}
+}
+
+func TestLoadRejectsEscapedConfigWireDirectory(t *testing.T) {
+	dir := writeManifest(t, `{
+	  "id": "community.example.wire.escape",
+	  "version": "1.0.0",
+	  "server": {
+	    "configWireDirectory": "../config_wire"
+	  }
+	}`)
+	if _, err := Load(dir); err == nil {
+		t.Fatal("expected escaped config wire directory rejection")
+	}
+}

@@ -71,6 +71,7 @@ type ServerPart struct {
 	Capabilities              []string          `json:"capabilities,omitempty"`
 	ExpectedClientContentHash string            `json:"expectedClientContentHash,omitempty"`
 	StateSchemaVersion        int               `json:"stateSchemaVersion,omitempty"`
+	ConfigWireDirectory       string            `json:"configWireDirectory,omitempty"`
 	Settings                  map[string]string `json:"settings,omitempty"`
 }
 
@@ -85,6 +86,7 @@ func (s *ServerPart) UnmarshalJSON(data []byte) error {
 		Capabilities              []string          `json:"capabilities,omitempty"`
 		ExpectedClientContentHash string            `json:"expectedClientContentHash,omitempty"`
 		StateSchemaVersion        int               `json:"stateSchemaVersion,omitempty"`
+		ConfigWireDirectory       string            `json:"configWireDirectory,omitempty"`
 		Settings                  map[string]string `json:"settings,omitempty"`
 	}
 	var raw serverPartJSON
@@ -101,6 +103,7 @@ func (s *ServerPart) UnmarshalJSON(data []byte) error {
 		Capabilities:              raw.Capabilities,
 		ExpectedClientContentHash: raw.ExpectedClientContentHash,
 		StateSchemaVersion:        raw.StateSchemaVersion,
+		ConfigWireDirectory:       raw.ConfigWireDirectory,
 		Settings:                  raw.Settings,
 	}
 	return nil
@@ -299,8 +302,11 @@ func validate(manifest *Manifest) error {
 				return err
 			}
 		}
-		if manifest.Server.Enabled && manifest.Server.Entry == "" && len(manifest.Server.ContentFiles) == 0 {
-			return fmt.Errorf("server part requires entry or contentFiles")
+		if err := validateRelativePath(manifest.Server.ConfigWireDirectory, "server.configWireDirectory"); err != nil {
+			return err
+		}
+		if manifest.Server.Enabled && manifest.Server.Entry == "" && len(manifest.Server.ContentFiles) == 0 && manifest.Server.ConfigWireDirectory == "" {
+			return fmt.Errorf("server part requires entry, contentFiles or configWireDirectory")
 		}
 		if manifest.Server.StateSchemaVersion <= 0 {
 			return fmt.Errorf("server.stateSchemaVersion must be positive")

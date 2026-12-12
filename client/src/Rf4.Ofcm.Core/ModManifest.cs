@@ -11,6 +11,7 @@ public sealed class ServerModManifest
     public IReadOnlyList<string> Capabilities { get; init; } = Array.Empty<string>();
     public string? ExpectedClientContentHash { get; init; }
     public int StateSchemaVersion { get; init; } = 1;
+    public string? ConfigWireDirectory { get; init; }
     public IReadOnlyDictionary<string, string> Settings { get; init; } =
         new Dictionary<string, string>(StringComparer.Ordinal);
 }
