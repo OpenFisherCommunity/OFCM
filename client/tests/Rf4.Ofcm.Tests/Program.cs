@@ -57,6 +57,7 @@ var tests = new (string Name, Action Run)[]
     ("contract hash matches server vector", ContractHashMatchesServerVector),
     ("map runtime emits scene ready with points", MapRuntimeEmitsSceneReadyWithPoints),
     ("ofcm rpc client posts authenticated request", OfcmRpcClientPostsAuthenticatedRequest),
+    ("ofcm rpc client exposes rate limit metadata", OfcmRpcClientExposesRateLimitMetadata),
     ("ofcm rpc client dispatches filtered sse events", OfcmRpcClientDispatchesFilteredSseEvents),
     ("ofcm ui presentation parses server payloads", OfcmUiPresentationParsesServerPayloads),
     ("asset dependencies enter content manifest", AssetDependenciesEnterContentManifest),
@@ -1324,6 +1325,39 @@ static void OfcmRpcClientPostsAuthenticatedRequest()
     AssertEqual("ofcm.ping", document.RootElement.GetProperty("method").GetString());
     AssertEqual(42, document.RootElement.GetProperty("payload").GetProperty("value").GetInt32());
     AssertTrue(!string.IsNullOrWhiteSpace(document.RootElement.GetProperty("requestId").GetString()));
+}
+
+static void OfcmRpcClientExposesRateLimitMetadata()
+{
+    var handler = new RpcTestHandler(_ =>
+    {
+        var response = new HttpResponseMessage((HttpStatusCode)429)
+        {
+            Content = new StringContent(
+                """{"ok":false,"error":"rate_limited"}""",
+                System.Text.Encoding.UTF8,
+                "application/json")
+        };
+        response.Headers.TryAddWithoutValidation("Retry-After", "7");
+        return response;
+    });
+    using var http = new HttpClient(handler);
+    using var client = new OfcmRpcClient(
+        new Uri("https://ofcm.test/ofcm/v1/handshake"),
+        () => "test-token",
+        http);
+
+    var result = client.CallAsync(
+        "community.test",
+        "ofcm.poll",
+        "{}",
+        CancellationToken.None).GetAwaiter().GetResult();
+
+    AssertTrue(!result.Ok);
+    AssertTrue(result.IsRateLimited);
+    AssertEqual<int?>(429, result.HttpStatusCode);
+    AssertEqual("rate_limited", result.Error);
+    AssertEqual<TimeSpan?>(TimeSpan.FromSeconds(7), result.RetryAfter);
 }
 
 static void OfcmRpcClientDispatchesFilteredSseEvents()

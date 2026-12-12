@@ -142,19 +142,33 @@ public sealed class OfcmRpcClient : IModRpcTransport, IDisposable
                 HttpCompletionOption.ResponseHeadersRead,
                 cancellationToken).ConfigureAwait(false);
             var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            var statusCode = (int)response.StatusCode;
+            var retryAfter = ReadRetryAfter(response);
             if (string.IsNullOrWhiteSpace(body))
             {
-                return new ModRpcResult(false, "{}", $"OFCM RPC returned HTTP {(int)response.StatusCode}.");
+                return new ModRpcResult(
+                    false,
+                    "{}",
+                    $"OFCM RPC returned HTTP {statusCode}.",
+                    statusCode,
+                    retryAfter);
             }
             var parsed = JsonSerializer.Deserialize<RpcResponseDto>(body, JsonOptions);
             if (parsed is null)
             {
-                return new ModRpcResult(false, "{}", "OFCM RPC returned an empty response.");
+                return new ModRpcResult(
+                    false,
+                    "{}",
+                    "OFCM RPC returned an empty response.",
+                    statusCode,
+                    retryAfter);
             }
             return new ModRpcResult(
                 parsed.Ok,
                 parsed.Result.ValueKind == JsonValueKind.Undefined ? "{}" : parsed.Result.GetRawText(),
-                parsed.Error);
+                parsed.Error,
+                statusCode,
+                retryAfter);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -165,6 +179,21 @@ public sealed class OfcmRpcClient : IModRpcTransport, IDisposable
             _onError?.Invoke($"OFCM RPC call failed: {exception.Message}");
             return new ModRpcResult(false, "{}", exception.Message);
         }
+    }
+
+    private static TimeSpan? ReadRetryAfter(HttpResponseMessage response)
+    {
+        var value = response.Headers.RetryAfter;
+        if (value?.Delta is { } delta)
+        {
+            return delta < TimeSpan.Zero ? TimeSpan.Zero : delta;
+        }
+        if (value?.Date is { } date)
+        {
+            var delay = date - DateTimeOffset.UtcNow;
+            return delay < TimeSpan.Zero ? TimeSpan.Zero : delay;
+        }
+        return null;
     }
 
     public IDisposable Subscribe(string modId, string eventName, Action<ModRpcEvent> handler)

@@ -25,16 +25,33 @@ public sealed class ModRpcEvent
 
 public sealed class ModRpcResult
 {
-    public ModRpcResult(bool ok, string resultJson, string? error = null)
+    public ModRpcResult(
+        bool ok,
+        string resultJson,
+        string? error = null,
+        int? httpStatusCode = null,
+        TimeSpan? retryAfter = null)
     {
         Ok = ok;
         ResultJson = resultJson;
         Error = error;
+        HttpStatusCode = httpStatusCode;
+        RetryAfter = retryAfter;
     }
 
     public bool Ok { get; }
     public string ResultJson { get; }
     public string? Error { get; }
+
+    /// <summary>HTTP status returned by the OFCM gateway, when a response was received.</summary>
+    public int? HttpStatusCode { get; }
+
+    /// <summary>Server-requested delay before retrying, derived from Retry-After.</summary>
+    public TimeSpan? RetryAfter { get; }
+
+    public bool IsRateLimited =>
+        HttpStatusCode == 429 ||
+        string.Equals(Error, "rate_limited", StringComparison.OrdinalIgnoreCase);
 }
 
 public interface IModRpcService

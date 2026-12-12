@@ -105,6 +105,32 @@ var result = await context.Rpc.CallAsync(
 
 服务端返回结果和动作意图。库存、银币、鱼获、奖励和传送成功状态必须由服务端执行并持久化，客户端不能自行宣布成功。
 
+## 会话绑定后台工作
+
+需要轮询、外部 HUD 或辅助进程的 Mod，不要在 `OnLoad` 就开始工作：此时认证 token 和会话通常还不可用。应在 `OnSessionStarted` 启动，在 `OnSessionEnded` 与 `OnShutdown` 停止，并保证重复回调只产生一个任务/进程。
+
+```csharp
+public override void OnSessionStarted(ISessionContext session) => Start();
+public override void OnSessionEnded(ISessionContext session) => Stop();
+public override void OnShutdown() => Stop();
+```
+
+RPC 轮询必须留出配额并尊重服务端退避：
+
+```csharp
+var result = await context.Rpc.CallAsync("community.example.state", "{}", token);
+if (!result.Ok && result.IsRateLimited)
+{
+    await Task.Delay(result.RetryAfter ?? TimeSpan.FromSeconds(2), token);
+}
+```
+
+默认 Gateway 配额是每玩家每分钟 120 次 RPC。不要把 250ms 轮询直接当作实时更新；优先事件推送，确需轮询时通常应控制在 1Hz 或更低。
+
+外部进程与 Mod 之间通过文件交换状态时，使用唯一临时文件后替换，并对 Windows 上短暂的共享冲突做有限重试。不要使用固定临时文件名，否则两个 Mod 实例或快速更新会互相覆盖。
+
+完整模式与决策树见 [集成模式](INTEGRATION_PATTERNS.md)。
+
 ## 调试清单
 
 - 日志中出现 Mod ID、版本、内容数和内容哈希。

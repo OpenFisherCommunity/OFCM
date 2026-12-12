@@ -13,6 +13,7 @@
 ## Mod 作者
 
 - [Mod 开发](MOD_AUTHORING.md)
+- [集成模式](INTEGRATION_PATTERNS.md)
 - [清单规范](MOD_MANIFEST.md)
 - [内容与聊天 API](CONTENT_API.md)
 - [资产与资源接入规范](ASSET_RESOURCE_SPEC.md)
