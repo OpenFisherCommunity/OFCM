@@ -44,7 +44,7 @@ func TestRPCAuthenticatesChecksCapabilityAndRateLimits(t *testing.T) {
 		UserID: 1000001, APIVersion: ofcmcontent.APIVersion, ClientID: "test",
 		ContentHash: "rpc-pack", Accepted: true,
 		Mods:         []ofcmcontent.Mod{{ID: "community.example", Version: "1.0.0"}},
-		Capabilities: []string{"content.items"},
+		Capabilities: []string{"content.items", "items.grant"},
 	}, 1); err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestRPCForwarderReceivesAuthenticatedUser(t *testing.T) {
 		UserID: 1000001, APIVersion: ofcmcontent.APIVersion, ClientID: "test",
 		ContentHash: "rpc-pack", Accepted: true,
 		Mods:         []ofcmcontent.Mod{{ID: "community.example", Version: "1.0.0"}},
-		Capabilities: []string{"content.items"},
+		Capabilities: []string{"content.items", "items.grant"},
 	}, time.Hour); err != nil {
 		t.Fatal(err)
 	}
@@ -141,6 +141,19 @@ func TestRPCForwarderReceivesAuthenticatedUser(t *testing.T) {
 	response.Body.Close()
 	if !result.OK || forwardedUser != 1000001 || forwardedMethod != "ofcm.shop.buy" {
 		t.Fatalf("result=%+v user=%d method=%q", result, forwardedUser, forwardedMethod)
+	}
+
+	response = rpcRequest(t, server.Client(), server.URL,
+		`{"apiVersion":"ofcm.v1","requestId":"grant-1","modId":"community.example","method":"ofcm.items.grant","payload":{"itemId":"community.example.item.generated","count":1}}`)
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("grant status=%d", response.StatusCode)
+	}
+	if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	if !result.OK || forwardedUser != 1000001 || forwardedMethod != "ofcm.items.grant" {
+		t.Fatalf("grant result=%+v user=%d method=%q", result, forwardedUser, forwardedMethod)
 	}
 }
 

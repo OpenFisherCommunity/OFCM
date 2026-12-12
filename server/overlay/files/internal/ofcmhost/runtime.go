@@ -134,6 +134,59 @@ func (r *Runtime) ExecuteServerRPC(ctx context.Context, request tunnel.RPCReques
 		encoded, err := json.Marshal(result)
 		return encoded, err
 	}
+	if r != nil && r.server != nil && strings.EqualFold(strings.TrimSpace(request.Method), "ofcm.items.grant") {
+		requestedModID := strings.TrimSpace(request.ModID)
+		if requestedModID == "" {
+			return nil, fmt.Errorf("item grant requires a Mod ID")
+		}
+		var value struct {
+			ItemID    string `json:"itemId"`
+			Container string `json:"container"`
+			Count     int64  `json:"count"`
+		}
+		if err := json.Unmarshal(request.Payload, &value); err != nil {
+			return nil, fmt.Errorf("invalid item grant payload")
+		}
+		value.ItemID = strings.TrimSpace(value.ItemID)
+		value.Container = strings.TrimSpace(value.Container)
+		if value.ItemID == "" {
+			return nil, fmt.Errorf("item grant requires itemId")
+		}
+		if value.Container == "" {
+			value.Container = "backpack"
+		}
+		if value.Container != "backpack" {
+			return nil, fmt.Errorf("item grant container must be backpack")
+		}
+		if value.Count == 0 {
+			value.Count = 1
+		}
+		if value.Count < 1 || value.Count > 10 {
+			return nil, fmt.Errorf("item grant count must be between 1 and 10")
+		}
+		content, found, err := r.server.DB.ResolveOfcmContent(ctx, request.UserID, value.ItemID, "item")
+		if err != nil {
+			return nil, err
+		}
+		if !found {
+			return nil, fmt.Errorf("item_not_found")
+		}
+		if !strings.EqualFold(strings.TrimSpace(content.ModID), requestedModID) {
+			return nil, fmt.Errorf("item_content_mod_mismatch")
+		}
+		if err := r.server.GrantModItem(ctx, request.UserID, value.ItemID, value.Container, value.Count); err != nil {
+			return nil, err
+		}
+		if r.log != nil {
+			r.log.Info("OFCM 授权物品发放", "mod", requestedModID, "user", request.UserID,
+				"item", value.ItemID, "count", value.Count)
+		}
+		return json.Marshal(struct {
+			Granted bool   `json:"granted"`
+			ItemID  string `json:"itemId"`
+			Count   int64  `json:"count"`
+		}{Granted: true, ItemID: value.ItemID, Count: value.Count})
+	}
 	if r != nil && r.server != nil && strings.EqualFold(strings.TrimSpace(request.Method), "ofcm.map.teleport") {
 		// gateway 只在 payload 携带 spot 时转发；这里执行服务端权威传送（免旅费）。
 		var value struct {

@@ -475,6 +475,29 @@ func newRPCService(cfg config.OFCM, db *Persistence, tokens TokenStore, log *slo
 		return response.Result, nil
 	})
 
+	service.Register("ofcm.items.grant", "items.grant", func(ctx context.Context, rpcCtx RPCContext, _ json.RawMessage) (json.RawMessage, error) {
+		service.mu.RLock()
+		forwarder := service.forwarder
+		service.mu.RUnlock()
+		if forwarder == nil {
+			return nil, fmt.Errorf("item grant service unavailable")
+		}
+		response, err := forwarder(ctx, rpcCtx.UserID, rpcCtx.Request)
+		if err != nil {
+			return nil, err
+		}
+		if !response.OK {
+			if response.Error == "" {
+				response.Error = "item_grant_failed"
+			}
+			return nil, fmt.Errorf("%s", response.Error)
+		}
+		if len(response.Result) == 0 {
+			return json.RawMessage(`{}`), nil
+		}
+		return response.Result, nil
+	})
+
 	return service
 }
 
@@ -740,7 +763,7 @@ func (s *RPCService) dispatch(w http.ResponseWriter, r *http.Request) {
 
 func isBuiltinForwardedRPC(method string) bool {
 	switch strings.ToLower(strings.TrimSpace(method)) {
-	case "ofcm.shop.buy", "ofcm.map.teleport", "ofcm.fishing.snapshot":
+	case "ofcm.shop.buy", "ofcm.items.grant", "ofcm.map.teleport", "ofcm.fishing.snapshot":
 		return true
 	default:
 		return false

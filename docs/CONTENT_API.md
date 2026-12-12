@@ -245,6 +245,28 @@ var teleport = await context.Maps.TeleportAsync("community_example_lake");
 无法读取时 `stamina` 返回 `-1`。该内置 RPC 不要求 Mod 提供 sidecar，但 Mod 仍必须完成
 OFCM 握手并包含在玩家内容绑定中。
 
+### 自产物品领取 RPC
+
+需要动态生成装备、零件或其他物品的 Managed Mod，可在 Manifest 中声明 `items.grant` 能力，并在客户端重启、物品定义完成握手后调用 `ofcm.items.grant`：
+
+```json
+{
+  "itemId": "community.example.factory.item.generated_rod",
+  "container": "backpack",
+  "count": 1
+}
+```
+
+约束：
+
+- `request.ModID` 必须等于该物品内容定义的所属 Mod。
+- 只能领取当前玩家绑定内容包中的 `kind:"item"`，不能领取原版静态物品或其他 Mod 的物品。
+- 公共 RPC 只允许放入 `backpack`，单次最多 10 件。
+- 服务端通过核心 `GrantModItem` 创建物品并推送客户端物品树，客户端不能自行宣布发放成功。
+- 工厂生成的新物品必须先重启客户端完成内容注册与 numeric ID 绑定，再执行 `claim`。
+
+该能力适合“生成物领取”；普通固定商品仍应使用 `kind:"shop"` 和 `ofcm.shop.buy`。
+
 ### 地图传送
 
 `ofcm.map.teleport` 的 payload 为 `{"mapId":"..."}`，可选携带 `"spot":<钓点序号>`：
