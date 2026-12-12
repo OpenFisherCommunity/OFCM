@@ -217,6 +217,34 @@ var teleport = await context.Maps.TeleportAsync("community_example_lake");
 
 `TeleportAsync` 和 `InteractAsync` 通过服务端 RPC 返回意图结果；客户端不会自行修改权威位置或库存。
 
+### 钓鱼快照 RPC
+
+托管 Mod 可调用内置方法 `ofcm.fishing.snapshot` 读取当前玩家最多三根竿的服务端权威状态：
+
+```json
+{
+  "at": 1797044747,
+  "rods": [
+    {
+      "slot": 1,
+      "state": "fighting",
+      "gear": "<rod-guid>",
+      "fish": "<fish-guid>",
+      "species": "pike",
+      "grade": 3,
+      "weight_g": 4200,
+      "length_m": 0.81,
+      "depth_cm": 245,
+      "stamina": -1
+    }
+  ]
+}
+```
+
+`state` 为 `idle`、`waiting`、`fighting` 或 `done`。服务端不伪造客户端模型体力，
+无法读取时 `stamina` 返回 `-1`。该内置 RPC 不要求 Mod 提供 sidecar，但 Mod 仍必须完成
+OFCM 握手并包含在玩家内容绑定中。
+
 ### 地图传送
 
 `ofcm.map.teleport` 的 payload 为 `{"mapId":"..."}`，可选携带 `"spot":<钓点序号>`：

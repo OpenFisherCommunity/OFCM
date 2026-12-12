@@ -11,6 +11,7 @@ import (
 
 	"rf4server/internal/gameserver"
 	"rf4server/internal/ofcmplugin"
+	"rf4server/internal/store"
 	"rf4server/internal/tunnel"
 )
 
@@ -105,6 +106,14 @@ func (r *Runtime) BeforeRequest(userID int64, cmd string, body []byte) gameserve
 }
 
 func (r *Runtime) ExecuteServerRPC(ctx context.Context, request tunnel.RPCRequest) (json.RawMessage, error) {
+	if r != nil && r.server != nil && strings.EqualFold(strings.TrimSpace(request.Method), "ofcm.fishing.snapshot") {
+		states, err := r.server.DB.LoadFishingStates(ctx, request.UserID)
+		if err != nil {
+			return nil, err
+		}
+		snapshot := buildFishingSnapshot(states, time.Now())
+		return json.Marshal(snapshot)
+	}
 	if r != nil && r.server != nil && strings.EqualFold(strings.TrimSpace(request.Method), "ofcm.shop.buy") {
 		var value struct {
 			ShopID   string `json:"shopId"`
@@ -189,6 +198,54 @@ func (r *Runtime) ExecuteServerRPC(ctx context.Context, request tunnel.RPCReques
 		return result.Result, nil
 	}
 	return nil, fmt.Errorf("sidecar not found: %s", request.ModID)
+}
+
+type fishingSnapshot struct {
+	At   int64               `json:"at"`
+	Rods []fishingRodSnapshot `json:"rods"`
+}
+
+type fishingRodSnapshot struct {
+	Slot     int     `json:"slot"`
+	State    string  `json:"state"`
+	GearGUID string  `json:"gear,omitempty"`
+	FishGUID string  `json:"fish,omitempty"`
+	Species  string  `json:"species,omitempty"`
+	Grade    int64   `json:"grade,omitempty"`
+	WeightG  int64   `json:"weight_g,omitempty"`
+	LengthM  float64 `json:"length_m,omitempty"`
+	DepthCM  int64   `json:"depth_cm,omitempty"`
+	Stamina  float64 `json:"stamina"`
+}
+
+func buildFishingSnapshot(states []*store.FishingState, now time.Time) fishingSnapshot {
+	result := fishingSnapshot{At: now.Unix(), Rods: make([]fishingRodSnapshot, 0, len(states))}
+	for index, state := range states {
+		if index >= 3 {
+			break
+		}
+		rod := fishingRodSnapshot{Slot: index + 1, GearGUID: state.GearGUID, Stamina: -1}
+		switch {
+		case state.Hooked && !state.Resolved:
+			rod.State = "fighting"
+		case state.CastActive && !state.Resolved:
+			rod.State = "waiting"
+		case state.Resolved:
+			rod.State = "done"
+		default:
+			rod.State = "idle"
+		}
+		if state.Pending != nil {
+			rod.FishGUID = state.Pending.FishGUID
+			rod.Species = state.Pending.Species
+			rod.Grade = state.Pending.Grade
+			rod.WeightG = state.Pending.WeightG
+			rod.LengthM = state.Pending.LengthM
+			rod.DepthCM = state.DepthCM
+		}
+		result.Rods = append(result.Rods, rod)
+	}
+	return result
 }
 
 func (r *Runtime) dispatch(name string, payload any) {

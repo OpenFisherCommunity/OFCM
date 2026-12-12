@@ -677,7 +677,8 @@ func (s *RPCService) dispatch(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	if !exists && (forwarder == nil || !bindingHasCapability(binding, "rpc.handle")) {
+	if !exists && (forwarder == nil ||
+		(!bindingHasCapability(binding, "rpc.handle") && !isBuiltinForwardedRPC(request.Method))) {
 		errorText := "method_not_found"
 		status := http.StatusNotFound
 		if forwarder != nil {
@@ -735,6 +736,15 @@ func (s *RPCService) dispatch(w http.ResponseWriter, r *http.Request) {
 	writeOfcmJSON(w, http.StatusOK, ofcmcontent.RPCResponse{
 		RequestID: request.RequestID, OK: true, Result: result,
 	})
+}
+
+func isBuiltinForwardedRPC(method string) bool {
+	switch strings.ToLower(strings.TrimSpace(method)) {
+	case "ofcm.shop.buy", "ofcm.map.teleport", "ofcm.fishing.snapshot":
+		return true
+	default:
+		return false
+	}
 }
 
 func callRPCHandler(ctx context.Context, handler RPCHandler, rpcCtx RPCContext, payload json.RawMessage) (result json.RawMessage, err error) {
