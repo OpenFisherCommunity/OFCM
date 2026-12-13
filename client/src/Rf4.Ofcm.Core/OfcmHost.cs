@@ -160,6 +160,8 @@ public sealed class OfcmHost : IDisposable
                 _contentRegistry.ValidateOwnerReferences(manifest.Id);
                 var instance = ModEntryLoader.LoadInstance(manifest, context);
                 instance?.OnLoad(context);
+                if (instance != null)
+                    _contentRegistry.ValidateOwnerReferences(manifest.Id);
                 _loaded.Add(new LoadedMod(manifest, instance, context));
                 _logger.Info($"[{manifest.Id}] loaded {manifest.Version}.");
             }

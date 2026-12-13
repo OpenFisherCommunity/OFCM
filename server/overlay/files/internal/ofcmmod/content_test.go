@@ -1,6 +1,9 @@
 package ofcmmod
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+)
 
 func TestLocalItemSystemID(t *testing.T) {
 	item, err := parseItem("example.alpha", rawContentEntry{ID: "example.alpha.item.float",
@@ -76,4 +79,41 @@ func containsContentKind(content PackageContent, kind string) bool {
 		}
 	}
 	return false
+}
+
+func TestStandaloneFishAndScopedRoster(t *testing.T) {
+	dir := t.TempDir()
+	writePackageFile(t, dir, "mod.json", `{"id":"example.alpha","version":"1.0.0","server":{"contentFiles":["entries.json"]}}`)
+	writePackageFile(t, dir, "entries.json", `{"content":[
+        {"id":"example.alpha.fish","kind":"fish","fishKey":"@silver","mapKeys":["lake"],"minWeightG":125,"modelAssetIds":["example.alpha.family"],"data":{"weight":4}},
+        {"id":"example.alpha.map","kind":"map","data":{"fishRoster":["@silver",{"fishKey":"@silver","weight":2},"legacy"]}}
+    ]}`)
+	manifest, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkg, err := LoadContent(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pkg.Definitions) != 2 {
+		t.Fatalf("missing definitions")
+	}
+	const key = "ofcm_63321a3533541def_silver"
+	for _, d := range pkg.Definitions {
+		var data map[string]any
+		if err := json.Unmarshal(d.Data, &data); err != nil {
+			t.Fatal(err)
+		}
+		if d.Kind == "fish" {
+			if data["fishKey"] != key || data["minWeightG"] != float64(125) || data["weight"] != float64(4) || data["modelAssetIds"].([]any)[0] != "example.alpha.family" || data["mapKeys"].([]any)[0] != "lake" {
+				t.Fatalf("bad fish: %v", data)
+			}
+		} else {
+			roster := data["fishRoster"].([]any)
+			if roster[0] != key || roster[1].(map[string]any)["fishKey"] != key || roster[2] != "legacy" {
+				t.Fatalf("bad roster: %v", roster)
+			}
+		}
+	}
 }

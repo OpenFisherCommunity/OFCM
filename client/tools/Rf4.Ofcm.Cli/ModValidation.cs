@@ -2,7 +2,7 @@ using Rf4.Ofcm.Api;
 using Rf4.Ofcm.Core;
 
 internal sealed record ModValidation(int Manifests, int Disabled, IReadOnlyList<ModManifest> Ordered,
-    IReadOnlyList<OfcmIssue> Issues, IReadOnlyList<PlannedItem> Items)
+    IReadOnlyList<OfcmIssue> Issues, IReadOnlyList<PlannedItem> Items, IReadOnlyList<PlannedFish> Fish)
 {
     public static ModValidation Inspect(string modsDirectory, string gameVersion)
     {
@@ -12,7 +12,7 @@ internal sealed record ModValidation(int Manifests, int Disabled, IReadOnlyList<
         var resolution = ContentPreflight.Inspect(
             new DependencyResolver().Resolve(manifests, gameVersion, OfcmApi.ParsedVersion));
         return new(discovery.Manifests.Count, disabled.Count, resolution.Ordered,
-            discovery.Issues.Concat(resolution.Issues).ToList(), resolution.Items);
+            discovery.Issues.Concat(resolution.Issues).ToList(), resolution.Items, resolution.Fish);
     }
 
     public void Print(bool json = false)
@@ -27,6 +27,8 @@ internal sealed record ModValidation(int Manifests, int Disabled, IReadOnlyList<
                     .Select(f => new { modId = mod.Id, path = f.Path.Replace('\\', '/'), mode = f.Mode,
                         merge = f.Merge, baseSha256 = f.BaseSha256 })).OrderBy(f => f.path, StringComparer.OrdinalIgnoreCase)
                     .ThenBy(f => f.modId, StringComparer.Ordinal),
+                fish = Fish.Select(row => new { modId = row.ModId, contentId = row.ContentId,
+                    fishKey = row.FishKey, modelAssetIds = row.ModelAssetIds }),
                 items = Items.Select(item => new { modId = item.ModId, contentId = item.ContentId, systemId = item.SystemId }),
                 issues = Issues.Select(issue => new { stage = issue.Stage, modId = issue.ModId, message = issue.Message })
             }));

@@ -57,7 +57,7 @@ internal sealed class ContentRegistry : IContentCatalog
         if (!id.StartsWith('@')) return id;
         var local = id[1..];
         if (local.Length is < 1 or > 74 || local.Any(c => !(c is >= 'a' and <= 'z' or >= '0' and <= '9' or '_')))
-            throw new InvalidDataException($"Invalid local item systemId '{id}'. Use @ followed by 1-74 lowercase letters, digits or underscores.");
+            throw new InvalidDataException($"Invalid local content name '{id}'. Use @ followed by 1-74 lowercase letters, digits or underscores.");
         var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(owner));
         return "ofcm_" + Convert.ToHexString(hash, 0, 8).ToLowerInvariant() + "_" + local;
     }
@@ -130,6 +130,23 @@ internal sealed class ContentRegistry : IContentCatalog
         ArgumentNullException.ThrowIfNull(map);
         var owner = ownerModId;
         ValidateId(owner, map.Id);
+        if (map.FishRoster.Any(row => row.FishKey.StartsWith('@')))
+        {
+            var data = System.Text.Json.Nodes.JsonNode.Parse(map.DataJson)!;
+            var roster = data["fishRoster"]!.AsArray();
+            for (var i = 0; i < roster.Count; i++)
+            {
+                if (roster[i] is System.Text.Json.Nodes.JsonObject row)
+                {
+                    if (row["fishKey"] is System.Text.Json.Nodes.JsonValue value && value.TryGetValue<string>(out var id))
+                        row["fishKey"] = ResolveSystemId(owner, id);
+                }
+                else if (roster[i] is System.Text.Json.Nodes.JsonValue value && value.TryGetValue<string>(out var id))
+                    roster[i] = ResolveSystemId(owner, id);
+            }
+            map = new MapContentDefinition(map.Id, map.MapKey, map.DisplayName, map.SceneName, map.AssetBundleFile,
+                map.SceneAssetPath, map.ThumbnailAssetId, map.ServerLocationKey, map.Properties, map.Dependencies, data.ToJsonString());
+        }
         if (string.IsNullOrWhiteSpace(map.MapKey) || string.IsNullOrWhiteSpace(map.SceneName))
         {
             throw new ArgumentException("Map key and scene name are required.", nameof(map));
@@ -207,6 +224,11 @@ internal sealed class ContentRegistry : IContentCatalog
         ArgumentNullException.ThrowIfNull(fish);
         var owner = ownerModId;
         ValidateId(owner, fish.Id);
+        var key = ResolveSystemId(owner, fish.FishKey);
+        if (key != fish.FishKey)
+            fish = new FishContentDefinition(fish.Id, key, fish.DisplayName, fish.ScientificName, fish.MapKeys,
+                fish.Weight, fish.MinWeightG, fish.MaxWeightG, fish.TrophyWeightG, fish.TrophyLineG,
+                fish.SuperTrophyLineG, fish.Rarity, fish.LengthK, fish.LengthP, fish.ModelAssetIds, fish.Baits, fish.Properties);
         if (string.IsNullOrWhiteSpace(fish.FishKey))
         {
             throw new ArgumentException("Fish key is required.", nameof(fish));
@@ -279,6 +301,9 @@ internal sealed class ContentRegistry : IContentCatalog
             {
                 foreach (var assetId in fish.ModelAssetIds)
                 {
+                    if (_assets.TryGetValue(assetId, out var model) &&
+                        model.Definition.Properties.ContainsKey("fishRole") && model.OwnerModId != ownerModId)
+                        throw new InvalidDataException($"Fish '{fish.Id}' must own its routed prefab '{assetId}'.");
                     if (Missing(assetId))
                     {
                         throw new InvalidDataException(
@@ -287,6 +312,7 @@ internal sealed class ContentRegistry : IContentCatalog
                 }
             }
 
+            FishModelRoutes.Build(Fish, Assets);
             var states = new Dictionary<string, int>(StringComparer.Ordinal);
             foreach (var asset in ownedAssets)
             {

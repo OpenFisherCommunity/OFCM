@@ -31,6 +31,35 @@ def allocation(owner: str, local: str) -> dict:
     return {"name": name, "assetPath": f"assets/ofcm/{owner}/{local}", "pathId": str(path_id)}
 
 
+def fish_assets(owner: str, local: str, bundle: Path, bundle_file: str, family: str, model: str) -> dict:
+    """Generate model declarations after the author has exported the scoped prefabs."""
+    key = scoped_name(owner, local)
+    relative = bundle_file.replace("\\", "/")
+    if not relative or ":" in relative or any(p in ("", ".", "..") for p in relative.split("/")):
+        raise ValueError("Expected a Mod-relative bundle path")
+    if family.casefold() == model.casefold():
+        raise ValueError("Family and model prefabs must differ")
+    env = UnityPy.load(str(bundle))
+    files = list(env.files.values())
+    if len(files) != 1 or not hasattr(files[0], "files"):
+        raise ValueError("Expected one Unity AssetBundle")
+    container = env.container
+    digest = sha256_file(bundle)
+    entries = []
+    for role, path in (("family", family), ("model", model)):
+        if path not in container:
+            raise ValueError(f"Missing {role} prefab: {path}")
+        obj = container[path].deref()
+        if obj.type.name != "GameObject":
+            raise ValueError(f"Expected a GameObject for {path}")
+        entries.append({
+            "id": f"{owner}.fish.{local}.{role}", "kind": "asset", "assetKind": "FishModel",
+            "bundleFile": relative, "assetPath": path,
+            "properties": {"fishRole": role, "sha256": digest, "unityVersion": obj.assets_file.unity_version},
+        })
+    return {"fishKey": key, "modelAssetIds": [entry["id"] for entry in entries], "content": entries}
+
+
 def sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as stream:
@@ -402,6 +431,13 @@ def main() -> int:
     allocate.add_argument("mod_id")
     allocate.add_argument("local")
 
+    fish = sub.add_parser("fish", help="emit independent fish prefab declarations for one species")
+    fish.add_argument("mod_id")
+    fish.add_argument("local")
+    fish.add_argument("bundle", type=Path)
+    for option in ("bundle-file", "family", "model"):
+        fish.add_argument("--" + option, required=True)
+
     inspect_parser = sub.add_parser("inspect", help="inspect bundle objects and metadata")
     inspect_parser.add_argument("bundle")
     inspect_parser.add_argument("--json", action="store_true")
@@ -424,6 +460,10 @@ def main() -> int:
             return 0
         if args.command == "allocate":
             print(json.dumps(allocation(args.mod_id, args.local)))
+            return 0
+        if args.command == "fish":
+            result = fish_assets(args.mod_id, args.local, args.bundle, args.bundle_file, args.family, args.model)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0
         report = inspect_bundle(Path(args.bundle))
         if args.command == "inspect":

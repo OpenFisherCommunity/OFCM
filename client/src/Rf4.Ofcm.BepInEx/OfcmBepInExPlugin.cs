@@ -617,30 +617,34 @@ public sealed class OfcmBepInExPlugin : BasePlugin
             throw new MissingMethodException(typeof(OfcmAssetOverridePatch).FullName, patchMethodName);
         }
 
-        try
+        // Harmony needs a concrete signature. Only bind the asset types this service handles.
+        var types = generic
+            ? (assetLoaderType.Name == "Resources" ? new[] { "MapAsset", "PaperMapAsset" }
+                : new[] { "FishFamilyAsset", "FishAsset", "PaperMapAsset" })
+            : new[] { string.Empty };
+        var installed = 0;
+        foreach (var name in types)
         {
-            var harmonyMethod = new HarmonyMethod(patchMethod);
-            if (prefix)
+            try
             {
-                _assetOverrideHarmony!.Patch(target, prefix: harmonyMethod);
+                var type = generic ? FindLoadedType(name, "Assembly-CSharp") : null;
+                if (generic && type == null) continue;
+                var method = generic ? target.MakeGenericMethod(type!) : target;
+                var patch = generic ? patchMethod.MakeGenericMethod(type!) : patchMethod;
+                var harmonyMethod = new HarmonyMethod(patch);
+                if (prefix)
+                    _assetOverrideHarmony!.Patch(method, prefix: harmonyMethod);
+                else
+                    _assetOverrideHarmony!.Patch(method, postfix: harmonyMethod);
+                installed++;
             }
-            else
+            catch (Exception exception)
             {
-                _assetOverrideHarmony!.Patch(target, postfix: harmonyMethod);
+                Log.LogWarning($"OFCM asset override {assetLoaderType.Name}.{methodName} {name} failed: " +
+                    exception.GetBaseException().Message);
             }
         }
-        catch (Exception exception)
-        {
-            Log.LogWarning(
-                $"OFCM asset override: {assetLoaderType.Name}.{methodName} patch failed: " +
-                exception.GetBaseException().Message);
-            return 0;
-        }
-
-        Log.LogInfo(
-            $"OFCM asset {(prefix ? "async prefix" : "sync postfix")} installed: " +
-            $"{assetLoaderType.Name}.{methodName}{(generic ? "<T>" : string.Empty)}.");
-        return 1;
+        return installed;
     }
 
     private void InstallMapCompatibility()

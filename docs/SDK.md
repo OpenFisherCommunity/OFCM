@@ -114,6 +114,21 @@ python tools/bundle/ofcm_bundle.py name example.alpha float
 python tools/bundle/ofcm_bundle.py allocate example.alpha fish_model
 ~~~
 
+#### 制作独立鱼包
+
+将鱼种定义和模型声明放在同一 Mod 下的两个 contentFiles 文件中。新鱼的 fishKey 可写 @silver，地图 data.fishRoster 中的同名局部键按地图所属的 Mod 展开。跨 Mod 引用要使用完整鱼种键。既有鱼种可保留原键。客户端和 Server Overlay 需同步升级。
+
+~~~powershell
+python tools/bundle/ofcm_bundle.py name example.alpha silver
+python tools/bundle/ofcm_bundle.py fish example.alpha silver models.bundle --bundle-file assets/models.bundle --family assets/silver.prefab --model assets/silver_m.prefab
+~~~
+
+第一条命令生成实际的鱼种键 ofcm_63321a3533541def_silver。导出前将鱼族根对象的游戏标识设为这个键，模型标识和鱼族中的模型引用使用同一键加 _m。各 Mod 还应使用独立的内部 Bundle 名和 CAB 名。已有预制体的内嵌引用不会自动改写。
+
+第二条命令检查两个路径是否指向 GameObject，生成带摘要和 Unity 版本的声明。将输出的 content 数组保存为模型文件的 content 字段，将 modelAssetIds 复制到鱼种声明中。工具无法确认游戏组件是否有效，需要在离线游戏中验证 FishFamilyAsset 和 FishAsset。鱼族角色 family 用于目录注册，model 按后缀 _m 匹配单体请求。两者均不填写 sourceBundle 与 sourceAssetId。用 validate --json 对照 fish 数组及 nativeFiles，独立鱼包无需声明原生文件。完整鱼种参数、地图名册和权重仍需部署到服务端。
+
+#### 原生增量兼容
+
 确实需要向原生 fishes 增加对象时，每个作者单独以 4.0.25034 原包制作 QDP，并在 [文件声明](MOD_MANIFEST.md#shared-native-bundles) 中设置 "merge": "unityfs-additive"。不要打包修改后的游戏 DLL 或完整原生资源。工具按 Mod ID 排序并检查每份增量，合并时修正预加载索引。仅支持 UnityFS v8、小端 v22 单 CAB、原始或 LZ4 数据块和未变的 .resS。原有对象改变、内部路径或对象 ID 重叠都会阻止安装。改变 ID 时需在导出器里更新对应引用。
 
 在隔离工作区将作者自己的新增对象导出到 author.bundle，再执行下列命令。原版输入必须保持不变。将返回的 baseSha256、targetSha256 和补丁相对路径写入清单。导出器会重新编码，目标摘要以工具输出为准。

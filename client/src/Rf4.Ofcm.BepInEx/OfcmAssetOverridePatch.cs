@@ -1,4 +1,6 @@
 using System.Collections;
+using BepInEx.Unity.IL2CPP.Utils.Collections;
+using GameEnumerator = Il2CppSystem.Collections.IEnumerator;
 using System.Reflection;
 using HarmonyLib;
 using Il2CppInterop.Runtime.InteropTypes;
@@ -29,8 +31,8 @@ internal static class OfcmAssetOverridePatch
     [HarmonyPrefix]
     internal static bool AsyncByIdPrefix<T>(
         string __0,
-        Action<T> __1,
-        ref IEnumerator __result)
+        Il2CppSystem.Action<T> __1,
+        ref GameEnumerator __result)
     {
         var bundleName = Service?.ResolveBundleNameForType(typeof(T));
         return TrySetImmediateResult(
@@ -45,8 +47,8 @@ internal static class OfcmAssetOverridePatch
     internal static bool AsyncByBundlePrefix<T>(
         string __0,
         string __1,
-        Action<T> __2,
-        ref IEnumerator __result)
+        Il2CppSystem.Action<T> __2,
+        ref GameEnumerator __result)
     {
         return TrySetImmediateResult(
             __0,
@@ -59,8 +61,8 @@ internal static class OfcmAssetOverridePatch
     [HarmonyPrefix]
     internal static bool AsyncByMetaPrefix<T>(
         Il2CppObjectBase __0,
-        Action<T> __1,
-        ref IEnumerator __result)
+        Il2CppSystem.Action<T> __1,
+        ref GameEnumerator __result)
     {
         var assetId = GetMetaAssetId(__0);
         if (string.IsNullOrWhiteSpace(assetId))
@@ -80,8 +82,8 @@ internal static class OfcmAssetOverridePatch
     [HarmonyPrefix]
     internal static bool AsyncByMetaNonGenericPrefix(
         Il2CppObjectBase __0,
-        Delegate __1,
-        ref IEnumerator __result)
+        object __1,
+        ref GameEnumerator __result)
     {
         var assetId = GetMetaAssetId(__0);
         if (string.IsNullOrWhiteSpace(assetId) || __1 is null)
@@ -132,10 +134,10 @@ internal static class OfcmAssetOverridePatch
 
     private static bool TrySetImmediateResult<T>(
         string assetId,
-        Action<T> callback,
+        Il2CppSystem.Action<T> callback,
         Type componentType,
         IEnumerable<string> bundleNames,
-        ref IEnumerator result)
+        ref GameEnumerator result)
     {
         if (Service is null || callback is null || string.IsNullOrWhiteSpace(assetId))
         {
@@ -148,28 +150,24 @@ internal static class OfcmAssetOverridePatch
             return true;
         }
 
-        result = new ImmediateAssetEnumerator(() => InvokeCallback(callback, typed));
+        result = new ImmediateAssetEnumerator(() => InvokeCallback(() => callback.Invoke(typed))).WrapToIl2Cpp();
         return false;
     }
 
     private static bool TrySetImmediateResult(
         string assetId,
-        Delegate callback,
+        object callback,
         Type componentType,
         IEnumerable<string> bundleNames,
-        ref IEnumerator result)
+        ref GameEnumerator result)
     {
-        if (Service is null || callback is null || string.IsNullOrWhiteSpace(assetId))
-        {
+        var invoke = callback.GetType().GetMethod("Invoke", new[] { componentType });
+        if (invoke is null || !TryLoadAsset(assetId, componentType, bundleNames, out var loaded) ||
+            !componentType.IsInstanceOfType(loaded))
             return true;
-        }
 
-        if (!TryLoadAsset(assetId, componentType, bundleNames, out var loaded) || loaded is null)
-        {
-            return true;
-        }
-
-        result = new ImmediateAssetEnumerator(() => InvokeCallback(callback, loaded));
+        result = new ImmediateAssetEnumerator(() => InvokeCallback(() =>
+            invoke.Invoke(callback, new[] { loaded }))).WrapToIl2Cpp();
         return false;
     }
 
@@ -197,11 +195,11 @@ internal static class OfcmAssetOverridePatch
         return false;
     }
 
-    private static void InvokeCallback(Delegate callback, object value)
+    private static void InvokeCallback(Action callback)
     {
         try
         {
-            callback.DynamicInvoke(value);
+            callback();
         }
         catch (Exception exception)
         {
@@ -231,7 +229,7 @@ internal static class OfcmAssetOverridePatch
         return field?.GetValue(meta) as string;
     }
 
-    private static Type GetDelegateParameterType(Delegate callback)
+    private static Type GetDelegateParameterType(object callback)
     {
         var invoke = callback.GetType().GetMethod("Invoke");
         return invoke?.GetParameters().FirstOrDefault()?.ParameterType ?? typeof(object);
