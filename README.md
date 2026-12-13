@@ -45,7 +45,18 @@ scripts/                仓库级验证脚本
 
 上游移动后，必须重新生成 Overlay patch 并经干净 checkout 全量测试，不能只改锁文件版本号。
 
-## 快速开始
+## 按角色开始
+
+| 我想做什么 | 当前入口 | 日常操作范围 |
+|---|---|---|
+| 在客户端加载 Mod | [安装与运行](docs/INSTALL.md) | 将成品解压到 `Mods/OFCM/<id>/`，确保该目录直接包含 `mod.json`。按需应用启动前补丁，查看 `BepInEx/LogOutput.log` |
+| 制作 Mod | [SDK 快速开始](docs/SDK.md) · [Mod 开发](docs/MOD_AUTHORING.md) · [清单](docs/MOD_MANIFEST.md) · [示例](client/samples/README.md) | 在自己的仓库维护 `mod.json`、内容和入口代码。托管 Mod 引用 `Rf4.Ofcm.Api` |
+| 管理模拟器上的 Mod | [服务端部署](docs/INSTALL.md#服务端) · [Web Manager](docs/MOD_MANAGER.md) | 使用已集成 OFCM 的服务端、`gateway.ofcm` 和本机管理页 |
+| 构建或维护 OFCM | [构建](docs/BUILD.md) · [服务端 Overlay](docs/SERVER_OVERLAY.md) | 宿主、工具、上游集成和发布脚本 |
+
+分发时选择 **Client**（玩家）或 **Sdk**（作者），**Staging** 仅供本机联调。客户端包不含游戏文件及本地 interop。构建与验收见[打包](docs/BUILD.md#打包)，组件归属与后续工作见[分层规划](plans/RUNTIME_TOOLCHAIN.md)。
+
+## 从源码构建与测试
 
 ### 客户端测试
 
@@ -80,12 +91,11 @@ git -C D:\Code\rf4_server_simulator checkout 5cdae93eff49c6944a8e3947fd15652e0dc
 .\server\overlay\verify.ps1
 ```
 
-### 打包 BepInEx staging
+### 构建发行包（PowerShell 7.2+）
 
 ```powershell
-.\client\scripts\package-bepinex.ps1 `
-  -UnityInteropRoot D:\path\to\interop-rf4-4.0.25034 `
-  -IncludeSampleMod
+.\client\scripts\package.ps1 -Target Client -Python C:\Python311\python.exe
+.\client\scripts\package.ps1 -Target Sdk
 ```
 
 产物写入仓库根目录的 `artifacts/`，不会进入 Git。

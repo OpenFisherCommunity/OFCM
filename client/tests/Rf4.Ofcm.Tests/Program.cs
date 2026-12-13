@@ -2082,7 +2082,33 @@ static void NativeClientPatchAppliesAndRestores()
         AssertEqual("level-target", File.ReadAllText(Path.Combine(data, "level29")));
         AssertTrue(NativeClientPatchService.Verify(game).All(message => message.StartsWith("ok ", StringComparison.Ordinal)));
 
-        var restored = NativeClientPatchService.Restore(game);
+        var initialState = File.ReadAllText(applied.StatePath!);
+        var repeat = NativeClientPatchService.Apply(plan, game);
+        AssertTrue(repeat.Ok && !repeat.Changed);
+        AssertEqual(initialState, File.ReadAllText(applied.StatePath!));
+
+        NativeClientPatchPlan Desired() => NativeClientPatchService.Plan(
+            mods, game, "4.0.25034", OfcmApi.ParsedVersion, againstOriginal: true);
+        var current = NativeClientPatchService.Reconcile(Desired(), game);
+        AssertTrue(current.Ok && !current.Changed);
+        AssertEqual(initialState, File.ReadAllText(applied.StatePath!));
+
+        ModControlFile.SetEnabled(mods, "example.native", false);
+        File.WriteAllText(Path.Combine(data, "level29"), "external-change");
+        AssertTrue(!NativeClientPatchService.Reconcile(Desired(), game).Ok);
+        AssertTrue(!NativeClientPatchService.Restore(game).Ok);
+        AssertEqual("external-change", File.ReadAllText(Path.Combine(data, "level29")));
+        AssertEqual("global-target", File.ReadAllText(Path.Combine(data, "globalgamemanagers")));
+        AssertEqual(initialState, File.ReadAllText(applied.StatePath!));
+        File.WriteAllText(Path.Combine(data, "level29"), "level-target");
+
+        var backup = Path.Combine(applied.BackupDirectory!, "rf4_x64_Data", "level29");
+        File.WriteAllText(backup, "corrupt");
+        AssertTrue(!NativeClientPatchService.Restore(game).Ok);
+        AssertEqual(initialState, File.ReadAllText(applied.StatePath!));
+        File.WriteAllText(backup, "level-base");
+        var restored = NativeClientPatchService.Reconcile(Desired(), game);
+        AssertTrue(restored.Changed && !File.Exists(applied.StatePath!));
         AssertTrue(restored.Ok);
         AssertEqual("global-base", File.ReadAllText(Path.Combine(data, "globalgamemanagers")));
         AssertEqual("level-base", File.ReadAllText(Path.Combine(data, "level29")));

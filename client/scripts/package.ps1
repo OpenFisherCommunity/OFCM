@@ -1,0 +1,164 @@
+#Requires -Version 7.2
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][ValidateSet('Client','Sdk','Staging')][string]$Target,
+    [ValidateSet('Debug','Release')][string]$Configuration = 'Release',
+    [string]$ArtifactName,
+    [string]$UnityInteropRoot,
+    [string]$Python = 'python',
+    [switch]$IncludeSampleMod,
+    [switch]$SkipInterop,
+    [switch]$IncludeMetadata,
+    [string]$MetadataSource
+)
+
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$client = Split-Path $PSScriptRoot
+$repo = Split-Path $client
+$api = [regex]::Match((Get-Content "$client\src\Rf4.Ofcm.Api\OfcmApi.cs" -Raw), 'CurrentVersion = "([^"]+)"').Groups[1].Value
+if (!$api) { throw 'Cannot determine API version' }
+$game = '4.0.25034'
+if (!$ArtifactName) { $ArtifactName = "OFCM-$Target-win-x64-$api" }
+if ($ArtifactName -notmatch '^[a-z0-9][a-z0-9._-]+$') { throw 'Invalid artifact name' }
+if ($Target -ne 'Staging' -and ($IncludeSampleMod -or $SkipInterop -or $IncludeMetadata -or $MetadataSource)) {
+    throw 'Private options require -Target Staging'
+}
+if ($IncludeMetadata -and !(Test-Path -LiteralPath $MetadataSource -PathType Leaf)) { throw 'Provide -MetadataSource' }
+if (!$UnityInteropRoot) { $UnityInteropRoot = "$client\.deps\interop-rf4-$game" }
+$dist = "$repo\artifacts\$ArtifactName"
+if ((Test-Path $dist) -or (Test-Path "$dist.zip")) { throw "Artifact exists: $dist. Choose another -ArtifactName." }
+$dotnet = "$env:ProgramW6432\dotnet\dotnet.exe"
+if (!(Test-Path $dotnet)) { $dotnet = (Get-Command dotnet).Source }
+
+function Invoke-BuildStep([string]$Program, [string[]]$Arguments) {
+    & $Program @Arguments
+    if ($LASTEXITCODE -ne 0) { throw "$Program failed ($LASTEXITCODE)" }
+}
+function New-PackageDirectory([string]$Path) {
+    return [IO.Directory]::CreateDirectory($Path).FullName
+}
+function Publish-Command([string]$Kind, [string]$Destination) {
+    Invoke-BuildStep $dotnet @('publish', "$client\tools\Rf4.Ofcm.Cli", '-c', $Configuration,
+        '-r', 'win-x64', '--self-contained', 'true', '-o', $Destination, "-p:Distribution=$Kind",
+        '-p:TargetFrameworks=net10.0', '-p:DebugType=None', '-p:DebugSymbols=false')
+}
+function Install-SceneRuntime([string]$Destination) {
+    $name = 'python-3.11.9-embed-amd64.zip'
+    $cache = New-PackageDirectory "$repo\.deps"
+    $archive = Join-Path $cache $name
+    if (!(Test-Path $archive)) {
+        Invoke-WebRequest "https://www.python.org/ftp/python/3.11.9/$name" -OutFile $archive
+    }
+    if ((Get-FileHash $archive).Hash -ne '009D6BF7E3B2DDCA3D784FA09F90FE54336D5B60F0E0F305C37F400BF83CFD3B') {
+        throw 'Embedded Python checksum mismatch'
+    }
+    [IO.Compression.ZipFile]::ExtractToDirectory($archive, $Destination)
+    Invoke-BuildStep $Python @('-c','import sys; assert sys.version_info[:2] == (3,11) and sys.maxsize > 2**32, "Build with Python 3.11 x64"')
+    Invoke-BuildStep $Python @('-m','pip','install','--disable-pip-version-check','--no-compile','--no-deps',
+        '--target', "$Destination\packages", '-r', "$client\tools\native\requirements-win-x64.txt")
+    Add-Content "$Destination\python311._pth" -Value "`npackages" -Encoding ascii
+    Copy-Item "$client\tools\native\ofcm_native_scene.py" $Destination
+    Invoke-BuildStep "$Destination\python.exe" @('-B', "$Destination\ofcm_native_scene.py", '--help')
+}
+function Build-Sdk {
+    Invoke-BuildStep $dotnet @('build', "$client\src\Rf4.Ofcm.Api", '-c', $Configuration, '-f','net6.0')
+    $reference = New-PackageDirectory "$dist\ref\net6.0"
+    foreach ($ext in 'dll','xml') {
+        Copy-Item "$client\src\Rf4.Ofcm.Api\bin\$Configuration\net6.0\Rf4.Ofcm.Api.$ext" $reference
+    }
+    Publish-Command Sdk "$dist\bin"
+    $template = New-PackageDirectory "$dist\templates\managed"
+    foreach ($name in 'Starter.csproj','Starter.cs','mod.json') {
+        Copy-Item "$repo\sdk\templates\managed\$name" $template
+    }
+    $include = New-PackageDirectory "$dist\sdk\native\include"
+    Copy-Item "$repo\sdk\native\include\ofcm_native_api.h" $include
+    $sample = New-PackageDirectory "$dist\samples\native-basic"
+    foreach ($file in 'ofcm_native_sample.c','mod.json','CMakeLists.txt','README.md') {
+        Copy-Item "$repo\samples\native-basic\$file" $sample
+    }
+    $bundle = New-PackageDirectory "$dist\tools\bundle"
+    Copy-Item "$client\tools\bundle\ofcm_bundle.py","$client\tools\bundle\requirements.txt" $bundle
+    $docs = New-PackageDirectory "$dist\docs"
+    foreach ($name in 'SDK','MOD_AUTHORING','MOD_MANIFEST','INTEGRATION_PATTERNS','CONTENT_API',
+        'CONTENT_NEGOTIATION','ASSET_RESOURCE_SPEC','NATIVE_MOD_ABI','SIGNING','SECURITY') {
+        Copy-Item "$repo\docs\$name.md" $docs
+    }
+    Copy-Item "$repo\docs\SDK.md" "$dist\README.md"
+
+    # The signing command only needs the overlay signing module and the Go standard library.
+    $work = New-PackageDirectory "$repo\artifacts\build\$ArtifactName\sign"
+    $overlay = "$repo\server\overlay\files"
+    foreach ($path in 'cmd\ofcm-sign\main.go','internal\ofcmsigning\signing.go') {
+        $folder = New-PackageDirectory (Split-Path "$work\$path")
+        Copy-Item "$overlay\$path" $folder
+    }
+    Push-Location $work
+    try {
+        'module rf4server', '', 'go 1.27.3' | Set-Content go.mod -Encoding ascii
+        Invoke-BuildStep go @('build','-trimpath','-buildvcs=false','-o',"$dist\bin\ofcm-sign.exe",'./cmd/ofcm-sign')
+    } finally { Pop-Location }
+}
+function Build-Client {
+    $bep = "$client\.deps\bepinex-be793"
+    & "$PSScriptRoot\fetch-bepinex.ps1" -Destination $bep
+    $archive = "$bep\BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.793+dbc82f0.zip"
+    if ((Get-FileHash $archive).Hash -ne '5B63D7D0E92A2448CCD13B738FF95FF1CC1026C6D718555D4DF8E6C824953AC4') {
+        throw 'BepInEx checksum mismatch'
+    }
+    [IO.Compression.ZipFile]::ExtractToDirectory($archive, $dist)
+    Invoke-BuildStep $dotnet @('build', "$client\src\Rf4.Ofcm.BepInEx", '-c', $Configuration,
+        "-p:UnityInteropRoot=$UnityInteropRoot", "-p:BepInExRoot=$dist", '-p:DebugType=None')
+    $plugin = New-PackageDirectory "$dist\BepInEx\plugins\OFCM"
+    foreach ($assembly in 'Api','Core','BepInEx') {
+        Copy-Item "$client\src\Rf4.Ofcm.BepInEx\bin\$Configuration\net6.0\Rf4.Ofcm.$assembly.dll" $plugin
+    }
+    $config = New-PackageDirectory "$dist\BepInEx\config"
+    Copy-Item "$PSScriptRoot\community.ofcm.loader.cfg" $config
+    $mods = New-PackageDirectory "$dist\Mods\OFCM"
+    Publish-Command Player "$dist\tools\ofcm"
+    Copy-Item "$dist\tools\ofcm\ofcm.exe" "$dist\tools\ofcm\Rf4.Ofcm.Cli.exe"
+    Install-SceneRuntime "$dist\tools\ofcm\scene"
+    Copy-Item "$repo\docs\INSTALL.md" "$dist\README.md"
+
+    if ($Target -eq 'Staging' -and !$SkipInterop) {
+        if (!(Test-Path "$UnityInteropRoot\Assembly-CSharp.dll")) { throw 'Missing local interop' }
+        $interop = New-PackageDirectory "$dist\BepInEx\interop"
+        Copy-Item "$UnityInteropRoot\*.dll" $interop
+        $libs = "$client\.deps\unity-libs-2022.3.62"
+        if (Test-Path $libs) {
+            $unity = New-PackageDirectory "$dist\BepInEx\unity-libs"
+            Copy-Item "$libs\*.dll" $unity
+        }
+    }
+    if ($IncludeSampleMod) {
+        $sample = "$client\samples\Rf4.Ofcm.SampleMod"
+        Invoke-BuildStep $dotnet @('build', $sample, '-c', $Configuration)
+        $dest = New-PackageDirectory "$mods\community.ofcm.sample"
+        foreach ($name in 'Rf4.Ofcm.SampleMod.dll','Rf4.Ofcm.SampleMod.deps.json','mod.json','content\items.json') {
+            $parent = New-PackageDirectory (Split-Path "$dest\$name")
+            Copy-Item "$sample\bin\$Configuration\net6.0\$name" $parent
+        }
+    }
+    if ($IncludeMetadata) {
+        $metadata = New-PackageDirectory "$dist\rf4_x64_Data\il2cpp_data\Metadata"
+        Copy-Item -LiteralPath $MetadataSource -Destination "$metadata\global-metadata.dat"
+    }
+}
+
+$null = New-PackageDirectory $dist
+if ($Target -eq 'Sdk') { Build-Sdk } else { Build-Client }
+Copy-Item "$repo\LICENSE" $dist
+$files = foreach ($file in Get-ChildItem $dist -File -Recurse -Force | Sort-Object FullName) {
+    $path = [IO.Path]::GetRelativePath($dist,$file.FullName).Replace('\','/')
+    if ($file.Name -match '^(GameAssembly\.dll|config\.yaml|\.ofcm-trust\.json)$|\.(pem|key|pfx|p12|db|sqlite3?|log|pyc)$' -or
+        ($Target -ne 'Staging' -and $path -match '^(BepInEx/interop/|BepInEx/unity-libs/|rf4_x64_Data/)|global-metadata.*\.dat$')) {
+        throw "Unexpected package file: $path"
+    }
+    [ordered]@{ path=$path; sha256=(Get-FileHash -LiteralPath $file.FullName).Hash.ToLowerInvariant() }
+}
+[ordered]@{ schema=1; target=$Target; apiVersion=$api; nativeAbi=1; gameVersion=$game; platform='win-x64'; files=$files } |
+    ConvertTo-Json -Depth 5 | Set-Content "$dist\ofcm-package.json" -Encoding utf8NoBOM
+[IO.Compression.ZipFile]::CreateFromDirectory($dist, "$dist.zip")
+Write-Host "Created $dist.zip"

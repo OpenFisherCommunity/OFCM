@@ -135,17 +135,6 @@ public static class NativeSceneMergeService
             throw new InvalidOperationException("Managed scenes require one shared globalgamemanagers baseline hash.");
         }
 
-        if (File.Exists(baselinePath))
-        {
-            var existingHash = Sha256File(baselinePath);
-            if (!string.Equals(existingHash, expectedHash, StringComparison.OrdinalIgnoreCase))
-            {
-                throw new InvalidOperationException(
-                    $"Stored clean baseline hash mismatch. Expected {expectedHash}, got {existingHash}: {baselinePath}");
-            }
-            return;
-        }
-
         var dataDirectory = Path.Combine(gameRoot, "rf4_x64_Data");
         var statePath = Path.Combine(gameRoot, StateDirectoryName.Replace('/', Path.DirectorySeparatorChar), "state.json");
         var candidate = FindInstalledBackup(statePath, expectedHash) ??
@@ -155,6 +144,17 @@ public static class NativeSceneMergeService
             throw new InvalidOperationException(
                 "Unable to bootstrap a clean globalgamemanagers baseline. Restore any existing OFCM native " +
                 $"transaction first and verify the client matches SHA-256 {expectedHash}.");
+        }
+
+        if (File.Exists(baselinePath))
+        {
+            var existingHash = Sha256File(baselinePath);
+            if (!string.Equals(existingHash, expectedHash, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException(
+                    $"Stored clean baseline hash mismatch. Expected {expectedHash}, got {existingHash}: {baselinePath}");
+            }
+            return;
         }
 
         Directory.CreateDirectory(Path.GetDirectoryName(baselinePath)!);
@@ -441,6 +441,7 @@ public static class NativeSceneMergeService
             RedirectStandardError = true,
             CreateNoWindow = true
         };
+        startInfo.ArgumentList.Add("-B");
         startInfo.ArgumentList.Add(toolPath);
         foreach (var argument in arguments)
         {

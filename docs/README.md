@@ -4,7 +4,6 @@
 
 ## 用户与部署者
 
-- [构建](BUILD.md)
 - [安装与运行](INSTALL.md)
 - [服务端 Overlay](SERVER_OVERLAY.md)
 - [Mod Manager](MOD_MANAGER.md)
@@ -12,6 +11,7 @@
 
 ## Mod 作者
 
+- [SDK 快速开始](SDK.md)
 - [Mod 开发](MOD_AUTHORING.md)
 - [集成模式](INTEGRATION_PATTERNS.md)
 - [清单规范](MOD_MANIFEST.md)
@@ -21,6 +21,7 @@
 
 ## 协议与实现
 
+- [构建与分包](BUILD.md)
 - [架构](ARCHITECTURE.md)
 - [客户端/服务端协议](CONTENT_NEGOTIATION.md)
 - [签名](SIGNING.md)

@@ -1,7 +1,15 @@
 using Rf4.Ofcm.Api;
 using Rf4.Ofcm.Core;
 
-return CliMain(args);
+try
+{
+    return CliMain(args);
+}
+catch (Exception error)
+{
+    Console.Error.WriteLine($"OFCM: {error.Message}");
+    return 1;
+}
 
 static int CliMain(string[] args)
 {
@@ -12,10 +20,23 @@ static int CliMain(string[] args)
     }
 
     var command = args[0];
-    if (string.Equals(command, "native", StringComparison.OrdinalIgnoreCase))
+#if !PLAYER
+    if (command is "pack" or "new")
+    {
+        return AuthorTools.Execute(args);
+    }
+#endif
+#if !SDK_TOOL
+    if (command is "doctor" or "prepare")
+    {
+        return Installation.Execute(args, Native, Validate);
+    }
+    if (string.Equals(command, "native", StringComparison.OrdinalIgnoreCase) &&
+        !(args.Length > 1 && args[1].Equals("prepare", StringComparison.OrdinalIgnoreCase)))
     {
         return Native(args);
     }
+#endif
 
     if (args.Length < 2)
     {
@@ -30,16 +51,21 @@ static int CliMain(string[] args)
     return command switch
     {
         "list" => ListMods(modsDirectory, gameVersion),
+#if !SDK_TOOL
         "enable" => SetModEnabled(modsDirectory, args, enabled: true),
         "disable" => SetModEnabled(modsDirectory, args, enabled: false),
+#endif
         "validate" => Validate(modsDirectory, gameVersion),
+#if !PLAYER
         "manifest" => WriteContentManifest(modsDirectory, gameVersion),
         "run" => Run(modsDirectory, gameVersion),
+#endif
         _ => Unknown(command)
     };
 }
 
 
+#if !SDK_TOOL
 static int Native(string[] args)
 {
     if (args.Length < 2)
@@ -57,6 +83,11 @@ static int Native(string[] args)
         return 2;
     }
 
+    if (!Directory.Exists(gameDirectory))
+    {
+        throw new DirectoryNotFoundException(gameDirectory);
+    }
+    using var operation = Installation.Lock(gameDirectory, action);
     if (action == "verify")
     {
         var messages = NativeClientPatchService.Verify(gameDirectory);
@@ -78,7 +109,7 @@ static int Native(string[] args)
         return result.Ok ? 0 : 1;
     }
 
-    if (action is not ("plan" or "apply") || args.Length < 3)
+    if (action is not ("plan" or "apply" or "prepare") || args.Length < 3)
     {
         Console.Error.WriteLine($"Unknown or incomplete native action: {action}");
         return 2;
@@ -89,25 +120,31 @@ static int Native(string[] args)
         modsDirectory,
         gameDirectory,
         gameVersion,
-        OfcmApi.ParsedVersion);
+        OfcmApi.ParsedVersion,
+        againstOriginal: action == "prepare");
     if (plan.HasBlockingIssues)
     {
         PrintNativePlan(plan);
         return 1;
     }
 
-    var python = ReadOption(args, "--python") ??
-                 Environment.GetEnvironmentVariable("OFCM_PYTHON") ??
-                 "python";
-    var sceneTool = ReadOption(args, "--scene-tool") ??
-                    Environment.GetEnvironmentVariable("OFCM_SCENE_TOOL") ??
-                    FindDefaultSceneTool();
+    var scene = Path.Combine(AppContext.BaseDirectory, "scene");
+#if PLAYER
+    var python = Path.Combine(scene, "python.exe");
+    var sceneTool = Path.Combine(scene, "ofcm_native_scene.py");
+#else
+    var python = ReadOption(args, "--python") ?? Environment.GetEnvironmentVariable("OFCM_PYTHON") ??
+                 (File.Exists(Path.Combine(scene, "python.exe")) ? Path.Combine(scene, "python.exe") : "python");
+    var sceneTool = ReadOption(args, "--scene-tool") ?? Environment.GetEnvironmentVariable("OFCM_SCENE_TOOL") ??
+                    (File.Exists(Path.Combine(scene, "ofcm_native_scene.py"))
+                        ? Path.Combine(scene, "ofcm_native_scene.py") : FindDefaultSceneTool());
+#endif
     var prepared = NativeSceneMergeService.Prepare(
         plan,
         gameDirectory,
         python,
         sceneTool,
-        persistBindings: action == "apply");
+        persistBindings: action != "plan");
     foreach (var message in prepared.Messages)
     {
         Console.WriteLine($"  {message}");
@@ -123,14 +160,17 @@ static int Native(string[] args)
         return 0;
     }
 
-    var apply = NativeClientPatchService.Apply(plan, gameDirectory);
+    var apply = action == "prepare"
+        ? NativeClientPatchService.Reconcile(plan, gameDirectory)
+        : NativeClientPatchService.Apply(plan, gameDirectory);
     foreach (var message in apply.Messages)
     {
         Console.WriteLine($"  {message}");
     }
-    Console.WriteLine(apply.Ok
-        ? apply.Changed ? "NATIVE PATCH APPLIED" : "NATIVE PATCH ALREADY CURRENT"
-        : "NATIVE PATCH FAILED");
+    Console.WriteLine(!apply.Ok ? "NATIVE PATCH FAILED"
+        : !apply.Changed ? "NATIVE PATCH ALREADY CURRENT"
+        : plan.Files.All(file => file.Status != NativePatchStatuses.Pending) ? "NATIVE PATCH RESTORED"
+        : "NATIVE PATCH APPLIED");
     return apply.Ok ? 0 : 1;
 }
 
@@ -165,6 +205,7 @@ static void PrintNativePlan(NativeClientPatchPlan plan)
     }
 }
 
+#if !PLAYER
 static string FindDefaultSceneTool()
 {
     var fromBuild = Path.GetFullPath(Path.Combine(
@@ -186,6 +227,9 @@ static string FindDefaultSceneTool()
         "native",
         "ofcm_native_scene.py"));
 }
+
+#endif
+#endif
 
 static int ListMods(string modsDirectory, string gameVersion)
 {
@@ -212,6 +256,7 @@ static int ListMods(string modsDirectory, string gameVersion)
     return discovery.Issues.Count == 0 ? 0 : 1;
 }
 
+#if !SDK_TOOL
 static int SetModEnabled(string modsDirectory, string[] args, bool enabled)
 {
     if (args.Length < 3)
@@ -232,6 +277,8 @@ static int SetModEnabled(string modsDirectory, string[] args, bool enabled)
     Console.WriteLine($"{(enabled ? "Enabled" : "Disabled")} {modId}");
     return 0;
 }
+
+#endif
 
 static int Validate(string modsDirectory, string gameVersion)
 {
@@ -262,6 +309,7 @@ static int Validate(string modsDirectory, string gameVersion)
     return issues.Count == 0 ? 0 : 1;
 }
 
+#if !PLAYER
 static int WriteContentManifest(string modsDirectory, string gameVersion)
 {
     using var host = new OfcmHost(new OfcmHostOptions(modsDirectory) { GameVersion = gameVersion });
@@ -376,6 +424,8 @@ static int Run(string modsDirectory, string gameVersion)
     return result.HasIssues ? 1 : 0;
 }
 
+#endif
+
 static string? ReadOption(string[] args, string name)
 {
     for (var index = 2; index < args.Length - 1; index++)
@@ -398,19 +448,22 @@ static int Unknown(string command)
 
 static void PrintUsage()
 {
-    Console.WriteLine("OFCM CLI");
-    Console.WriteLine("  list    <mods-dir>");
-    Console.WriteLine("  enable  <mods-dir> <mod-id>");
-    Console.WriteLine("  disable <mods-dir> <mod-id>");
-    Console.WriteLine("  validate <mods-dir> [--game-version 4.0.25034]");
-    Console.WriteLine("  manifest <mods-dir> [--game-version 4.0.25034]");
-    Console.WriteLine("  run      <mods-dir> [--game-version 4.0.25034]");
-    Console.WriteLine("  native plan    <mods-dir> --game-dir <game-dir> [--python <python-exe>]");
-    Console.WriteLine("  native apply   <mods-dir> --game-dir <game-dir> [--python <python-exe>]");
-    Console.WriteLine("  native verify  --game-dir <game-dir>");
-    Console.WriteLine("  native restore --game-dir <game-dir>");
+    Console.WriteLine("OFCM - offline simulator only");
+    Console.WriteLine("  list | validate <mods-dir> [--game-version <version>]");
+#if !SDK_TOOL
+    Console.WriteLine("  doctor | prepare [--game-dir <game-dir>]");
+    Console.WriteLine("  enable | disable <mods-dir> <mod-id>");
+    Console.WriteLine("  native plan | apply <mods-dir> --game-dir <game-dir>");
+    Console.WriteLine("  native verify | restore --game-dir <game-dir>");
+#endif
+#if !PLAYER
+    Console.WriteLine("  new <mod-id> <empty-directory>");
+    Console.WriteLine("  pack <staged-mod-directory> <output.zip>");
+    Console.WriteLine("  manifest | run <mods-dir> (executes trusted mod code)");
+#endif
 }
 
+#if !PLAYER
 internal sealed class DemoSession : ISessionContext
 {
     public string SessionId => "ofcm-demo-session";
@@ -418,3 +471,5 @@ internal sealed class DemoSession : ISessionContext
     public string ServerEndpoint => "127.0.0.1:mock";
     public bool IsPrivateServer => true;
 }
+
+#endif

@@ -4,20 +4,31 @@
 
 ## 客户端
 
-1. 准备与 RF4 `4.0.25034` 匹配的 BepInEx 6 IL2CPP 客户端副本。
-2. 使用 `package-bepinex.ps1` 生成 staging 包，或手动复制以下内容：
-   - `BepInEx/plugins/OFCM/`
-   - `BepInEx/interop/`
-   - `BepInEx/config/community.ofcm.loader.cfg`
-   - `Mods/OFCM/`
-3. 在启动游戏前设置模拟器确认变量：
+1. 准备自有 RF4 `4.0.25034` 离线副本和匹配的本地 `BepInEx/interop/`。Client 包含 BepInEx 引导、游戏插件和独立管理程序，不含游戏文件、metadata 或 interop。缺少这些前提时联系环境维护者。
+2. 首装将 Client ZIP 解压到游戏根目录。已有 BepInEx 时先确认版本匹配。升级前关闭游戏，使用旧管理程序恢复原生补丁，保留个人配置、`Mods` 和 `.ofcm`，单独替换插件和工具目录。不要覆盖已有的 `community.ofcm.loader.cfg`。
+3. 将可信 Mod 解压到 `Mods/OFCM/<id>/`，该目录应直接包含 `mod.json`。检查依赖与服务端要求。代码型 Mod 可在进程中执行任意代码。
+4. 在游戏根目录用 PowerShell 执行以下步骤。仅限单机模拟器或 rf4mock。按本机设置调整区域参数。
 
 ```powershell
 $env:RF4_OFCM_PRIVATE_SERVER_ONLY = '1'
-.\RF4.exe
+$ofcm = '.\tools\ofcm\ofcm.exe'
+& $ofcm doctor
+if ($LASTEXITCODE) { throw '请检查安装环境和 Mod 依赖' }
+& $ofcm prepare
+if ($LASTEXITCODE) { throw '准备失败，请按提示处理后重试' }
+.\rf4_x64.exe -region CN
 ```
 
-4. 检查 `BepInEx/LogOutput.log` 中的 OFCM 加载、Manifest、内容哈希和握手状态。
+`doctor` 检查关键文件是否存在、开关和清单依赖，不验证游戏二进制版本。`prepare` 从同一配置读取 ModsDirectory 和 GameVersion，对全部启用的 Mod 统一规划文件和场景。旧事务与目标相同会复用，切换集合会先检查旧备份及目标，再恢复和应用。应用失败时请检查日志，旧组合不会自动重新启用。
+
+```powershell
+& $ofcm list .\Mods\OFCM
+& $ofcm disable .\Mods\OFCM community.example.demo
+& $ofcm prepare
+# 如需重新启用，改用 enable，再运行 prepare
+```
+
+卸载前先禁用并成功执行 `prepare`，确认后再移走 Mod。自定义目录时把 list、enable、disable 的目录参数一并改为实际位置。不要手动清理 `.ofcm/native`。文件被外部修改或备份缺失时，先核对文件与备份，暂停启动。游戏内加载及协商见 `BepInEx/LogOutput.log`。
 
 ## 客户端配置
 
@@ -83,23 +94,14 @@ https://127.0.0.1:<gateway-https-port>/ofcm/admin
 6. 玩家 A/B 对同一 numeric ID 的自定义内容互不串线。
 7. 卸载 Mod 后未绑定玩家仍可走原版路径。
 
-## Native scene patches
+## 手动检查和恢复
 
-Native scene mods are installed before `rf4_x64.exe` starts. The OFCM CLI is included
-in the staging package under `tools\ofcm` and requires the .NET 10 runtime:
-
-```text
-Rf4.Ofcm.Cli.exe native plan    <mods-dir> --game-dir <game-dir>
-Rf4.Ofcm.Cli.exe native apply   <mods-dir> --game-dir <game-dir>
-Rf4.Ofcm.Cli.exe native verify  --game-dir <game-dir>
-Rf4.Ofcm.Cli.exe native restore --game-dir <game-dir>
-```
-
-The game must be closed during `apply` and `restore`. Native patches use
-`baseSha256`, `targetSha256`, a game-local backup transaction and a global scene/file
-ownership check. Always launch the client with the required region, for example:
+旧名 `tools/ofcm/Rf4.Ofcm.Cli.exe` 仍可使用玩家命令。托管 Mod 调试及内容清单导出请使用 SDK。玩家包自带管理程序的运行环境及场景工具，无需系统 Python 或 .NET SDK。关闭游戏后从根目录操作。
 
 ```powershell
-$env:RF4_OFCM_PRIVATE_SERVER_ONLY = '1'
-.\rf4_x64.exe -region CN
+.\tools\ofcm\ofcm.exe native plan .\Mods\OFCM --game-dir .
+.\tools\ofcm\ofcm.exe native verify --game-dir .
+.\tools\ofcm\ofcm.exe native restore --game-dir .
 ```
+
+`native verify` 检查已有事务，没有已安装事务时返回非零。`native restore` 恢复整个事务。一般切换使用 `prepare`，可处理禁用最后一个带文件补丁的 Mod 的情况。

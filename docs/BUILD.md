@@ -5,7 +5,7 @@
 - Windows x64。
 - .NET 10 SDK。注意不要误用 `C:\Program Files (x86)\dotnet\dotnet.exe`。
 - 项目目标框架：`Rf4.Ofcm.Api` / `Rf4.Ofcm.Core` 多目标 `net6.0;net10.0`；BepInEx 适配层固定 `net6.0`；测试、CLI 和构建工具统一 `net10.0`。
-- Go 1.27.3（仅服务端 Overlay 验证需要）。
+- Go 1.27.3（SDK 签名工具与服务端 Overlay 验证需要）。
 - 自有 RF4 客户端的 `GameAssembly.dll` 和匹配 metadata（仅生成 interop 时需要）。
 - BepInEx `6.0.0-be.793+dbc82f0`。
 
@@ -48,14 +48,25 @@ dotnet run --project .\client\tools\Rf4.Ofcm.InteropGen\Rf4.Ofcm.InteropGen.cspr
 
 ## 打包
 
+在仓库根目录使用 Windows x64 PowerShell 7.2+、.NET 10 SDK。发行物默认写入 `artifacts/`，已有同名目录或 ZIP 时停止，可传 `-ArtifactName`。不要手动合并 CLI 的 net10.0 和插件的 net6.0 文件。
+
+| 目标 | 维护者构建依赖 | 交付范围 |
+|---|---|---|
+| Client | 匹配的本机 interop、Python 3.11 x64 和 pip | BepInEx、三枚宿主 DLL、玩家 CLI、私有场景运行环境、默认配置。排除游戏与 interop |
+| Sdk | Go 1.27.3，构建独立签名程序 | net6.0 API 引用、模板、Native 示例、作者 CLI、资源工具和文档。无需游戏副本 |
+| Staging | 同 Client | 从本地补充 interop，可选示例。只用于本机，禁止上传 |
+
 ```powershell
-.\client\scripts\package-bepinex.ps1 `
-  -Configuration Release `
-  -UnityInteropRoot D:\path\to\interop-rf4-4.0.25034 `
-  -IncludeSampleMod
+.\client\scripts\package.ps1 -Target Client -Python C:\Python311\python.exe
+.\client\scripts\test-package.ps1 .\artifacts\OFCM-Client-win-x64-0.8.0.zip
+.\client\scripts\package.ps1 -Target Sdk
+.\client\scripts\test-package.ps1 .\artifacts\OFCM-Sdk-win-x64-0.8.0.zip
+.\client\scripts\package.ps1 -Target Staging -IncludeSampleMod -Python C:\Python311\python.exe
 ```
 
-默认产物：`artifacts/OFCM-BepInEx-win-x64-0.8.0/` 和同名 ZIP。打包脚本不会默认复制 metadata；只有显式使用 `-IncludeMetadata -MetadataSource <path>` 才会复制。
+Client 和 Staging 使用 `-UnityInteropRoot` 指定本机目录，默认读取 `client/.deps/interop-rf4-4.0.25034`。构建时校验 BepInEx 与嵌入式 Python 压缩包哈希，pip 按 `client/tools/native/requirements-win-x64.txt` 安装场景依赖。分发前检查第三方许可。每包包含相对路径和 SHA-256 清单 `ofcm-package.json`，用于核对构建内容，不能替代发行签名。
+
+旧 `package-bepinex.ps1` 转发到 Staging，`-SkipInterop` 只跳过复制。只有本机 Staging 可显式使用 `-IncludeMetadata -MetadataSource <path>`。验证脚本会解压到临时目录并执行工具和模板，仅对自己构建的包使用。
 
 ## 服务端 Overlay
 

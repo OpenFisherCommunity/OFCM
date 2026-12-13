@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <DebugType>none</DebugType>
+    <OfcmSdkRoot Condition="'$(OfcmSdkRoot)' == ''">$(OFCM_SDK_ROOT)</OfcmSdkRoot>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Rf4.Ofcm.Api">
+      <HintPath>$(OfcmSdkRoot)\ref\net6.0\Rf4.Ofcm.Api.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <None Update="mod.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="CheckSdk" BeforeTargets="ResolveReferences">
+    <Error Condition="!Exists('$(OfcmSdkRoot)\ref\net6.0\Rf4.Ofcm.Api.dll')" Text="Set OFCM_SDK_ROOT to the unpacked SDK directory." />
+  </Target>
+</Project>
