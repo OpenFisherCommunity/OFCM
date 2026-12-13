@@ -1,0 +1,19 @@
+<Project>
+  <!-- The SDK packager substitutes the public API version from OfcmApi.cs. -->
+  <PropertyGroup>
+    <OfcmApiVersion>@OFCM_API_VERSION@</OfcmApiVersion>
+    <_OfcmApiReference>$(MSBuildThisFileDirectory)..\ref\net6.0\Rf4.Ofcm.Api.dll</_OfcmApiReference>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Rf4.Ofcm.Api">
+      <HintPath>$(_OfcmApiReference)</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+  <Target Name="OfcmCheckApiReference" BeforeTargets="PrepareForBuild">
+    <Error Condition="!Exists('$(_OfcmApiReference)')"
+           Text="OFCM SDK reference is missing: $(_OfcmApiReference). Extract the complete SDK." />
+    <Error Condition="'$(OfcmRequiredApiVersion)' != '' and '$(OfcmRequiredApiVersion)' != '$(OfcmApiVersion)'"
+           Text="This project requires OFCM API $(OfcmRequiredApiVersion). The selected SDK provides $(OfcmApiVersion)." />
+  </Target>
+</Project>

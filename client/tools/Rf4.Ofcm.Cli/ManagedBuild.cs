@@ -31,6 +31,7 @@ internal static class ManagedBuild
                 "--nologo", "-p:DebugType=None", "-p:DebugSymbols=false" }
         };
         start.Environment["OFCM_SDK_ROOT"] = sdk;
+        start.Environment["OfcmSdkRoot"] = sdk;
         using var process = Process.Start(start) ?? throw new IOException("Cannot start the .NET SDK.");
         // Reserve stdout for the package report, even when a project writes build messages.
         while (process.StandardOutput.ReadLine() is { } line) Console.Error.WriteLine(line);

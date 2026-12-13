@@ -71,6 +71,9 @@ function Build-Sdk {
         Copy-Item "$client\src\Rf4.Ofcm.Api\bin\$Configuration\net6.0\Rf4.Ofcm.Api.$ext" $reference
     }
     Publish-Command Sdk "$dist\bin"
+    $props = New-PackageDirectory "$dist\build"
+    (Get-Content "$repo\sdk\msbuild\Ofcm.Mod.props" -Raw).Replace('@OFCM_API_VERSION@', $api) |
+        Set-Content "$props\Ofcm.Mod.props" -Encoding utf8NoBOM -NoNewline
     $template = New-PackageDirectory "$dist\templates\managed"
     foreach ($name in 'Starter.csproj','Starter.cs','mod.json') {
         Copy-Item "$repo\sdk\templates\managed\$name" $template

@@ -4,14 +4,11 @@
     <DebugType>none</DebugType>
     <OfcmSdkRoot Condition="'$(OfcmSdkRoot)' == ''">$(OFCM_SDK_ROOT)</OfcmSdkRoot>
   </PropertyGroup>
+  <Import Project="$(OfcmSdkRoot)\build\Ofcm.Mod.props" Condition="Exists('$(OfcmSdkRoot)\build\Ofcm.Mod.props')" />
   <ItemGroup>
-    <Reference Include="Rf4.Ofcm.Api">
-      <HintPath>$(OfcmSdkRoot)\ref\net6.0\Rf4.Ofcm.Api.dll</HintPath>
-      <Private>false</Private>
-    </Reference>
     <None Update="mod.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
-  <Target Name="CheckSdk" BeforeTargets="ResolveReferences">
-    <Error Condition="!Exists('$(OfcmSdkRoot)\ref\net6.0\Rf4.Ofcm.Api.dll')" Text="Set OFCM_SDK_ROOT to the unpacked SDK directory." />
+  <Target Name="CheckSdk" BeforeTargets="PrepareForBuild">
+    <Error Condition="'$(OfcmApiVersion)' == ''" Text="Set OFCM_SDK_ROOT to the complete SDK containing build/Ofcm.Mod.props." />
   </Target>
 </Project>
