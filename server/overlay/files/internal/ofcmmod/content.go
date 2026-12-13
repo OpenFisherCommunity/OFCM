@@ -93,6 +93,12 @@ func LoadContent(manifest *Manifest) (PackageContent, error) {
 				return PackageContent{}, fmt.Errorf("content %s data: %w", header.ID, err)
 			}
 
+			if strings.EqualFold(header.Kind, "fish") || strings.EqualFold(header.Kind, "map") {
+				if err := normalizeFishKeys(manifest.ID, header.Kind, raw, &entry); err != nil {
+					return PackageContent{}, fmt.Errorf("content %s: %w", header.ID, err)
+				}
+			}
+
 			if strings.EqualFold(header.Kind, "item") && entry.SystemID != "" {
 				item, err := parseItem(manifest.ID, entry)
 				if err != nil {
@@ -122,6 +128,78 @@ func LoadContent(manifest *Manifest) (PackageContent, error) {
 	return PackageContent{Definitions: normalizedDefinitions, Items: normalizedItems}, nil
 }
 
+// The typed client format puts fish fields at the top level. Preserve the
+// existing data object used by the store and fill in missing typed fields.
+func normalizeFishKeys(owner, kind string, raw json.RawMessage, entry *rawContentEntry) error {
+	var data, fields map[string]any
+	if err := json.Unmarshal(entry.Data, &data); err != nil {
+		return err
+	}
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return err
+	}
+	if strings.EqualFold(kind, "fish") {
+		for _, key := range []string{"fishKey", "scientificName", "mapKeys", "weight", "minWeightG", "maxWeightG",
+			"trophyWeightG", "trophyLineG", "superTrophyLineG", "rarity", "lengthK", "lengthP", "modelAssetIds", "baits"} {
+			value, ok := fields[key]
+			if _, nested := data[key]; ok && !nested {
+				data[key] = value
+			}
+		}
+		var canonical string
+		for _, name := range []string{"fishKey", "fish_key"} {
+			for _, value := range []any{fields[name], data[name], entry.Properties[name]} {
+				if value == nil || value == "" {
+					continue
+				}
+				key, ok := value.(string)
+				if !ok {
+					return fmt.Errorf("invalid %s", name)
+				}
+				resolved, err := resolveSystemID(owner, key)
+				if err != nil {
+					return err
+				}
+				if canonical != "" && canonical != resolved {
+					return fmt.Errorf("conflicting fish keys")
+				}
+				canonical = resolved
+			}
+			if _, ok := entry.Properties[name]; ok {
+				entry.Properties[name] = canonical
+			}
+			if _, ok := data[name]; ok {
+				data[name] = canonical
+			}
+		}
+		if canonical != "" {
+			data["fishKey"] = canonical
+		}
+	} else if roster, ok := data["fishRoster"].([]any); ok {
+		for i, value := range roster {
+			switch row := value.(type) {
+			case string:
+				key, err := resolveSystemID(owner, row)
+				if err != nil {
+					return err
+				}
+				roster[i] = key
+			case map[string]any:
+				if id, ok := row["fishKey"].(string); ok {
+					key, err := resolveSystemID(owner, id)
+					if err != nil {
+						return err
+					}
+					row["fishKey"] = key
+				}
+			}
+		}
+	}
+	normalized, err := json.Marshal(data)
+	entry.Data = normalized
+	return err
+}
+
 func resolveSystemID(owner, value string) (string, error) {
 	value = strings.TrimSpace(value)
 	if !strings.HasPrefix(value, "@") {
@@ -129,7 +207,7 @@ func resolveSystemID(owner, value string) (string, error) {
 	}
 	local := value[1:]
 	if len(local) < 1 || len(local) > 74 || strings.Trim(local, "abcdefghijklmnopqrstuvwxyz0123456789_") != "" {
-		return "", fmt.Errorf("invalid local item systemId %q", value)
+		return "", fmt.Errorf("invalid local content name %q", value)
 	}
 	hash := sha256.Sum256([]byte(owner))
 	return fmt.Sprintf("ofcm_%x_%s", hash[:8], local), nil

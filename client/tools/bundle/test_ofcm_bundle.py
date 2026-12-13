@@ -3,12 +3,32 @@ from __future__ import annotations
 import hashlib
 import tempfile
 import unittest
+from unittest.mock import patch
+from types import SimpleNamespace
 from pathlib import Path
 
 import ofcm_bundle
 
 
 class NameTests(unittest.TestCase):
+    def test_generate_fish_assets(self):
+        obj = SimpleNamespace(type=SimpleNamespace(name="GameObject"),
+                              assets_file=SimpleNamespace(unity_version="2022.3.62f3"))
+        pointer = SimpleNamespace(deref=lambda: obj)
+        env = SimpleNamespace(files={"bundle": SimpleNamespace(files={})},
+                              container={"family.prefab": pointer, "model.prefab": pointer})
+        with tempfile.TemporaryDirectory() as temp, patch.object(ofcm_bundle.UnityPy, "load", return_value=env):
+            bundle = Path(temp) / "sample.bundle"
+            bundle.write_bytes(b"example")
+            args = ("example.alpha", "silver", bundle)
+            result = ofcm_bundle.fish_assets(*args, "assets/models", "family.prefab", "model.prefab")
+            self.assertEqual(result["fishKey"], "ofcm_63321a3533541def_silver")
+            self.assertEqual(result["modelAssetIds"], [row["id"] for row in result["content"]])
+            self.assertEqual([row["properties"]["fishRole"] for row in result["content"]], ["family", "model"])
+            for path, model in [("../models", "model.prefab"), ("models", "absent"), ("models", "family.prefab")]:
+                with self.assertRaises(ValueError):
+                    ofcm_bundle.fish_assets(*args, path, "family.prefab", model)
+
     def test_object_allocation(self):
         a = ofcm_bundle.allocation("example.alpha", "model")
         b = ofcm_bundle.allocation("example.beta", "model")

@@ -8,12 +8,14 @@ public sealed class ContentPreflight
     public IReadOnlyList<ModManifest> Ordered { get; }
     public IReadOnlyList<OfcmIssue> Issues { get; }
     public IReadOnlyList<PlannedItem> Items { get; }
+    public IReadOnlyList<PlannedFish> Fish { get; }
 
-    private ContentPreflight(List<ModManifest> ordered, List<OfcmIssue> issues, List<PlannedItem> items)
+    private ContentPreflight(List<ModManifest> ordered, List<OfcmIssue> issues, List<PlannedItem> items, List<PlannedFish> fish)
     {
         Ordered = ordered;
         Issues = issues;
         Items = items;
+        Fish = fish;
     }
 
     private sealed record Claim(string Kind, string Key, string Mod, string Id, bool Native = false,
@@ -33,6 +35,7 @@ public sealed class ContentPreflight
         var blocked = new HashSet<string>(StringComparer.Ordinal);
         var claims = new List<Claim>();
         var items = new List<PlannedItem>();
+        var species = new List<PlannedFish>();
         foreach (var mod in resolved.Ordered)
         {
             var registry = new ContentRegistry();
@@ -40,6 +43,17 @@ public sealed class ContentPreflight
             {
                 // Per-owner scratch registries ensure a malformed file cannot leave partial claims.
                 ContentFileLoader.Load(registry, mod);
+                var assets = registry.Assets;
+                var ids = assets.Select(asset => asset.Id).ToHashSet(StringComparer.Ordinal);
+                foreach (var fish in registry.Fish)
+                {
+                    foreach (var id in fish.ModelAssetIds)
+                        if (!ids.Contains(id) && id.StartsWith(mod.Id + ".", StringComparison.Ordinal))
+                            throw new InvalidDataException($"Fish '{fish.Id}' references missing model '{id}'.");
+                }
+                foreach (var route in FishModelRoutes.Build(registry.Fish, assets))
+                    claims.Add(new Claim("asset override", ContentRegistry.NormalizeResourceKey("fishes", route.RequestId),
+                        mod.Id, route.AssetId));
             }
             catch (Exception e)
             {
@@ -56,7 +70,10 @@ public sealed class ContentPreflight
                 claims.Add(new Claim("item systemId", item.SystemId, mod.Id, item.Id));
             }
             foreach (var fish in registry.Fish)
+            {
                 claims.Add(new Claim("fish key", fish.FishKey, mod.Id, fish.Id));
+                species.Add(new PlannedFish(mod.Id, fish.Id, fish.FishKey, fish.ModelAssetIds));
+            }
             foreach (var map in registry.Maps)
             {
                 foreach (var key in new[] { map.MapKey, map.SceneName, map.ServerLocationKey })
@@ -123,6 +140,8 @@ public sealed class ContentPreflight
         }
         items.RemoveAll(item => blocked.Contains(item.ModId));
         items.Sort((a, b) => StringComparer.Ordinal.Compare(a.ContentId, b.ContentId));
-        return new ContentPreflight(ordered, issues, items);
+        species.RemoveAll(row => blocked.Contains(row.ModId));
+        species.Sort((a, b) => StringComparer.Ordinal.Compare(a.ContentId, b.ContentId));
+        return new ContentPreflight(ordered, issues, items, species);
     }
 }

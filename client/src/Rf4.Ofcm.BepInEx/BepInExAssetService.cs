@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Reflection;
+using Il2CppInterop.Runtime.InteropTypes;
 using BepInEx.Logging;
 using Rf4.Ofcm.Api;
 using Rf4.Ofcm.Core;
@@ -24,7 +25,9 @@ internal sealed class BepInExAssetService : IAssetService
     private readonly Dictionary<string, MapContentDefinition> _mapsByScene = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _loading = new(StringComparer.Ordinal);
     private readonly Dictionary<string, IReadOnlyList<object>> _assetCache = new(StringComparer.Ordinal);
-    private readonly HashSet<string> _injectedFishAssetIds = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _fishModels = new(StringComparer.Ordinal);
+    private readonly HashSet<(string Path, string Hash, string? Unity, string? Runtime)> _verifiedBundles = new();
+    private readonly Dictionary<string, object> _fishFamilies = new(StringComparer.Ordinal);
     private readonly HashSet<string> _injectedMapScenes = new(StringComparer.OrdinalIgnoreCase);
     private OfcmHost? _host;
     private OfcmAssetDownloader? _downloader;
@@ -49,7 +52,10 @@ internal sealed class BepInExAssetService : IAssetService
         _mapsByScene.Clear();
         _loadedBundles.Clear();
         _loadedBundlesByHash.Clear();
-        _injectedFishAssetIds.Clear();
+        _fishModels.Clear();
+        _fishFamilies.Clear();
+        _verifiedBundles.Clear();
+        _assetCache.Clear();
         _injectedMapScenes.Clear();
         foreach (var asset in host.Content.Assets)
         {
@@ -68,6 +74,11 @@ internal sealed class BepInExAssetService : IAssetService
                         $"Duplicate OFCM asset override ignored: {asset.SourceBundle}/{asset.SourceAssetId} -> {asset.Id}.");
                 }
             }
+        }
+        foreach (var route in FishModelRoutes.Build(host.Content.Fish, host.Content.Assets))
+        {
+            _assetOverrides.Add(OverrideKey("fishes", route.RequestId), route.AssetId);
+            if (!route.Family) _fishModels.Add(route.AssetId);
         }
         foreach (var map in host.Content.Maps.Where(map => !string.IsNullOrWhiteSpace(map.AssetBundleFile)))
         {
@@ -191,6 +202,14 @@ internal sealed class BepInExAssetService : IAssetService
                 types: new[] { typeof(Type) },
                 modifiers: null);
             var component = getComponent?.Invoke(loaded, new object[] { componentType });
+            // IL2CPP exposes the generic overload even when System.Type is not supported.
+            if (component is null)
+            {
+                var generic = loaded.GetType().GetMethods(BindingFlags.Public | BindingFlags.Instance)
+                    .FirstOrDefault(m => m.Name == "GetComponent" && m.IsGenericMethodDefinition &&
+                        m.GetGenericArguments().Length == 1 && m.GetParameters().Length == 0);
+                component = generic?.MakeGenericMethod(componentType).Invoke(loaded, null);
+            }
             if (component is not null)
             {
                 _log.LogInfo(
@@ -364,47 +383,34 @@ internal sealed class BepInExAssetService : IAssetService
             return false;
         }
 
+        // A collection can be recreated after a scene change. Deduplicate against
+        // that collection, including distinct managed wrappers for the same native object.
+        var existing = EnumerateArrayValues(current).OfType<object>().ToList();
+        var pointers = existing.OfType<Il2CppObjectBase>().Select(asset => asset.Pointer).ToHashSet();
         var additions = new List<object>();
+        var complete = true;
         foreach (var (sourceBundle, sourceAssetId, contentId) in EnumerateAssetOverrides())
         {
             if (!string.Equals(sourceBundle, "fishes", StringComparison.OrdinalIgnoreCase) ||
-                !_injectedFishAssetIds.Add(sourceAssetId))
+                _fishModels.Contains(contentId)) continue;
+            if (!_fishFamilies.TryGetValue(contentId, out var loaded))
             {
+                loaded = TryLoadOverrideAsset(sourceBundle, sourceAssetId, elementType);
+                if (loaded is null || !elementType.IsInstanceOfType(loaded))
+                {
+                    complete = false;
+                    continue;
+                }
+                _fishFamilies.Add(contentId, loaded);
+            }
+            if (loaded is Il2CppObjectBase native ? !pointers.Add(native.Pointer) : existing.Contains(loaded))
                 continue;
-            }
-
-            var loaded = TryLoadOverrideAsset(sourceBundle, sourceAssetId, elementType);
-            if (loaded is not null && elementType.IsInstanceOfType(loaded))
-            {
-                additions.Add(loaded);
-                _log.LogInfo($"OFCM fish catalog asset resolved: {sourceAssetId} -> {contentId}");
-            }
-            else
-            {
-                _injectedFishAssetIds.Remove(sourceAssetId);
-            }
+            additions.Add(loaded);
         }
-
-        if (additions.Count == 0)
-        {
-            return true;
-        }
-
-        var injected = TrySetArrayMember(
-            member,
-            collection,
-            current,
-            additions,
-            elementType);
-        if (injected)
-        {
-            _log.LogInfo($"OFCM fish catalog injected: {additions.Count} asset(s).");
-        }
-        else
-        {
-            _injectedFishAssetIds.Clear();
-        }
-        return injected;
+        if (additions.Count == 0) return complete;
+        if (!TrySetArrayMember(member, collection, current, additions, elementType)) return false;
+        _log.LogInfo($"OFCM fish catalog injected: {additions.Count} asset(s).");
+        return complete;
     }
 
     public bool TryInjectMapCatalog()
@@ -646,12 +652,10 @@ internal sealed class BepInExAssetService : IAssetService
             return Array.CreateInstance(arrayType.GetElementType()!, length);
         }
 
-        var ctor = arrayType.GetConstructor(
-            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance,
-            binder: null,
-            types: new[] { typeof(int) },
-            modifiers: null);
-        return ctor?.Invoke(new object[] { length });
+        // Il2CppReferenceArray<T> takes an Int64 length, distinct from its pointer constructor.
+        var ctor = arrayType.GetConstructor(new[] { typeof(long) });
+        return ctor != null ? ctor.Invoke(new object[] { (long)length })
+            : arrayType.GetConstructor(new[] { typeof(int) })?.Invoke(new object[] { length });
     }
 
     private static void SetArrayValue(object array, int index, object? value)
@@ -677,7 +681,8 @@ internal sealed class BepInExAssetService : IAssetService
             binder: null,
             types: new[] { typeof(int), item?.PropertyType ?? typeof(object) },
             modifiers: null);
-        setter?.Invoke(array, new[] { index, value });
+        if (setter is null) throw new MissingMethodException(array.GetType().FullName, "set_Item");
+        setter.Invoke(array, new[] { index, value });
     }
 
     private static void AddMapAlias(
@@ -754,12 +759,11 @@ internal sealed class BepInExAssetService : IAssetService
             case FieldInfo field:
                 field.SetValue(target, value);
                 break;
-            case PropertyInfo property:
-                if (property.CanWrite)
-                {
-                    property.SetValue(target, value);
-                }
+            case PropertyInfo property when property.CanWrite:
+                property.SetValue(target, value);
                 break;
+            default:
+                throw new InvalidOperationException($"Catalog member '{member.Name}' is not writable.");
         }
     }
 
@@ -804,7 +808,7 @@ internal sealed class BepInExAssetService : IAssetService
 
         try
         {
-            var method = FindLoadAssetMethod(bundle.GetType(), spec.AssetPath);
+            var method = FindLoadAssetMethod(bundle.GetType(), spec.AssetPath.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase));
             if (method is null)
             {
                 _log.LogWarning($"AssetBundle.LoadAsset method not found for {contentId}.");
@@ -894,17 +898,20 @@ internal sealed class BepInExAssetService : IAssetService
                 return false;
             }
 
-            var integrity = AssetBundleIntegrityVerifier.Verify(
-                path,
-                spec.Metadata,
-                GetRuntimeUnityVersion());
-            if (!integrity.IsValid)
+            var runtime = GetRuntimeUnityVersion();
+            var identity = (path, bundleKey, spec.Metadata.UnityVersion, runtime);
+            // Reuse only a verified, already loaded bundle from this same path and metadata.
+            if (!_verifiedBundles.Contains(identity) || !_loadedBundlesByHash.ContainsKey(bundleKey))
             {
-                _log.LogError($"OFCM AssetBundle integrity check failed for {contentId}: {integrity.Error}");
-                return false;
+                var integrity = AssetBundleIntegrityVerifier.Verify(path, spec.Metadata, runtime);
+                if (!integrity.IsValid)
+                {
+                    _log.LogError($"OFCM AssetBundle integrity check failed for {contentId}: {integrity.Error}");
+                    return false;
+                }
+                _verifiedBundles.Add(identity);
             }
 
-            // A matching declaration in another Mod does not validate this file or its dependencies.
             if (_loadedBundlesByHash.TryGetValue(bundleKey, out bundle))
             {
                 _loadedBundles[contentId] = bundle;
@@ -1016,23 +1023,16 @@ internal sealed class BepInExAssetService : IAssetService
         return _runtimeUnityVersion;
     }
 
-    private static MethodInfo? FindLoadAssetMethod(Type bundleType, string assetPath)
+    private static MethodInfo? FindLoadAssetMethod(Type bundleType, bool prefab)
     {
-        var direct = bundleType.GetMethod(
-            "LoadAsset",
-            BindingFlags.Public | BindingFlags.Instance,
-            binder: null,
-            types: new[] { typeof(string) },
-            modifiers: null);
-        if (direct is not null)
-        {
-            return direct;
-        }
-
-        var generic = bundleType.GetMethods(BindingFlags.Public | BindingFlags.Instance)
-            .FirstOrDefault(method => method.Name == "LoadAsset" && method.IsGenericMethodDefinition &&
-                                       method.GetParameters().Length == 1);
-        return generic?.MakeGenericMethod(FindType("UnityEngine.Object") ?? typeof(object));
+        var methods = bundleType.GetMethods(BindingFlags.Public | BindingFlags.Instance)
+            .Where(m => m.Name == "LoadAsset" && m.GetParameters() is [{ ParameterType: var t }] && t == typeof(string))
+            .ToList();
+        var generic = methods.FirstOrDefault(m => m.IsGenericMethodDefinition && m.GetGenericArguments().Length == 1);
+        if (prefab && generic != null && FindType("UnityEngine.GameObject") is { } gameObject)
+            return generic.MakeGenericMethod(gameObject);
+        return methods.FirstOrDefault(m => !m.IsGenericMethod) ??
+            generic?.MakeGenericMethod(FindType("UnityEngine.Object") ?? typeof(object));
     }
 
     private static IReadOnlyList<object> ToObjectList(object? value)

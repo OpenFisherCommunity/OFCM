@@ -84,6 +84,9 @@ OFCM 在真实游戏物品目录中按稳定顺序为所有已启用 Mod 分配�
 
 ## 鱼类与地图名册
 
+新鱼包优先使用 [独立预制体](SDK.md#制作独立鱼包)。鱼种、鱼族和单体模型分别注册，鱼种通过 modelAssetIds 指向两个 FishModel 内容 ID。给模型的 properties.fishRole 分别填写 family 和 model。显式覆盖已有资源时沿用 sourceBundle 和 sourceAssetId，不能同时指定 fishRole。
+
+
 `kind=fish` 会进入客户端的强类型 fish 目录，并由服务端投影为玩家绑定的
 鱼种参数。鱼类必须声明 `fishKey` 和至少一个 `mapKeys`；`weight` 是该鱼在
 这些地图中的基础权重。

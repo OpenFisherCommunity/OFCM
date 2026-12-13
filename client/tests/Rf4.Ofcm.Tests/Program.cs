@@ -6,6 +6,8 @@ using Rf4.Ofcm.Core;
 var tests = new (string Name, Action Run)[]
 {
     ("manifest parses", ManifestParses),
+    ("independent fish packs resolve scoped family and model requests", StandaloneFish),
+    ("fish model conflicts fail before loading", FishModelConflicts),
     ("native DLLs and modified catalog baselines are blocked", ProtectedBaselines),
     ("shared targets require independent deltas and preparation", SharedBundles),
     ("superseded and stale item bindings cannot win", StaleBindings),
@@ -424,6 +426,72 @@ static void ConflictingOwners()
         using var clean = new OfcmHost(new OfcmHostOptions(root));
         AssertEqual(0, clean.Load().Issues.Count);
         AssertEqual(4, clean.Content.Items.Count);
+    });
+}
+
+static void WriteFishPack(string mods, string owner, string key, string role = "family")
+{
+    var folder = Directory.CreateDirectory(Path.Combine(mods, owner)).FullName;
+    File.WriteAllText(Path.Combine(folder, "models.bundle"), "fixture");
+    File.WriteAllText(Path.Combine(folder, "mod.json"), JsonSerializer.Serialize(new
+    {
+        id = owner, version = "1.0.0", client = new { runtime = "declarative", contentFiles = new[] { "fish.json" } }
+    }));
+    object Asset(string id, string route) => new
+    {
+        id = $"{owner}.{id}", kind = "asset", assetKind = "FishModel", assetPath = $"assets/{id}.prefab",
+        bundleFile = "models.bundle",
+        properties = new { fishRole = route, sha256 = Sha256Hex(Path.Combine(folder, "models.bundle")), unityVersion = "2022.3.62f3" }
+    };
+    var content = new object[]
+    {
+        new { id = $"{owner}.fish", kind = "fish", fishKey = key, mapKeys = new[] { "lake" },
+            modelAssetIds = new[] { $"{owner}.model", $"{owner}.family" } },
+        Asset("family", role), Asset("model", "model"),
+        new { id = $"{owner}.lake", kind = "map", sceneName = owner + "_scene", mapKey = owner + "_lake",
+            data = new { fishRoster = new object[] { key, new { fishKey = "@other", weight = 3 } } } }
+    };
+    File.WriteAllText(Path.Combine(folder, "fish.json"), JsonSerializer.Serialize(new { content }));
+}
+
+static void StandaloneFish()
+{
+    WithTempRoot(root =>
+    {
+        WriteFishPack(root, "example.alpha", "@silver");
+        WriteFishPack(root, "example.beta", "@silver");
+        using var host = new OfcmHost(new OfcmHostOptions(root));
+        var result = host.Load();
+        if (result.Issues.Count != 0) throw new Exception(string.Join(" | ", result.Issues));
+        var routes = FishModelRoutes.Build(host.Content.Fish, host.Content.Assets);
+        AssertEqual(4, routes.Select(r => r.RequestId).Distinct().Count());
+        const string key = "ofcm_63321a3533541def_silver";
+        AssertEqual("example.alpha.family", routes.Single(r => r.RequestId == key && r.Family).AssetId);
+        AssertEqual("example.alpha.model", routes.Single(r => r.RequestId == key + "_m" && !r.Family).AssetId);
+        var roster = host.Content.Maps.Single(m => m.Id == "example.alpha.lake").FishRoster;
+        AssertEqual(key, roster[0].FishKey);
+        AssertEqual("ofcm_63321a3533541def_other", roster[1].FishKey);
+        AssertEqual(3.0, roster[1].Weight);
+        var plan = NativeClientPatchService.Plan(root, root, GameBaseline.Version, OfcmApi.ParsedVersion);
+        AssertTrue(!plan.HasBlockingIssues && plan.Files.Count == 0);
+    });
+}
+
+static void FishModelConflicts()
+{
+    WithTempRoot(root =>
+    {
+        WriteFishPack(root, "example.alpha", "silver");
+        WriteFishPack(root, "example.beta", "silver_m");
+        var plan = NativeClientPatchService.Plan(root, root, GameBaseline.Version, OfcmApi.ParsedVersion);
+        AssertEqual(2, plan.Issues.Count(i => i.Stage == "content-conflict" && i.Message.Contains("silver_m")));
+        ModControlFile.SetEnabled(root, "example.beta", false);
+        WriteFishPack(root, "example.alpha", "silver", "model");
+        plan = NativeClientPatchService.Plan(root, root, GameBaseline.Version, OfcmApi.ParsedVersion);
+        AssertTrue(plan.HasBlockingIssues && plan.Issues.Any(i => i.Message.Contains("silver_m")));
+        WriteFishPack(root, "example.alpha", "@invalid/key");
+        plan = NativeClientPatchService.Plan(root, root, GameBaseline.Version, OfcmApi.ParsedVersion);
+        AssertTrue(plan.HasBlockingIssues);
     });
 }
 
