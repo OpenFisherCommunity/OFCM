@@ -59,14 +59,15 @@ try {
         throw 'Mismatched API not diagnosed'
     }
     Copy-Item -LiteralPath (Join-Path (Split-Path $playerPath) 'Rf4.Ofcm.Api.dll') -Destination $dll -Force
-    $ok = Read-Report 0 @('--runtime-only')
+    $ok = Read-Report 1 @('--runtime-only')
     if (!$ok.installedApiVersion -or $ok.installedApiVersion -ne $ok.apiVersion) { throw 'Installed API missing' }
-    if (!$ok.runtimeOnly -or $ok.mods.manifests -ne 0 -or $ok.issues.Count -ne 0) { throw 'Invalid runtime report' }
+    if (!$ok.runtimeOnly -or $ok.mods.manifests -ne 0 -or $ok.issues.Count -ne 1 -or $ok.issues[0].code -ne 'game.assembly') { throw 'Invalid runtime report' }
     Set-Fixture $cfg ($config + [Environment]::NewLine + 'GameVersion=0.0.0')
     if ((Read-Report 1).issues.code -notcontains 'game.version') { throw 'Wrong game version accepted' }
     Set-Fixture $cfg $config
     Set-Fixture 'tools/ofcm/scene/python.exe' 'placeholder'
     Set-Fixture 'tools/ofcm/scene/ofcm_native_scene.py' 'placeholder'
+    Set-Fixture 'tools/ofcm/scene/ofcm_rebase.py' 'placeholder'
     $mod = 'Mods/OFCM/example.test/mod.json'
     Set-Fixture $mod '{'
     if ((Read-Report 1).issues.code -notcontains 'mods.manifest') { throw 'Invalid manifest accepted' }
@@ -79,14 +80,14 @@ try {
         throw "Missing dependency not diagnosed: $($bad.issues.message)"
     }
     Set-Fixture 'Mods/OFCM/.ofcm-disabled' 'example.test'
-    if ((Read-Report 0).mods.disabled -ne 1) { throw 'Disabled mod was checked' }
+    if ((Read-Report 1).mods.disabled -ne 1) { throw 'Disabled mod was checked' }
     Set-Fixture 'Mods/OFCM/.ofcm-disabled' ''
     $manifest.dependencies = @()
     Set-Fixture $mod ($manifest | ConvertTo-Json)
     $before = @(Get-ChildItem -LiteralPath $root -Recurse -Force -File | Get-FileHash)
-    if ((Read-Report 0).mods.order[0].id -ne 'example.test') { throw 'Missing load order' }
+    if ((Read-Report 1).mods.order[0].id -ne 'example.test') { throw 'Missing load order' }
     & $playerPath doctor --game-dir $root
-    if ($LASTEXITCODE) { throw 'Text doctor failed' }
+    if ($LASTEXITCODE -ne 1) { throw 'Text doctor accepted a placeholder assembly' }
     $after = @(Get-ChildItem -LiteralPath $root -Recurse -Force -File | Get-FileHash)
     if ((Compare-Object $before $after -Property Path,Hash) -or (Test-Path "$root/.ofcm")) { throw 'Doctor changed files' }
     foreach ($id in 'example.test','example.other') {
@@ -95,13 +96,20 @@ try {
             ConvertTo-Json -Depth 5)
     }
     $conflict = Read-Report 1
-    if ($conflict.mods.order.Count -or $conflict.issues.Count -ne 2 -or
+    if ($conflict.mods.order.Count -or $conflict.issues.Count -ne 3 -or
         $conflict.issues.code -notcontains 'mods.content-conflict' -or
         $conflict.issues.modId -notcontains 'example.test' -or $conflict.issues.modId -notcontains 'example.other') {
         throw 'Doctor did not identify both global item owners'
     }
     Set-Fixture 'Mods/OFCM/.ofcm-disabled' 'example.other'
-    if ((Read-Report 0).mods.order[0].id -ne 'example.test') { throw 'Conflict survived disable' }
+    $restored = Read-Report 1
+    if ($restored.mods.order[0].id -ne 'example.test' -or $restored.issues.Count -ne 1 -or
+        $restored.issues[0].code -ne 'game.assembly') { throw 'Expected only the placeholder assembly failure' }
+    # The synthetic game must fail doctor. Its enabled Mod set must still validate independently.
+    $plan = & $playerPath validate "$root/Mods/OFCM" --json | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0 -or !$plan.ok -or $plan.order.Count -ne 1 -or $plan.order[0] -ne 'example.test') {
+        throw 'Enabled Mod set did not validate after disabling the conflicting owner'
+    }
     Write-Host 'Player diagnostics verified'
 } finally {
     $env:RF4_OFCM_PRIVATE_SERVER_ONLY = $ack

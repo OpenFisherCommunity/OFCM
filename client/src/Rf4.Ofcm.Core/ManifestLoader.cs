@@ -204,6 +204,7 @@ public static class ManifestLoader
                 files.Add(new NativeClientFile
                 {
                     Variants = variants,
+                    Merge = OptionalString(item, "merge"),
                     Id = OptionalString(item, "id") ?? string.Empty,
                     Path = OptionalString(item, "path") ?? string.Empty,
                     Source = OptionalString(item, "source") ?? string.Empty,
@@ -573,6 +574,12 @@ public static class ManifestLoader
                 throw new ManifestException(
                     $"client.native.files '{file.Id}' has an invalid baseSha256.");
             }
+            GameBaseline.Validate(file);
+            if (file.Merge != null && (file.Merge != NativeClientFile.Additive || file.Mode != "qdp" ||
+                file.Variants.Count != 0 || !file.Required || !file.Backup ||
+                string.IsNullOrWhiteSpace(file.BaseSha256) ||
+                string.Equals(file.BaseSha256, file.TargetSha256, StringComparison.OrdinalIgnoreCase)))
+                throw new ManifestException($"Invalid native merge for '{file.Id}'. Use unityfs-additive with one QDP, distinct base and target hashes, backup and required.");
             if (file.Variants.Count > 0)
             {
                 if (file.Mode != "qdp" || string.IsNullOrWhiteSpace(file.BaseSha256))

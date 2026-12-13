@@ -29,6 +29,8 @@ public sealed record NativePatchVariant(string Source, string BaseSha256, string
 
 public sealed class NativeClientFile
 {
+    public const string Additive = "unityfs-additive";
+    public string? Merge { get; init; }
     public string Id { get; init; } = string.Empty;
     public string Path { get; init; } = string.Empty;
     public string Source { get; init; } = string.Empty;

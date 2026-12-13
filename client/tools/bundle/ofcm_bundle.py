@@ -24,6 +24,13 @@ def scoped_name(owner: str, local: str) -> str:
     return f"ofcm_{hashlib.sha256(owner.encode()).hexdigest()[:16]}_{local}"
 
 
+def allocation(owner: str, local: str) -> dict:
+    name = scoped_name(owner, local)
+    digest = hashlib.sha256(f"ofcm.pathid.v1/{owner}/{local}".encode()).digest()
+    path_id = (int.from_bytes(digest[:8], "little") & ((1 << 63) - 1)) or 1
+    return {"name": name, "assetPath": f"assets/ofcm/{owner}/{local}", "pathId": str(path_id)}
+
+
 def sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as stream:
@@ -391,6 +398,10 @@ def main() -> int:
     names.add_argument("mod_id")
     names.add_argument("local")
 
+    allocate = sub.add_parser("allocate", help="derive a stable name, asset path and candidate Unity object ID")
+    allocate.add_argument("mod_id")
+    allocate.add_argument("local")
+
     inspect_parser = sub.add_parser("inspect", help="inspect bundle objects and metadata")
     inspect_parser.add_argument("bundle")
     inspect_parser.add_argument("--json", action="store_true")
@@ -410,6 +421,9 @@ def main() -> int:
     try:
         if args.command == "name":
             print(scoped_name(args.mod_id, args.local))
+            return 0
+        if args.command == "allocate":
+            print(json.dumps(allocation(args.mod_id, args.local)))
             return 0
         report = inspect_bundle(Path(args.bundle))
         if args.command == "inspect":

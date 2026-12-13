@@ -87,6 +87,7 @@ static int Native(string[] args)
     {
         throw new DirectoryNotFoundException(gameDirectory);
     }
+    using var baseline = action is "prepare" or "apply" ? GameBaseline.OpenVerified(gameDirectory, gameVersion) : null;
     using var operation = Installation.Lock(gameDirectory, action);
     if (action == "verify")
     {
@@ -139,6 +140,19 @@ static int Native(string[] args)
                     (File.Exists(Path.Combine(scene, "ofcm_native_scene.py"))
                         ? Path.Combine(scene, "ofcm_native_scene.py") : FindDefaultSceneTool());
 #endif
+    var bundleTool = Path.Combine(scene, "ofcm_rebase.py");
+#if !PLAYER
+    if (!File.Exists(bundleTool))
+        bundleTool = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(FindDefaultSceneTool())!, "..", "bundle", "ofcm_rebase.py"));
+#endif
+    if (action == "prepare" && NativeBundleMergeService.IsCurrent(plan, gameDirectory))
+    {
+        PrintNativePlan(plan);
+        Console.WriteLine("NATIVE PATCH ALREADY CURRENT");
+        return 0;
+    }
+    using var bundles = NativeBundleMergeService.Prepare(plan, gameDirectory, python, bundleTool);
+    plan = bundles.Plan;
     var prepared = NativeSceneMergeService.Prepare(
         plan,
         gameDirectory,

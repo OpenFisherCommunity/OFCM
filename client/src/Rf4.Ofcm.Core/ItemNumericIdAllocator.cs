@@ -5,6 +5,7 @@ namespace Rf4.Ofcm.Core;
 
 public sealed class ItemNumericIdBindingState
 {
+    internal string? PreviousHash { get; init; }
     public int Schema { get; init; } = 1;
     public string UpdatedUtc { get; init; } = string.Empty;
     public int NextCandidate { get; init; } = 1;
@@ -47,7 +48,15 @@ public static class ItemNumericIdAllocator
         var statePath = Path.Combine(
             Path.GetFullPath(modsDirectory),
             StateRelativePath.Replace('/', Path.DirectorySeparatorChar));
-        var previous = Load(statePath);
+        var bytes = File.Exists(statePath) ? File.ReadAllBytes(statePath) : null;
+        var previous = bytes == null ? new ItemNumericIdBindingState() :
+            JsonSerializer.Deserialize<ItemNumericIdBindingState>(bytes, JsonOptions)
+            ?? throw new InvalidDataException($"Invalid item bindings: {statePath}");
+        if (previous.Schema != 1 || previous.Items == null ||
+            previous.Items.Any(row => row == null || string.IsNullOrWhiteSpace(row.ContentId) ||
+                string.IsNullOrWhiteSpace(row.SystemId) || row.NumericId <= 0) ||
+            previous.Items.DistinctBy(row => row.ContentId).Count() != previous.Items.Count)
+            throw new InvalidDataException($"Invalid item bindings: {statePath}");
         var byContent = previous.Items.ToDictionary(row => row.ContentId, StringComparer.Ordinal);
         var contentIds = new HashSet<string>(StringComparer.Ordinal);
         var systemIds = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -75,6 +84,20 @@ public static class ItemNumericIdAllocator
         var bySystemResult = new Dictionary<string, int>(StringComparer.Ordinal);
         var now = DateTime.UtcNow.ToString("O");
         var messages = new List<string>();
+
+        // A live assignment supersedes an obsolete reservation, even for a disabled owner.
+        foreach (var row in previous.Items)
+        {
+            if (catalog.TryGetValue(row.NumericId, out var live) &&
+                (!systemIds.TryGetValue(live, out var owner) || owner != row.ContentId))
+            {
+                byContent.Remove(row.ContentId);
+                messages.Add($"retired contentId={row.ContentId} numericId={row.NumericId} live={live}");
+            }
+        }
+        foreach (var group in byContent.Values.GroupBy(row => row.NumericId))
+            if (group.Count() > 1)
+                throw new InvalidDataException($"Ambiguous persisted item ID {group.Key}: {string.Join(", ", group.Select(r => r.ContentId))}.");
 
         foreach (var item in items
                      .OrderBy(item => item.Id, StringComparer.Ordinal)
@@ -117,6 +140,7 @@ public static class ItemNumericIdAllocator
             State = new ItemNumericIdBindingState
             {
                 UpdatedUtc = now,
+                PreviousHash = bytes == null ? null : Hash(bytes),
                 NextCandidate = next,
                 Items = byContent.Values
                     .OrderBy(row => row.NumericId)
@@ -132,6 +156,10 @@ public static class ItemNumericIdAllocator
             Path.GetFullPath(modsDirectory),
             StateRelativePath.Replace('/', Path.DirectorySeparatorChar));
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        using var guard = File.Open(path + ".lock", FileMode.OpenOrCreate, FileAccess.Write, FileShare.None);
+        var current = File.Exists(path) ? Hash(File.ReadAllBytes(path)) : null;
+        if (current != state.PreviousHash)
+            throw new IOException("Item bindings changed after allocation. Replan before committing.");
         var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
@@ -166,13 +194,5 @@ public static class ItemNumericIdAllocator
         throw new InvalidOperationException("No free positive Int32 item IDs remain.");
     }
 
-    private static ItemNumericIdBindingState Load(string path)
-    {
-        if (!File.Exists(path))
-        {
-            return new ItemNumericIdBindingState();
-        }
-        return JsonSerializer.Deserialize<ItemNumericIdBindingState>(File.ReadAllText(path), JsonOptions) ??
-               throw new InvalidDataException($"Invalid item numeric ID binding state: {path}");
-    }
+    private static string Hash(byte[] bytes) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
 }

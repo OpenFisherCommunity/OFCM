@@ -4,6 +4,8 @@
 
 ## 客户端
 
+4.0.25034 的 GameAssembly.dll 应与 RF4-HUB 独立版 CN 和 Steam 构建 24915780 的参考摘要一致。doctor、prepare、native apply 和插件加载会检查本地文件。缺失或不匹配时请退出游戏，备份个人内容，通过原发行渠道修复。OFCM 不下载或替换游戏 DLL。已有原生补丁应先用对应版本的 native restore 恢复。代码型 Mod 仍需自行判断可信度。
+
 1. 准备自有 RF4 `4.0.25034` 离线副本和匹配的本地 `BepInEx/interop/`。Client 包含 BepInEx 引导、游戏插件和独立管理程序，不含游戏文件、metadata 或 interop。缺少这些前提时联系环境维护者。
 2. 首装将 Client ZIP 解压到游戏根目录。已有 BepInEx 时先确认版本匹配。升级前关闭游戏，使用旧管理程序恢复原生补丁，保留个人配置、`Mods` 和 `.ofcm`，单独替换插件和工具目录。不要覆盖已有的 `community.ofcm.loader.cfg`。
 3. 将可信 Mod 解压到 `Mods/OFCM/<id>/`，该目录应直接包含 `mod.json`。检查依赖与服务端要求。代码型 Mod 可在进程中执行任意代码。

@@ -114,14 +114,14 @@ standalone AssetBundle. Such mods declare a pre-launch native client patch under
 
 ### File ownership
 
-Every native target path is global and case-insensitive. The same target path may be
-written by only one enabled mod. Native patches are installed before the game starts and
-must include:
+Native paths are global and case-insensitive. Only independently verified additive
+QDPs can share a path. GameAssembly.dll must match the supported build. Place
+code in the owning Mod and use its OFCM entrypoint. Native patches must include
 
 - `path`: path relative to the game root;
 - `source`: file path relative to the mod directory;
 - `baseSha256`: expected original file hash (required when the target already exists);
-- `targetSha256`: exact hash of the source file;
+- `targetSha256`: exact hash of the independently materialized target;
 - `backup: true` for every existing target;
 - a stable owner-scoped `id`.
 
@@ -130,11 +130,22 @@ must back up every existing target and record a transaction under
 `<game>/.ofcm/native/state.json`. Applying a different transaction without restoring the
 current one is rejected.
 
-Legacy Workshop resources may use `mode: "qdp"`. OFCM resolves QDP1 COPY operations
-against the exact verified base file, appends LITERAL operations, and verifies the final
-`targetSha256` in staging before touching the game directory. QDP is a transport format,
-not an ownership boundary: item IDs, scene indexes, and shared target paths remain under
-OFCM allocation/conflict control.
+For shared files set "merge" to "unityfs-additive" and "mode" to "qdp".
+The supported standalone 4.0.25034 catalogs use one pinned original each. The fish
+bundle requires additive validation. Bait and lure deltas remain exclusive unless
+every author opts in. Do not ship rebased game files or target another Mod's output.
+
+The merger supports UnityFS v8, raw/LZ4, one little-endian v22 CAB followed by an
+unchanged .resS. It checks the original objects, dependencies, preload ranges,
+container paths and object IDs. Existing object changes, duplicate paths and
+overlapping IDs stop preparation. It does not rewrite arbitrary Unity references.
+Budget scratch space for all decoded donors, CABs, intermediate bundles, staging
+and backups. Use native plan to test against a disposable original before publishing.
+
+Prepare reconciles the enabled set against the original backup. A cached composition
+requires matching contributor digests and an intact installation and backup.
+Removing all contributors restores the original. The CLI and BepInEx plugin check
+GameAssembly.dll independently. This is file integrity checking, not a sandbox.
 
 ### Managed scenes
 

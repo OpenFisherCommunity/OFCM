@@ -23,6 +23,10 @@ internal sealed record ModValidation(int Manifests, int Disabled, IReadOnlyList<
             {
                 schema = 1, ok = Issues.Count == 0, manifests = Manifests, disabled = Disabled,
                 order = Ordered.Select(mod => mod.Id),
+                nativeFiles = Ordered.SelectMany(mod => (mod.Native?.Files ?? Array.Empty<NativeClientFile>())
+                    .Select(f => new { modId = mod.Id, path = f.Path.Replace('\\', '/'), mode = f.Mode,
+                        merge = f.Merge, baseSha256 = f.BaseSha256 })).OrderBy(f => f.path, StringComparer.OrdinalIgnoreCase)
+                    .ThenBy(f => f.modId, StringComparer.Ordinal),
                 items = Items.Select(item => new { modId = item.ModId, contentId = item.ContentId, systemId = item.SystemId }),
                 issues = Issues.Select(issue => new { stage = issue.Stage, modId = issue.ModId, message = issue.Message })
             }));

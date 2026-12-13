@@ -173,7 +173,21 @@ same three fields for one additional baseline. Use distinct hashes across all in
 and outputs. The SDK checks required sources, and the client selects by SHA-256 of
 the original file (the transaction backup during reconciliation). An installed target
 is recognized by its output digest. Unknown bases block preparation. All variants share
-one owner, target path and backup policy. Multiple Mods cannot replace the same target.
+one owner, target path and backup policy. Variants are unavailable for shared additive
+files and the pinned fish, bait and lure catalogs.
+
+### Shared native bundles
+
+An exclusive target rejects other writers. For shared additions every author sets
+`"merge": "unityfs-additive"` on a required, backed-up `mode: "qdp"` file.
+Each QDP must independently target the same original SHA-256. Declare the digest
+of your own decoded donor as `targetSha256`. OFCM computes the combined hash.
+Even a single additive donor undergoes structural comparison with the original.
+The Player processes contributors in ordinal Mod ID order and records one backup
+and one output per path. No Mod may deploy DLLs as native patch targets.
+
+Use independent AssetBundles first. For restrictions and diagnostics see
+[resource ownership](ASSET_RESOURCE_SPEC.md#file-ownership).
 
 CLI:
 

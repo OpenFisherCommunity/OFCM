@@ -97,19 +97,29 @@ $verified | Select-Object id, version, clientRuntime, serverRuntime, dependencie
 
 三个命令都报告 `dependencies` 和 `loadAfter` 的清单声明，组合加载顺序由 `validate` 计算。`clientRuntime`、`serverRuntime` 表示对应端的运行方式，未启用时为 null。`none` 表示无代码入口，该端仍可能声明内容。
 
-组合检查使用 `& $dev validate .\Mods --json`。返回 `schema=1`、`ok`、`manifests`、`disabled`、可加载的 Mod ID 顺序 `order`，以及 `items` 和 `issues`。每条物品记录包含 `modId`、`contentId` 与解析后的 `systemId`。数字 ID 需要实际游戏目录，静态检查不会写入分配结果。每条问题包含 `stage`、`modId`、`message`。发现问题时退出码为 1。
+组合检查使用 `& $dev validate .\Mods --json`。返回 `schema=1`、`ok`、`manifests`、`disabled`、可加载的 Mod ID 顺序 `order`，以及 `items`、`nativeFiles` 和 `issues`。每条物品记录包含 `modId`、`contentId` 与解析后的 `systemId`。数字 ID 需要实际游戏目录，静态检查不会写入分配结果。每条问题包含 `stage`、`modId`、`message`。发现问题时退出码为 1。
 
 静态检查覆盖声明的内容 ID、物品、鱼种、地图标识、资源替换目标、原生文件和场景。发现冲突时，全部冲突方及依赖它们的 Mod 都从加载计划中移除。单包完整性仍用 `check` 检查，补丁基线用玩家端 `native plan` 检查。动态注册的内容只能在执行时校验。
 
 签名使用 `bin/ofcm-sign.exe` 的 keygen、sign、verify。签名前确认成品不再变化，密钥另存。参数见 [签名](SIGNING.md)。可选的 Bundle 工具位于 SDK 根目录的 `tools/bundle`，请使用 Python 3.11 或更高版本的独立虚拟环境安装同目录下的 requirements.txt。
 
-### 同名资源与多版本补丁
+### 新增鱼包和资源预分配
 
-新物品可声明 `"systemId": "@float"`。不同作者可以使用相同的局部名称。用第一条命令预先计算游戏资源引用的完整名称。命名范围和限制见 [资源规则](ASSET_RESOURCE_SPEC.md)。
+1. 按 [鱼种声明](CONTENT_API.md#鱼类与地图名册) 添加 fish、鱼种键、地图和权重。服务端也需要同步名册。模型优先打进自己目录下的 AssetBundle，通过 modelAssetIds 关联 FishModel。需要代码时用 OFCM 的 managed 或 native 入口加载自己的 DLL。
+2. 导出前用下列命令计算名称、内部路径和候选 Unity PathID。每个对象使用稳定且不同的局部名。pathId 是十进制字符串，写入时按 64 位整数解析。导出器要同步写入引用。预分配结果仍需和原包及其他增量一起检查。
+3. 物品可以声明局部 systemId，例如 @float。游戏内的数字 ID 由 OFCM 对照实时目录和持久化记录分配。不要把数字写死在资源或脚本里。
 
-```powershell
+~~~powershell
 python tools/bundle/ofcm_bundle.py name example.alpha float
-python tools/bundle/ofcm_rebase.py --base original.bundle --current installed.bundle --extension expanded.bundle --patch additional.qdp
-```
+python tools/bundle/ofcm_bundle.py allocate example.alpha fish_model
+~~~
 
-第二条命令适用于同一原件的两份纯新增 UnityFS v8 资源。输入均为已展开补丁后的完整包，原件使用未修改的版本。仅支持小端 v22 单 CAB 加同一份 resS，数据块采用原始或 LZ4 编码。工具在补丁目录下暂存解压数据并逐对象回读校验。大型包请为四份 CAB 和一份合并包预留磁盘空间。遇到基础对象变化、重叠对象 ID 或内部路径冲突时停止。将结果中的两个哈希和相对补丁路径写入 [variants](MOD_MANIFEST.md)，在隔离副本上验证应用与还原后再发布。
+确实需要向原生 fishes 增加对象时，每个作者单独以 4.0.25034 原包制作 QDP，并在 [文件声明](MOD_MANIFEST.md#shared-native-bundles) 中设置 "merge": "unityfs-additive"。不要打包修改后的游戏 DLL 或完整原生资源。工具按 Mod ID 排序并检查每份增量，合并时修正预加载索引。仅支持 UnityFS v8、小端 v22 单 CAB、原始或 LZ4 数据块和未变的 .resS。原有对象改变、内部路径或对象 ID 重叠都会阻止安装。改变 ID 时需在导出器里更新对应引用。
+
+在隔离工作区将作者自己的新增对象导出到 author.bundle，再执行下列命令。原版输入必须保持不变。将返回的 baseSha256、targetSha256 和补丁相对路径写入清单。导出器会重新编码，目标摘要以工具输出为准。
+
+~~~powershell
+python tools/bundle/ofcm_rebase.py --base original.bundle --input author.bundle --patch additions.qdp
+~~~
+
+先用 validate --json 查看 nativeFiles 的归属与基线，再用玩家端 native plan 对照原件做完整校验。停用任意贡献者后重新 prepare 即可重算。大文件需要为各份展开结果、CAB、合并输出和备份留足临时空间。

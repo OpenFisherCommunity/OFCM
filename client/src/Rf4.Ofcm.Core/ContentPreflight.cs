@@ -16,7 +16,16 @@ public sealed class ContentPreflight
         Items = items;
     }
 
-    private sealed record Claim(string Kind, string Key, string Mod, string Id, bool Native = false);
+    private sealed record Claim(string Kind, string Key, string Mod, string Id, bool Native = false,
+        NativeClientFile? File = null);
+
+    private static bool CanCompose(List<Claim> owners)
+    {
+        if (owners.Any(c => c.File?.Merge != NativeClientFile.Additive) ||
+            owners.Select(c => c.Mod).Distinct(StringComparer.Ordinal).Count() != owners.Count)
+            return false;
+        return owners.Select(c => c.File!.BaseSha256).Distinct(StringComparer.OrdinalIgnoreCase).Count() == 1;
+    }
 
     public static ContentPreflight Inspect(DependencyResolution resolved)
     {
@@ -61,7 +70,7 @@ public sealed class ContentPreflight
             if (mod.Native == null) continue;
             foreach (var file in mod.Native.Files)
                 claims.Add(new Claim("native target", NativeClientPatchService.NormalizeRelative(file.Path),
-                    mod.Id, file.Id, true));
+                    mod.Id, file.Id, true, file));
             foreach (var scene in mod.Native.BuildScenes)
             {
                 claims.Add(new Claim("scene name", scene.SceneName, mod.Id, scene.SceneName, true));
@@ -86,10 +95,11 @@ public sealed class ContentPreflight
             {
                 // A map may intentionally use the same key for several roles.
                 var owners = group.DistinctBy(c => (c.Mod, c.Id)).ToList();
-                if (owners.Count < 2) continue;
+                if (owners.Count < 2 || CanCompose(owners)) continue;
                 var names = string.Join(", ", owners.Select(c => $"{c.Mod} ({c.Id})"));
                 var message = $"Conflicting {kind.Key} '{group.Key}': {names}.";
                 if (kind.Key == "item systemId") message += " Use @name for Mod-local items.";
+                if (kind.Key == "native target") message += " All contributors must declare unityfs-additive and share a base hash.";
                 foreach (var owner in owners.Select(c => c.Mod).Distinct(StringComparer.Ordinal))
                 {
                     blocked.Add(owner);

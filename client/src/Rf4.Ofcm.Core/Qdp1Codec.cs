@@ -20,12 +20,10 @@ internal static class Qdp1Codec
 
         var expectedSize = BinaryPrimitives.ReadUInt64LittleEndian(header.AsSpan(16, 8));
         using var baseStream = File.OpenRead(basePath);
-        using var compressed = new MemoryStream();
-        source.CopyTo(compressed);
-        compressed.Position = 0;
-        using var zlib = new ZLibStream(compressed, CompressionMode.Decompress);
+        using var zlib = new ZLibStream(source, CompressionMode.Decompress);
         using var output = File.Create(destinationPath);
         var operation = new byte[1];
+        var buffer = new byte[1024 * 1024];
         while (true)
         {
             var read = zlib.Read(operation, 0, 1);
@@ -41,7 +39,7 @@ internal static class Qdp1Codec
             {
                 var offset = ReadUvarint(zlib);
                 var copyLength = ReadUvarint(zlib);
-                CopyFromBase(baseStream, output, offset, copyLength);
+                CopyFromBase(baseStream, output, offset, copyLength, buffer);
                 continue;
             }
             if (operation[0] != LiteralOpcode)
@@ -49,7 +47,7 @@ internal static class Qdp1Codec
                 throw new InvalidDataException($"Unsupported QDP1 opcode 0x{operation[0]:X2}.");
             }
             var length = ReadUvarint(zlib);
-            CopyExactly(zlib, output, length);
+            CopyExactly(zlib, output, length, buffer);
         }
 
         if (expectedSize > 0 && (ulong)output.Length != expectedSize)
@@ -59,7 +57,7 @@ internal static class Qdp1Codec
         }
     }
 
-    private static void CopyFromBase(Stream source, Stream destination, ulong offset, ulong length)
+    private static void CopyFromBase(Stream source, Stream destination, ulong offset, ulong length, byte[] buffer)
     {
         if (offset > (ulong)source.Length || length > (ulong)source.Length - offset)
         {
@@ -67,7 +65,7 @@ internal static class Qdp1Codec
                 $"QDP1 COPY range is outside the base file: offset={offset}, length={length}, base={source.Length}.");
         }
         source.Position = (long)offset;
-        CopyExactly(source, destination, length);
+        CopyExactly(source, destination, length, buffer);
     }
 
     private static ulong ReadUvarint(Stream stream)
@@ -91,9 +89,8 @@ internal static class Qdp1Codec
         throw new InvalidDataException("Invalid QDP1 uvarint.");
     }
 
-    private static void CopyExactly(Stream source, Stream destination, ulong count)
+    private static void CopyExactly(Stream source, Stream destination, ulong count, byte[] buffer)
     {
-        var buffer = new byte[1024 * 1024];
         var remaining = count;
         while (remaining > 0)
         {
