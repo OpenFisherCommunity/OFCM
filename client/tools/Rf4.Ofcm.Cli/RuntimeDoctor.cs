@@ -1,4 +1,6 @@
 #if !SDK_TOOL
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
 using System.Text.Json;
 using Rf4.Ofcm.Api;
 using Rf4.Ofcm.Core;
@@ -17,12 +19,45 @@ internal static class RuntimeDoctor
         return JsonSerializer.Deserialize<Requirements>(input, Json)!;
     }
 
+    private const string ApiPath = "BepInEx/plugins/OFCM/Rf4.Ofcm.Api.dll";
+
+    // Inspect the target copy without binding it into the tool's load context.
+    private static string? ReadInstalledApi(string path)
+    {
+        using var file = File.OpenRead(path);
+        using var pe = new PEReader(file);
+        if (!pe.HasMetadata) return null;
+        var metadata = pe.GetMetadataReader();
+        if (!metadata.IsAssembly || metadata.GetString(metadata.GetAssemblyDefinition().Name) != "Rf4.Ofcm.Api")
+            return null;
+        foreach (var handle in metadata.TypeDefinitions)
+        {
+            var type = metadata.GetTypeDefinition(handle);
+            if (metadata.GetString(type.Namespace) != "Rf4.Ofcm.Api" || metadata.GetString(type.Name) != nameof(OfcmApi))
+                continue;
+            foreach (var fieldHandle in type.GetFields())
+            {
+                var field = metadata.GetFieldDefinition(fieldHandle);
+                if (metadata.GetString(field.Name) != nameof(OfcmApi.CurrentVersion) || field.GetDefaultValue().IsNil)
+                    continue;
+                var constant = metadata.GetConstant(field.GetDefaultValue());
+                if (constant.TypeCode != ConstantTypeCode.String) return null;
+                var blob = metadata.GetBlobReader(constant.Value);
+                if (blob.Length is 0 or > 128 || blob.Length % 2 != 0) return null;
+                var value = blob.ReadUTF16(blob.Length);
+                return Version.TryParse(value, out _) ? value : null;
+            }
+        }
+        return null;
+    }
+
     public static int Execute(string[] args)
     {
         var json = args.Contains("--json");
         var runtimeOnly = args.Contains("--runtime-only");
         var findings = new List<Finding>();
         string? version = null;
+        string? installedApiVersion = null;
         ModValidation? mods = null;
         int Finish(int status)
         {
@@ -30,7 +65,7 @@ internal static class RuntimeDoctor
             {
                 Console.WriteLine(JsonSerializer.Serialize(new
                 {
-                    schema = 1, ok = status == 0, apiVersion = OfcmApi.CurrentVersion,
+                    schema = 1, ok = status == 0, apiVersion = OfcmApi.CurrentVersion, installedApiVersion,
                     supportedGameVersion = GameVersion, gameVersion = version, runtimeOnly,
                     mods = mods == null ? null : new
                     {
@@ -82,9 +117,25 @@ internal static class RuntimeDoctor
         }
         Check("game.missing", "rf4_x64.exe");
         foreach (var file in new[] { "winhttp.dll", "doorstop_config.ini", "dotnet/coreclr.dll",
-            "BepInEx/core/BepInEx.Unity.IL2CPP.dll", "BepInEx/plugins/OFCM/Rf4.Ofcm.Api.dll",
+            "BepInEx/core/BepInEx.Unity.IL2CPP.dll", ApiPath,
             "BepInEx/plugins/OFCM/Rf4.Ofcm.Core.dll", "BepInEx/plugins/OFCM/Rf4.Ofcm.BepInEx.dll" })
             Check("framework.missing", file);
+        var apiFile = Path.Combine(root, ApiPath);
+        if (File.Exists(apiFile))
+        {
+            try { installedApiVersion = ReadInstalledApi(apiFile); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or BadImageFormatException
+                or ArgumentException or InvalidOperationException)
+            {
+                // An unreadable assembly and a missing constant both prevent version verification.
+                installedApiVersion = null;
+            }
+            if (installedApiVersion == null)
+                findings.Add(new("framework.api.invalid", $"Cannot verify the installed API: {ApiPath}", ApiPath));
+            else if (installedApiVersion != OfcmApi.CurrentVersion)
+                findings.Add(new("framework.api.version",
+                    $"Installed API {installedApiVersion} differs from the tool API {OfcmApi.CurrentVersion}.", ApiPath));
+        }
         foreach (var dll in Required.RequiredInterop)
             Check("interop.missing", "BepInEx/interop/" + dll);
         if (!runtimeOnly)

@@ -35,7 +35,26 @@ try {
     if ((Read-Report 1 @('--runtime-only')).issues.code -notcontains 'policy.acknowledgement') { throw 'Gate bypassed' }
     $env:RF4_OFCM_PRIVATE_SERVER_ONLY = '1'
     if ((Read-Report 1).issues.code -notcontains 'playerTools.missing') { throw 'Full check skipped scene tools' }
+    $dll = "$root/BepInEx/plugins/OFCM/Rf4.Ofcm.Api.dll"
+    $invalid = Read-Report 1 @('--runtime-only')
+    if ($invalid.issues.code -notcontains 'framework.api.invalid' -or $null -ne $invalid.installedApiVersion) {
+        throw 'Unreadable API not diagnosed'
+    }
+    $project = "$root/fixture/Rf4.Ofcm.Api.csproj"
+    Set-Fixture 'fixture/Rf4.Ofcm.Api.csproj' '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>'
+    Set-Fixture 'fixture/OfcmApi.cs' 'namespace Rf4.Ofcm.Api; public static class OfcmApi { public const string CurrentVersion = "0.0.1"; }'
+    $dotnet = "$env:ProgramW6432\dotnet\dotnet.exe"
+    if (!(Test-Path $dotnet)) { $dotnet = (Get-Command dotnet).Source }
+    & $dotnet build $project -c Release -o "$root/fixture-output" --nologo
+    if ($LASTEXITCODE) { throw 'Cannot build API version fixture' }
+    Copy-Item -LiteralPath "$root/fixture-output/Rf4.Ofcm.Api.dll" -Destination $dll -Force
+    $old = Read-Report 1 @('--runtime-only')
+    if ($old.issues.code -notcontains 'framework.api.version' -or $old.installedApiVersion -ne '0.0.1') {
+        throw 'Mismatched API not diagnosed'
+    }
+    Copy-Item -LiteralPath (Join-Path (Split-Path $playerPath) 'Rf4.Ofcm.Api.dll') -Destination $dll -Force
     $ok = Read-Report 0 @('--runtime-only')
+    if (!$ok.installedApiVersion -or $ok.installedApiVersion -ne $ok.apiVersion) { throw 'Installed API missing' }
     if (!$ok.runtimeOnly -or $ok.mods.manifests -ne 0 -or $ok.issues.Count -ne 0) { throw 'Invalid runtime report' }
     Set-Fixture $cfg ($config + [Environment]::NewLine + 'GameVersion=0.0.0')
     if ((Read-Report 1).issues.code -notcontains 'game.version') { throw 'Wrong game version accepted' }

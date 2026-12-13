@@ -19,7 +19,7 @@ if ($LASTEXITCODE) { throw '准备失败，请按提示处理后重试' }
 .\rf4_x64.exe -region CN
 ```
 
-`doctor` 检查关键文件是否存在、开关和清单依赖，不验证游戏二进制版本。`prepare` 从同一配置读取 ModsDirectory 和 GameVersion，对全部启用的 Mod 统一规划文件和场景。旧事务与目标相同会复用，切换集合会先检查旧备份及目标，再恢复和应用。应用失败时请检查日志，旧组合不会自动重新启用。
+`doctor` 检查关键文件、已安装 API 版本、开关和清单依赖，不验证游戏二进制版本。`prepare` 从同一配置读取 ModsDirectory 和 GameVersion，对全部启用的 Mod 统一规划文件和场景。旧事务与目标相同会复用，切换集合会先检查旧备份及目标，再恢复和应用。应用失败时请检查日志，旧组合不会自动重新启用。
 
 ```powershell
 & $ofcm list .\Mods\OFCM
@@ -41,6 +41,7 @@ if ($LASTEXITCODE -ne 0) { $report.issues | Format-Table code,path,modId,message
 
 - `--runtime-only` 只跳过场景处理工具检查，适用于没有安装玩家工具的托管目录。私服开关、游戏文件、框架、interop、配置和 Mod 依赖仍须通过。
 - `--json` 向标准输出写一份 JSON。退出码 0 表示通过，1 表示发现问题，2 表示参数错误。读取 `schema`（当前为 1）、`ok`、`apiVersion`、`supportedGameVersion`、`gameVersion`（配置值）和 `runtimeOnly`。无法读取配置时 `gameVersion` 为 null。
+- `apiVersion` 是诊断工具支持的 API 版本。`installedApiVersion` 来自目标目录中 API DLL 的程序集元数据，无法读取时为 null。`framework.api.invalid` 表示无法识别该程序集，`framework.api.version` 表示版本与工具不一致。请用同一套 Client 包更新插件和工具。
 - `mods` 包含清单数 `manifests`、禁用列表项数 `disabled` 和按加载顺序排列的 `order`（id、version）。未检查时为 null。诊断只解析清单，不执行 Mod 或写入游戏目录。
 - `issues[]` 中按 `code` 处理问题。`interop.missing`、`framework.missing`、`playerTools.missing` 等提供相对路径 `path`。`mods.dependency` 可按 `modId` 定位。配置和私服条件分别使用 `config.*` 和 `policy.acknowledgement`。展示 `message` 前请留意其中可能包含本机路径。
 
