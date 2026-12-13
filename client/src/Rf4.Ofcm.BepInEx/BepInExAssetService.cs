@@ -871,11 +871,6 @@ internal sealed class BepInExAssetService : IAssetService
         }
         _downloader?.EnsureQueued(spec.Metadata.Sha256);
         var bundleKey = spec.Metadata.Sha256 ?? contentId;
-        if (_loadedBundlesByHash.TryGetValue(bundleKey, out bundle))
-        {
-            _loadedBundles[contentId] = bundle;
-            return true;
-        }
         if (!_loading.Add(contentId))
         {
             _log.LogWarning($"OFCM bundle dependency cycle detected at {contentId}.");
@@ -907,6 +902,13 @@ internal sealed class BepInExAssetService : IAssetService
             {
                 _log.LogError($"OFCM AssetBundle integrity check failed for {contentId}: {integrity.Error}");
                 return false;
+            }
+
+            // A matching declaration in another Mod does not validate this file or its dependencies.
+            if (_loadedBundlesByHash.TryGetValue(bundleKey, out bundle))
+            {
+                _loadedBundles[contentId] = bundle;
+                return true;
             }
 
             var bundleType = FindType("UnityEngine.AssetBundle");
@@ -956,11 +958,8 @@ internal sealed class BepInExAssetService : IAssetService
             return null;
         }
 
-        var owner = host.ModDirectories.Keys
-            .Where(id => contentId.StartsWith(id + ".", StringComparison.Ordinal))
-            .OrderByDescending(id => id.Length)
-            .FirstOrDefault();
-        if (owner is null || !host.ModDirectories.TryGetValue(owner, out var modDirectory))
+        var modDirectory = host.GetContentDirectory(contentId);
+        if (modDirectory is null)
         {
             _log.LogWarning($"Unable to resolve owning mod directory for asset '{contentId}'.");
             return null;

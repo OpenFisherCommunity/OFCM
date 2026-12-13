@@ -95,6 +95,12 @@ public sealed class OfcmHost : IDisposable
     public IModRpcTransport RpcTransport => _options.RpcTransport;
     public ISessionContext? ActiveSession => _activeSession;
 
+    public string? GetContentDirectory(string contentId)
+    {
+        if (!Content.TryGet(contentId, out var entry) || entry is null) return null;
+        return _loaded.FirstOrDefault(mod => mod.Manifest.Id == entry.OwnerModId)?.Manifest.DirectoryPath;
+    }
+
     public OfcmLoadResult Load()
     {
         ThrowIfDisposed();
@@ -124,8 +130,16 @@ public sealed class OfcmHost : IDisposable
             $"Resolved {resolution.Ordered.Count} loadable mod(s) for game " +
             $"{_options.GameVersion}, API {_options.ApiVersion}.");
 
+        var failed = new HashSet<string>(StringComparer.Ordinal);
         foreach (var manifest in resolution.Ordered)
         {
+            var missing = manifest.Dependencies.FirstOrDefault(failed.Contains);
+            if (missing != null)
+            {
+                failed.Add(manifest.Id);
+                issues.Add(new OfcmIssue("dependency", $"Dependency '{missing}' failed to load.", manifest.Id));
+                continue;
+            }
             ModContext? context = null;
             try
             {
@@ -151,6 +165,7 @@ public sealed class OfcmHost : IDisposable
             }
             catch (Exception exception)
             {
+                failed.Add(manifest.Id);
                 context?.Dispose();
                 var issue = new OfcmIssue(
                     "load",

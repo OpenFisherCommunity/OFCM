@@ -17,6 +17,8 @@ var tests = new (string Name, Action Run)[]
     ("asset override conflicts are rejected", AssetOverrideConflictsAreRejected),
     ("map identity conflicts are rejected", MapIdentityConflictsAreRejected),
     ("item numeric IDs are allocated and persisted by OFCM", ItemNumericIdsAreAllocatedAndPersisted),
+    ("independent Mods can share local names", IndependentContentNames),
+    ("allocation reserves catalog and inactive IDs", ReserveItemIds),
     ("game api defaults unavailable", GameApiDefaultsUnavailable),
     ("host exposes injected game api", HostExposesInjectedGameApi),
     ("reflection scene reader reads scene", ReflectionSceneReaderReadsScene),
@@ -342,6 +344,62 @@ static void ItemNumericIdsAreAllocatedAndPersisted()
             new Dictionary<string, int>());
         AssertTrue(collision.ByContentId.Values.Distinct().Count() == items.Length);
         AssertTrue(!collision.ByContentId.Values.Contains(16434));
+    });
+}
+
+static void IndependentContentNames()
+{
+    WithTempRoot(root =>
+    {
+        foreach (var owner in new[] { "example.alpha", "example.alpha.nested" })
+        {
+            var dir = Directory.CreateDirectory(Path.Combine(root, owner)).FullName;
+            WriteManifest(dir, $$"""
+            {"id":"{{owner}}","version":"1.0.0","contentFiles":["items.json"]}
+            """);
+            var bundle = Path.Combine(dir, "same.bundle");
+            File.WriteAllText(bundle, owner);
+            File.WriteAllText(Path.Combine(dir, "items.json"), $$"""
+            {"content":[
+                {"id":"{{owner}}.item.float","kind":"item","categoryId":28,"systemId":"@float","templateSystemId":"@base"},
+                {"id":"{{owner}}.nested.model","kind":"asset","bundleFile":"same.bundle","assetPath":"assets/model",
+                 "properties":{"sha256":"{{Sha256Hex(bundle)}}","unityVersion":"2022.3.62f3"} }
+            ]}
+            """);
+        }
+        using var host = new OfcmHost(new OfcmHostOptions(root));
+        AssertEqual(0, host.Load().Issues.Count);
+        var items = host.Content.Items;
+        AssertEqual(2, items.Select(item => item.SystemId).Distinct().Count());
+        AssertEqual("ofcm_63321a3533541def_float", items[0].SystemId);
+        AssertEqual("ofcm_63321a3533541def_base", items[0].TemplateSystemId);
+        AssertEqual(2, host.Content.Assets.Count);
+        AssertEqual(Path.Combine(root, "example.alpha"), host.GetContentDirectory("example.alpha.nested.model"));
+        AssertEqual(Path.Combine(root, "example.alpha.nested"), host.GetContentDirectory("example.alpha.nested.nested.model"));
+        AssertEqual(2, host.CreateContentManifest().Items.Count);
+    });
+}
+
+static void ReserveItemIds()
+{
+    WithTempRoot(root =>
+    {
+        var a = new ItemContentDefinition("example.a.first", "rod", "A", 1);
+        var b = new ItemContentDefinition("example.b.next", "other", "B", 1);
+        var catalog = new Dictionary<string, int> { ["other"] = 1 };
+        var first = ItemNumericIdAllocator.Allocate(root, new[] { a, b }, Array.Empty<int>(), catalog);
+        AssertEqual(2, first.BySystemId["rod"]);
+        AssertEqual(1, first.BySystemId["other"]);
+        ItemNumericIdAllocator.Commit(root, first.State);
+        var replacement = new ItemContentDefinition("example.c.new", "rod", "C", 1);
+        var next = ItemNumericIdAllocator.Allocate(root, new[] { replacement }, new[] { int.MaxValue }, new Dictionary<string, int>());
+        AssertEqual(3, next.BySystemId["rod"]);
+        ItemNumericIdAllocator.Commit(root, next.State);
+        var back = ItemNumericIdAllocator.Allocate(root, new[] { a }, Array.Empty<int>(), new Dictionary<string, int>());
+        AssertEqual(2, back.BySystemId["rod"]);
+        try { ItemNumericIdAllocator.Allocate(root, new[] { a, replacement }, Array.Empty<int>(), catalog); }
+        catch (InvalidDataException) { return; }
+        throw new Exception("Duplicate global systemId accepted.");
     });
 }
 
@@ -2252,6 +2310,33 @@ static void NativeQdpLiteralPatchAppliesAndRestores()
         var restored = NativeClientPatchService.Restore(game);
         AssertTrue(restored.Ok);
         AssertEqual("base-payload", File.ReadAllText(basePath));
+        File.WriteAllText(basePath, "next-data");
+        var alternate = Path.Combine(sourceDir, "next.qdp");
+        File.WriteAllBytes(alternate, BuildQdp1CopyAndLiteral(4, 7));
+        var otherHash = Sha256Hex(basePath);
+        var otherTarget = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes("next-target"))).ToLowerInvariant();
+        var manifestPath = Path.Combine(mod, "mod.json");
+        var variant = File.ReadAllText(manifestPath).Replace("\"mode\": \"qdp\",", $$"""
+            "mode": "qdp", "variants": [
+              {"source":"client/native/next.qdp","baseSha256":"{{otherHash}}","targetSha256":"{{otherTarget}}"}
+            ],
+            """);
+        File.WriteAllText(manifestPath, variant);
+        NativeClientPatchPlan Plan(bool original = false) =>
+            NativeClientPatchService.Plan(mods, game, "4.0.25034", OfcmApi.ParsedVersion, original);
+        var selected = Plan();
+        AssertEqual(alternate, selected.Files.Single().SourcePath);
+        AssertTrue(NativeClientPatchService.Apply(selected, game).Ok);
+        AssertEqual("next-target", File.ReadAllText(basePath));
+        AssertEqual(NativePatchStatuses.UpToDate, Plan().Files.Single().Status);
+        AssertEqual(alternate, Plan(true).Files.Single().SourcePath);
+        AssertTrue(NativeClientPatchService.Restore(game).Ok);
+        AssertEqual("next-data", File.ReadAllText(basePath));
+        File.WriteAllText(basePath, "unknown");
+        AssertTrue(Plan().HasBlockingIssues);
+        File.WriteAllText(manifestPath, variant.Replace(otherHash, baseHash));
+        AssertTrue(Plan().Issues.Any(issue => issue.Message.Contains("ambiguous")));
     });
 }
 

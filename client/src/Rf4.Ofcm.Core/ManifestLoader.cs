@@ -188,8 +188,22 @@ public static class ManifestLoader
                 {
                     throw new ManifestException("Each client.native.files entry must be an object.");
                 }
+                var variants = new List<NativePatchVariant>();
+                if (item.TryGetProperty("variants", out var choices))
+                {
+                    if (choices.ValueKind != JsonValueKind.Array)
+                        throw new ManifestException("client.native.files.variants must be an array.");
+                    foreach (var choice in choices.EnumerateArray())
+                    {
+                        if (choice.ValueKind != JsonValueKind.Object)
+                            throw new ManifestException("Each native patch variant must be an object.");
+                        variants.Add(new NativePatchVariant(RequiredString(choice, "source"),
+                            RequiredString(choice, "baseSha256"), RequiredString(choice, "targetSha256")));
+                    }
+                }
                 files.Add(new NativeClientFile
                 {
+                    Variants = variants,
                     Id = OptionalString(item, "id") ?? string.Empty,
                     Path = OptionalString(item, "path") ?? string.Empty,
                     Source = OptionalString(item, "source") ?? string.Empty,
@@ -558,6 +572,19 @@ public static class ManifestLoader
             {
                 throw new ManifestException(
                     $"client.native.files '{file.Id}' has an invalid baseSha256.");
+            }
+            if (file.Variants.Count > 0)
+            {
+                if (file.Mode != "qdp" || string.IsNullOrWhiteSpace(file.BaseSha256))
+                    throw new ManifestException($"Variants require a QDP base hash for '{file.Id}'.");
+                var hashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { file.BaseSha256, file.TargetSha256 };
+                foreach (var variant in file.Variants)
+                {
+                    ValidateRelativePath(variant.Source, "client.native.files.variants.source");
+                    if (hashes.Count < 2 || !IsSha256(variant.BaseSha256) || !IsSha256(variant.TargetSha256) ||
+                        !hashes.Add(variant.BaseSha256) || !hashes.Add(variant.TargetSha256))
+                        throw new ManifestException($"Invalid or ambiguous QDP variant hashes for '{file.Id}'.");
+                }
             }
         }
 

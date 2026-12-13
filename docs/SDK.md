@@ -96,4 +96,15 @@ $verified | Select-Object id, version, clientRuntime, serverRuntime, dependencie
 
 三个命令都报告 `dependencies` 和 `loadAfter` 的清单声明，组合加载顺序由 `validate` 计算。`clientRuntime`、`serverRuntime` 表示对应端的运行方式，未启用时为 null。`none` 表示无代码入口，该端仍可能声明内容。
 
-签名使用 `bin/ofcm-sign.exe` 的 keygen、sign、verify。签名前确认成品不再变化，密钥另存。参数见 [签名](SIGNING.md)。可选的 Bundle 工具位于 SDK 根目录的 `tools/bundle`，用自己的 Python 虚拟环境安装同目录下 requirements.txt 后运行 `ofcm_bundle.py --help`。
+签名使用 `bin/ofcm-sign.exe` 的 keygen、sign、verify。签名前确认成品不再变化，密钥另存。参数见 [签名](SIGNING.md)。可选的 Bundle 工具位于 SDK 根目录的 `tools/bundle`，请使用 Python 3.11 或更高版本的独立虚拟环境安装同目录下的 requirements.txt。
+
+### 同名资源与多版本补丁
+
+新物品可声明 `"systemId": "@float"`。不同作者可以使用相同的局部名称。用第一条命令预先计算游戏资源引用的完整名称。命名范围和限制见 [资源规则](ASSET_RESOURCE_SPEC.md)。
+
+```powershell
+python tools/bundle/ofcm_bundle.py name example.alpha float
+python tools/bundle/ofcm_rebase.py --base original.bundle --current installed.bundle --extension expanded.bundle --patch additional.qdp
+```
+
+第二条命令适用于同一原件的两份纯新增 UnityFS v8 资源。输入均为已展开补丁后的完整包，原件使用未修改的版本。仅支持小端 v22 单 CAB 加同一份 resS，数据块采用原始或 LZ4 编码。工具在补丁目录下暂存解压数据并逐对象回读校验。大型包请为四份 CAB 和一份合并包预留磁盘空间。遇到基础对象变化、重叠对象 ID 或内部路径冲突时停止。将结果中的两个哈希和相对补丁路径写入 [variants](MOD_MANIFEST.md)，在隔离副本上验证应用与还原后再发布。

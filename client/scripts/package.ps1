@@ -92,7 +92,7 @@ function Build-Sdk {
         Copy-Item "$repo\samples\native-basic\$file" $sample
     }
     $bundle = New-PackageDirectory "$dist\tools\bundle"
-    Copy-Item "$client\tools\bundle\ofcm_bundle.py","$client\tools\bundle\requirements.txt" $bundle
+    Copy-Item "$client\tools\bundle\ofcm_bundle.py","$client\tools\bundle\ofcm_rebase.py","$client\tools\bundle\requirements.txt" $bundle
     $docs = New-PackageDirectory "$dist\docs"
     foreach ($name in 'SDK','MOD_AUTHORING','MOD_MANIFEST','INTEGRATION_PATTERNS','CONTENT_API',
         'CONTENT_NEGOTIATION','ASSET_RESOURCE_SPEC','NATIVE_MOD_ABI','SIGNING','SECURITY') {

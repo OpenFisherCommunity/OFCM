@@ -125,6 +125,10 @@ public static class NativeClientPatchService
         var resolution = new DependencyResolver().Resolve(effective, supportedGameVersion, supportedApiVersion);
         var issues = discovery.Issues.Concat(resolution.Issues).ToList();
         var files = new List<NativeClientPatchEntry>();
+        var statePath = Path.Combine(gameRoot, StateDirectoryName, StateFileName);
+        var originals = againstOriginal && File.Exists(statePath)
+            ? ReadState(statePath).Files.ToDictionary(row => row.TargetRelativePath, StringComparer.OrdinalIgnoreCase)
+            : null;
         var scenes = new List<NativeBuildSceneClaim>();
         var managedScenes = new List<NativeManagedSceneClaim>();
         var targetOwners = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -150,17 +154,24 @@ public static class NativeClientPatchService
             foreach (var file in native.Files)
             {
                 var target = SafeCombine(gameRoot, file.Path);
-                var source = SafeCombine(manifest.DirectoryPath, file.Source);
+                var relative = NormalizeRelative(file.Path);
+                var original = originals?.GetValueOrDefault(relative);
+                var baseline = original is null ? target : original.BackupPath;
+                var hash = file.Variants.Count > 0 && File.Exists(baseline) ? Sha256File(baseline) : null;
+                var variant = file.Variants.FirstOrDefault(v =>
+                    string.Equals(hash, v.BaseSha256, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(hash, v.TargetSha256, StringComparison.OrdinalIgnoreCase));
+                var source = SafeCombine(manifest.DirectoryPath, variant?.Source ?? file.Source);
                 var entry = new NativeClientPatchEntry
                 {
                     Id = $"{manifest.Id}.{file.Id}",
                     OwnerModId = manifest.Id,
                     SourcePath = source,
-                    TargetRelativePath = NormalizeRelative(file.Path),
+                    TargetRelativePath = relative,
                     TargetPath = target,
                     Mode = file.Mode,
-                    BaseSha256 = file.BaseSha256?.Trim().ToLowerInvariant(),
-                    TargetSha256 = file.TargetSha256.Trim().ToLowerInvariant(),
+                    BaseSha256 = (variant?.BaseSha256 ?? file.BaseSha256)?.Trim().ToLowerInvariant(),
+                    TargetSha256 = (variant?.TargetSha256 ?? file.TargetSha256).Trim().ToLowerInvariant(),
                     Backup = file.Backup,
                     Required = file.Required
                 };
@@ -170,6 +181,10 @@ public static class NativeClientPatchService
                     entry.Message = $"Native target '{entry.TargetRelativePath}' is claimed by " +
                                     $"'{targetOwners[entry.TargetRelativePath]}' and '{manifest.Id}'.";
                     issues.Add(new OfcmIssue("native-conflict", entry.Message, manifest.Id));
+                }
+                else
+                {
+                    InspectFile(entry, issues, original, hash);
                 }
                 files.Add(entry);
             }
@@ -261,16 +276,6 @@ public static class NativeClientPatchService
                 "native-scene",
                 "Active managed scene mods require different globalgamemanagers baselines: " +
                 string.Join(", ", baselineHashes.OrderBy(value => value, StringComparer.Ordinal))));
-        }
-
-        // Preflight the desired set against the original files before touching a live transaction.
-        var statePath = Path.Combine(gameRoot, StateDirectoryName, StateFileName);
-        var originals = againstOriginal && File.Exists(statePath)
-            ? ReadState(statePath).Files.ToDictionary(row => row.TargetRelativePath, StringComparer.OrdinalIgnoreCase)
-            : null;
-        foreach (var entry in files.Where(entry => entry.Status != NativePatchStatuses.Conflict))
-        {
-            InspectFile(entry, issues, originals?.GetValueOrDefault(entry.TargetRelativePath));
         }
 
         return new NativeClientPatchPlan
@@ -554,7 +559,8 @@ public static class NativeClientPatchService
         return messages;
     }
 
-    private static void InspectFile(NativeClientPatchEntry entry, ICollection<OfcmIssue> issues, NativeClientPatchStateFile? original)
+    private static void InspectFile(NativeClientPatchEntry entry, ICollection<OfcmIssue> issues,
+        NativeClientPatchStateFile? original, string? baselineHash)
     {
         if (!File.Exists(entry.SourcePath))
         {
@@ -567,7 +573,7 @@ public static class NativeClientPatchService
             return;
         }
 
-        var sourceHash = Sha256File(entry.SourcePath);
+        var sourceHash = entry.Mode == "copy" ? Sha256File(entry.SourcePath) : null;
         if (entry.Mode == "copy" &&
             !string.Equals(sourceHash, entry.TargetSha256, StringComparison.OrdinalIgnoreCase))
         {
@@ -594,7 +600,7 @@ public static class NativeClientPatchService
             return;
         }
 
-        var targetHash = Sha256File(baseline);
+        var targetHash = baselineHash ?? Sha256File(baseline);
         if (string.Equals(targetHash, entry.TargetSha256, StringComparison.OrdinalIgnoreCase))
         {
             entry.Status = NativePatchStatuses.UpToDate;

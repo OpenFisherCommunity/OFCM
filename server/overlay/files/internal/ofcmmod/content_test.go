@@ -2,6 +2,19 @@ package ofcmmod
 
 import "testing"
 
+func TestLocalItemSystemID(t *testing.T) {
+	item, err := parseItem("example.alpha", rawContentEntry{ID: "example.alpha.item.float",
+		SystemID: "@float", TemplateSystemID: "@base", CategoryID: 28})
+	if err != nil || item.SystemID != "ofcm_63321a3533541def_float" || item.TemplateSystemID != "ofcm_63321a3533541def_base" {
+		t.Fatalf("item=%+v err=%v", item, err)
+	}
+	for _, invalid := range []string{"@", "@Float", "@a/b"} {
+		if _, err := resolveSystemID("example.alpha", invalid); err == nil {
+			t.Fatalf("accepted %q", invalid)
+		}
+	}
+}
+
 func TestLoadServerContentParsesItemsMapsAndShops(t *testing.T) {
 	dir := t.TempDir()
 	writePackageFile(t, dir, "mod.json", `{

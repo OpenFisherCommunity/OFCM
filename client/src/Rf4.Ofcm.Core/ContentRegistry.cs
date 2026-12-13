@@ -14,7 +14,6 @@ internal sealed class ContentRegistry : IContentCatalog
     private readonly Dictionary<string, string> _itemSystemOwners = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _fishKeyOwners = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _mapKeyOwners = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, string> _assetResourceOwners = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _assetOverrideOwners = new(StringComparer.OrdinalIgnoreCase);
 
     public IReadOnlyList<ContentDefinition> All => Snapshot(_entries.Values.Select(entry => entry.Definition));
@@ -52,6 +51,27 @@ internal sealed class ContentRegistry : IContentCatalog
         }
     }
 
+    private static string ResolveSystemId(string owner, string id)
+    {
+        id = id.Trim();
+        if (!id.StartsWith('@')) return id;
+        var local = id[1..];
+        if (local.Length is < 1 or > 74 || local.Any(c => !(c is >= 'a' and <= 'z' or >= '0' and <= '9' or '_')))
+            throw new InvalidDataException($"Invalid local item systemId '{id}'. Use @ followed by 1-74 lowercase letters, digits or underscores.");
+        var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(owner));
+        return "ofcm_" + Convert.ToHexString(hash, 0, 8).ToLowerInvariant() + "_" + local;
+    }
+
+    private static ItemContentDefinition ResolveItem(string owner, ItemContentDefinition item)
+    {
+        var systemId = ResolveSystemId(owner, item.SystemId);
+        var template = item.TemplateSystemId is null ? null : ResolveSystemId(owner, item.TemplateSystemId);
+        if (systemId == item.SystemId && template == item.TemplateSystemId) return item;
+        return new ItemContentDefinition(item.Id, systemId, item.DisplayName, item.CategoryId, item.ConfigTypeName,
+            item.NumericId, item.DisplayNameKey, item.DescriptionKey, item.BrandKey, item.ItemFamilyKey,
+            item.ConfigFields, item.AssetIds, item.Properties, item.ServerAttributesJson, template);
+    }
+
     public void RegisterItem(string ownerModId, ItemContentDefinition item)
     {
         ArgumentNullException.ThrowIfNull(item);
@@ -62,9 +82,11 @@ internal sealed class ContentRegistry : IContentCatalog
             throw new ArgumentException("Item systemId is required.", nameof(item));
         }
 
+        item = ResolveItem(owner, item);
         lock (_gate)
         {
-            ReserveUnique(_itemSystemOwners, item.SystemId, owner, "item systemId");
+            if (_itemSystemOwners.TryGetValue(item.SystemId, out var existing))
+                throw new InvalidOperationException($"Item systemId '{item.SystemId}' already belongs to '{existing}'. Use @name for a local ID.");
             AddEntry(owner, new ContentDefinition(
                 owner,
                 item.Id,
@@ -72,6 +94,7 @@ internal sealed class ContentRegistry : IContentCatalog
                 item.DisplayName,
                 BuildItemProperties(item)));
             AddTypedEntry(_items, owner, item.Id, item);
+            _itemSystemOwners.Add(item.SystemId, owner);
         }
     }
 
@@ -85,15 +108,12 @@ internal sealed class ContentRegistry : IContentCatalog
         lock (_gate)
         {
             if (!_items.ContainsKey(gear.Item.Id))
-            {
-                AddEntry(owner, new ContentDefinition(
-                    owner,
-                    gear.Item.Id,
-                    "item",
-                    gear.Item.DisplayName,
-                    BuildItemProperties(gear.Item)));
-                AddTypedEntry(_items, owner, gear.Item.Id, gear.Item);
-            }
+                RegisterItem(owner, gear.Item);
+            var registered = _items[gear.Item.Id];
+            if (registered.OwnerModId != owner || registered.Definition.SystemId != ResolveSystemId(owner, gear.Item.SystemId))
+                throw new InvalidOperationException($"Gear '{gear.Id}' conflicts with item '{gear.Item.Id}'.");
+            gear = new GearContentDefinition(gear.Id, gear.GearKind, gear.DisplayName, registered.Definition,
+                gear.ComponentItemIds, gear.Properties);
 
             AddEntry(owner, new ContentDefinition(
                 owner,
@@ -163,11 +183,7 @@ internal sealed class ContentRegistry : IContentCatalog
 
         lock (_gate)
         {
-            ReserveUnique(
-                _assetResourceOwners,
-                NormalizeResourceKey(asset.BundleFile, asset.AssetPath),
-                owner,
-                "asset resource");
+            // Bundle files are private to the declaring Mod. Only overrides claim global targets.
             if (asset.IsAssetOverride)
             {
                 ReserveUnique(
@@ -326,7 +342,6 @@ internal sealed class ContentRegistry : IContentCatalog
             RemoveOwnedKeys(_itemSystemOwners, ownerModId);
             RemoveOwnedKeys(_fishKeyOwners, ownerModId);
             RemoveOwnedKeys(_mapKeyOwners, ownerModId);
-            RemoveOwnedKeys(_assetResourceOwners, ownerModId);
             RemoveOwnedKeys(_assetOverrideOwners, ownerModId);
         }
     }

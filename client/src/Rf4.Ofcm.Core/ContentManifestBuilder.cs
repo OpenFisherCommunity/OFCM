@@ -149,9 +149,9 @@ internal static class ContentManifestBuilder
         var modContent = content
             .Where(item => string.Equals((string)item.OwnerModId, mod.Manifest.Id, StringComparison.Ordinal))
             .ToList();
-        var prefix = mod.Manifest.Id + ".";
+        var ownedIds = modContent.Select(item => (string)item.Id).ToHashSet(StringComparer.Ordinal);
         var modItems = items
-            .Where(item => item.Id.StartsWith(prefix, StringComparison.Ordinal))
+            .Where(item => ownedIds.Contains(item.Id))
             .ToList();
         var modCommands = chatCommands
             .Where(item => string.Equals((string)item.OwnerModId, mod.Manifest.Id, StringComparison.Ordinal))

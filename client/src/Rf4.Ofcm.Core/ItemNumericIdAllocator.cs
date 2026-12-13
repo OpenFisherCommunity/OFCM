@@ -49,17 +49,28 @@ public static class ItemNumericIdAllocator
             StateRelativePath.Replace('/', Path.DirectorySeparatorChar));
         var previous = Load(statePath);
         var byContent = previous.Items.ToDictionary(row => row.ContentId, StringComparer.Ordinal);
-        var bySystem = previous.Items
-            .GroupBy(row => row.SystemId, StringComparer.Ordinal)
-            .ToDictionary(group => group.Key, group => group.OrderBy(row => row.NumericId).First(), StringComparer.Ordinal);
+        var contentIds = new HashSet<string>(StringComparer.Ordinal);
+        var systemIds = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in items)
+        {
+            if (!contentIds.Add(item.Id))
+                throw new InvalidDataException($"Duplicate item content ID '{item.Id}'.");
+            if (!systemIds.TryAdd(item.SystemId, item.Id))
+                throw new InvalidDataException($"Item systemId '{item.SystemId}' claimed by '{systemIds[item.SystemId]}' and '{item.Id}'.");
+        }
+        // Reserve the entire live catalog and inactive bindings before considering new claims.
         var used = new HashSet<int>(usedNumericIds.Where(id => id > 0));
-        var next = Math.Max(
-            1,
-            Math.Max(
-                previous.NextCandidate,
-                Math.Max(
-                    used.Count == 0 ? 0 : used.Max(),
-                    previous.Items.Count == 0 ? 0 : previous.Items.Max(row => row.NumericId)) + 1));
+        var catalog = new Dictionary<int, string>();
+        foreach (var pair in existingCatalogIds)
+        {
+            if (pair.Value <= 0 || !catalog.TryAdd(pair.Value, pair.Key))
+                throw new InvalidDataException($"Invalid or duplicate live item ID {pair.Value} for '{pair.Key}'.");
+            used.Add(pair.Value);
+        }
+        var reserved = new HashSet<int>(used);
+        reserved.UnionWith(previous.Items.Select(row => row.NumericId));
+        var max = reserved.DefaultIfEmpty(0).Max();
+        var next = Math.Max(1, Math.Max(previous.NextCandidate, max == int.MaxValue ? 1 : max + 1));
         var bindings = new Dictionary<string, int>(StringComparer.Ordinal);
         var bySystemResult = new Dictionary<string, int>(StringComparer.Ordinal);
         var now = DateTime.UtcNow.ToString("O");
@@ -75,13 +86,10 @@ public static class ItemNumericIdAllocator
                 bySystemResult[item.SystemId] = existingNumericId;
                 used.Add(existingNumericId);
                 byContent[item.Id] = Binding(item, existingNumericId, now);
-                bySystem[item.SystemId] = byContent[item.Id];
                 continue;
             }
 
-            var reusable = byContent.TryGetValue(item.Id, out var contentBinding)
-                ? contentBinding
-                : bySystem.GetValueOrDefault(item.SystemId);
+            var reusable = byContent.GetValueOrDefault(item.Id);
             int numericId;
             if (reusable is not null && reusable.NumericId > 0 && !used.Contains(reusable.NumericId))
             {
@@ -90,7 +98,8 @@ public static class ItemNumericIdAllocator
             }
             else
             {
-                numericId = AllocateFree(used, ref next);
+                numericId = AllocateFree(reserved, ref next);
+                reserved.Add(numericId);
                 messages.Add($"allocated contentId={item.Id} systemId={item.SystemId} numericId={numericId}");
             }
 
@@ -98,8 +107,6 @@ public static class ItemNumericIdAllocator
             bindings[item.Id] = numericId;
             bySystemResult[item.SystemId] = numericId;
             byContent[item.Id] = Binding(item, numericId, now);
-            bySystem[item.SystemId] = byContent[item.Id];
-            next = Math.Max(next, numericId + 1);
         }
 
         return new ItemNumericIdAllocation
@@ -110,7 +117,7 @@ public static class ItemNumericIdAllocator
             State = new ItemNumericIdBindingState
             {
                 UpdatedUtc = now,
-                NextCandidate = Math.Max(next, byContent.Values.Select(row => row.NumericId).DefaultIfEmpty(0).Max() + 1),
+                NextCandidate = next,
                 Items = byContent.Values
                     .OrderBy(row => row.NumericId)
                     .ThenBy(row => row.ContentId, StringComparer.Ordinal)
@@ -125,9 +132,16 @@ public static class ItemNumericIdAllocator
             Path.GetFullPath(modsDirectory),
             StateRelativePath.Replace('/', Path.DirectorySeparatorChar));
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var temporary = path + ".tmp";
-        File.WriteAllText(temporary, JsonSerializer.Serialize(state, JsonOptions));
-        File.Move(temporary, path, overwrite: true);
+        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllText(temporary, JsonSerializer.Serialize(state, JsonOptions));
+            File.Move(temporary, path, overwrite: true);
+        }
+        finally
+        {
+            File.Delete(temporary);
+        }
     }
 
     private static ItemNumericIdBinding Binding(ItemContentDefinition item, int numericId, string updatedUtc) =>
@@ -141,11 +155,15 @@ public static class ItemNumericIdAllocator
 
     private static int AllocateFree(HashSet<int> used, ref int next)
     {
-        while (used.Contains(next))
+        var first = next;
+        do
         {
-            next++;
+            var candidate = next;
+            next = next == int.MaxValue ? 1 : next + 1;
+            if (!used.Contains(candidate)) return candidate;
         }
-        return next++;
+        while (next != first);
+        throw new InvalidOperationException("No free positive Int32 item IDs remain.");
     }
 
     private static ItemNumericIdBindingState Load(string path)

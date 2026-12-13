@@ -167,6 +167,14 @@ production format because it cannot support simultaneous map mods safely. See
   and `targetSha256` verifies the materialized result. OFCM supports both COPY and LITERAL
   opcodes and rejects unknown opcodes or out-of-range COPY spans.
 
+For a QDP file with multiple supported originals, keep the primary `source`, `baseSha256`
+and `targetSha256` and add a `variants` array to that file. Each entry contains the
+same three fields for one additional baseline. Use distinct hashes across all inputs
+and outputs. The SDK checks required sources, and the client selects by SHA-256 of
+the original file (the transaction backup during reconciliation). An installed target
+is recognized by its output digest. Unknown bases block preparation. All variants share
+one owner, target path and backup policy. Multiple Mods cannot replace the same target.
+
 CLI:
 
 ```text
