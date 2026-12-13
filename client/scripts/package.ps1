@@ -5,6 +5,7 @@ param(
     [ValidateSet('Debug','Release')][string]$Configuration = 'Release',
     [string]$ArtifactName,
     [string]$UnityInteropRoot,
+    [switch]$CompileContracts,
     [string]$Python = 'python',
     [switch]$IncludeSampleMod,
     [switch]$SkipInterop,
@@ -28,6 +29,9 @@ if ($Target -ne 'Staging' -and ($IncludeSampleMod -or $SkipInterop -or $IncludeM
     throw 'Private options require -Target Staging'
 }
 if ($IncludeMetadata -and !(Test-Path -LiteralPath $MetadataSource -PathType Leaf)) { throw 'Provide -MetadataSource' }
+if ($CompileContracts -and ($Target -ne 'Client' -or $UnityInteropRoot)) {
+    throw 'Use -CompileContracts only for Client without -UnityInteropRoot.'
+}
 if (!$UnityInteropRoot) { $UnityInteropRoot = "$client\.deps\interop-rf4-$game" }
 $dist = "$repo\artifacts\$ArtifactName"
 if ((Test-Path $dist) -or (Test-Path "$dist.zip")) { throw "Artifact exists: $dist. Choose another -ArtifactName." }
@@ -125,6 +129,15 @@ function Build-Client {
         throw 'BepInEx checksum mismatch'
     }
     [IO.Compression.ZipFile]::ExtractToDirectory($archive, $dist)
+    if ($CompileContracts) {
+        $UnityInteropRoot = New-PackageDirectory "$repo\artifacts\build\$ArtifactName\refs-$([guid]::NewGuid())"
+        foreach ($name in 'Il2Cppmscorlib','UnityEngine.CoreModule','UnityEngine.TextRenderingModule',
+            'UnityEngine.UIModule','UnityEngine.UI') {
+            Invoke-BuildStep $dotnet @('build', "$client\compile-contracts\Contracts.csproj", '-c', 'Release',
+                "-p:Contract=$name", "-p:BepInExRoot=$dist", "-p:EngineRefs=$UnityInteropRoot",
+                "-p:BaseIntermediateOutputPath=obj/$name/", '-o', $UnityInteropRoot)
+        }
+    }
     Invoke-BuildStep $dotnet @('build', "$client\src\Rf4.Ofcm.BepInEx", '-c', $Configuration,
         "-p:UnityInteropRoot=$UnityInteropRoot", "-p:BepInExRoot=$dist", '-p:DebugType=None')
     $plugin = New-PackageDirectory "$dist\BepInEx\plugins\OFCM"

@@ -15,23 +15,23 @@ func TestOfcmNativeShopItemsProjectContentShelf(t *testing.T) {
 	}
 	const (
 		userID      int64 = 9001
-		contentHash       = "qiandao-shops"
-		storeID           = "tool_store_901"
+		contentHash       = "example-shops"
+		storeID           = "tool_store_demo"
 	)
 	if err := db.SaveOfcmContentPack(ctx, OfcmContentPack{
 		ContentHash: contentHash, APIVersion: "ofcm.v1", ClientID: "test",
-		ModsJSON: `[{"id":"community.qiandao","version":"0.1.0"}]`, CapabilitiesJSON: `["content.shops"]`, ManifestJSON: `{}`,
+		ModsJSON: `[{"id":"community.example","version":"0.1.0"}]`, CapabilitiesJSON: `["content.shops"]`, ManifestJSON: `{}`,
 	}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.SaveOfcmContentDefinitions(ctx, contentHash, []OfcmContentDefinition{{
-		ContentID: "community.qiandao.shop.tool_store_901", ModID: "community.qiandao", Kind: "shop",
-		DisplayName: "Qiandao Industrial Goods", PropertiesJSON: `{"nativeStoreId":"tool_store_901"}`,
+		ContentID: "community.example.shop.tool_store_demo", ModID: "community.example", Kind: "shop",
+		DisplayName: "Example Industrial Goods", PropertiesJSON: `{"nativeStoreId":"tool_store_demo"}`,
 		DataJSON: `{"items":[{"itemId":"rod_a","silver":1000,"gold":10,"stock":5},{"id":"bait_b","price":75,"currency":"silver"}]}`,
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	activateTestOfcmBindingWithMods(t, db.SQL, userID, contentHash, []string{"community.qiandao"})
+	activateTestOfcmBindingWithMods(t, db.SQL, userID, contentHash, []string{"community.example"})
 
 	items, err := db.ShopItems(WithItemOwner(ctx, userID), storeID)
 	if err != nil {
