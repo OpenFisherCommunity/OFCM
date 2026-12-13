@@ -1,0 +1,8 @@
+{
+  "gameVersion": "4.0.25034",
+  "requiredInterop": [
+    "UnityEngine.CoreModule.dll",
+    "Assembly-CSharp.dll",
+    "Il2Cppmscorlib.dll"
+  ]
+}

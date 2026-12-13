@@ -18,7 +18,8 @@ $client = Split-Path $PSScriptRoot
 $repo = Split-Path $client
 $api = [regex]::Match((Get-Content "$client\src\Rf4.Ofcm.Api\OfcmApi.cs" -Raw), 'CurrentVersion = "([^"]+)"').Groups[1].Value
 if (!$api) { throw 'Cannot determine API version' }
-$game = '4.0.25034'
+$requirements = Get-Content "$client\tools\Rf4.Ofcm.Cli\runtime-requirements.json" -Raw | ConvertFrom-Json
+$game = $requirements.gameVersion
 $Target = 'Client','Sdk','Staging' | Where-Object { $_ -eq $Target }
 $loaderVersion = '6.0.0-be.793+dbc82f0'
 if (!$ArtifactName) { $ArtifactName = "OFCM-$Target-win-x64-$api" }
@@ -136,7 +137,7 @@ function Build-Client {
     Copy-Item "$repo\docs\INSTALL.md" "$dist\README.md"
 
     if ($Target -eq 'Staging' -and !$SkipInterop) {
-        foreach ($required in 'Assembly-CSharp.dll','UnityEngine.CoreModule.dll') {
+        foreach ($required in $requirements.requiredInterop) {
             if (!(Test-Path "$UnityInteropRoot\$required" -PathType Leaf)) { throw "Missing local interop: $required" }
         }
         $interop = New-PackageDirectory "$dist\BepInEx\interop"
@@ -196,6 +197,7 @@ $manifest = [ordered]@{ schema=1; target=$Target; apiVersion=$api; nativeAbi=1; 
 if ($Target -ne 'Sdk') {
     $manifest.framework = [ordered]@{
         schema=1; bepInExVersion=$loaderVersion; unityVersion='2022.3.62f3'
+        requiredInterop=$requirements.requiredInterop
         interop=if ($files.component -contains 'interop') { 'bundled' } else { 'local' }
     }
 }

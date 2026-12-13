@@ -29,7 +29,7 @@ static int CliMain(string[] args)
 #if !SDK_TOOL
     if (command is "doctor" or "prepare")
     {
-        return Installation.Execute(args, Native, Validate);
+        return Installation.Execute(args, Native);
     }
     if (string.Equals(command, "native", StringComparison.OrdinalIgnoreCase) &&
         !(args.Length > 1 && args[1].Equals("prepare", StringComparison.OrdinalIgnoreCase)))
@@ -282,31 +282,9 @@ static int SetModEnabled(string modsDirectory, string[] args, bool enabled)
 
 static int Validate(string modsDirectory, string gameVersion)
 {
-    var discovery = ModDiscovery.Discover(modsDirectory);
-    var disabled = ModControlFile.LoadDisabledModIds(modsDirectory);
-    var effectiveManifests = discovery.Manifests
-        .Select(manifest => disabled.Contains(manifest.Id) ? manifest.WithEnabled(false) : manifest)
-        .ToList();
-    var resolution = new DependencyResolver().Resolve(
-        effectiveManifests,
-        gameVersion,
-        OfcmApi.ParsedVersion);
-
-    Console.WriteLine($"Manifests: {discovery.Manifests.Count}");
-    Console.WriteLine($"Disabled:  {disabled.Count}");
-    Console.WriteLine($"Loadable:  {resolution.Ordered.Count}");
-    foreach (var manifest in resolution.Ordered)
-    {
-        Console.WriteLine($"  ORDER {manifest.Id} {manifest.Version}");
-    }
-
-    var issues = discovery.Issues.Concat(resolution.Issues).ToList();
-    foreach (var issue in issues)
-    {
-        Console.WriteLine($"  ISSUE {issue}");
-    }
-
-    return issues.Count == 0 ? 0 : 1;
+    var checks = ModValidation.Inspect(modsDirectory, gameVersion);
+    checks.Print();
+    return checks.Issues.Count == 0 ? 0 : 1;
 }
 
 #if !PLAYER
@@ -451,7 +429,8 @@ static void PrintUsage()
     Console.WriteLine("OFCM - offline simulator only");
     Console.WriteLine("  list | validate <mods-dir> [--game-version <version>]");
 #if !SDK_TOOL
-    Console.WriteLine("  doctor | prepare [--game-dir <game-dir>]");
+    Console.WriteLine("  doctor [--game-dir <game-dir>] [--runtime-only] [--json]");
+    Console.WriteLine("  prepare [--game-dir <game-dir>]");
     Console.WriteLine("  enable | disable <mods-dir> <mod-id>");
     Console.WriteLine("  native plan | apply <mods-dir> --game-dir <game-dir>");
     Console.WriteLine("  native verify | restore --game-dir <game-dir>");
