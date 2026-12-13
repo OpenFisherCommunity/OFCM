@@ -20,7 +20,17 @@ Every file-backed asset and map scene declares:
 - `assetPath` or `sceneAssetPath`: path inside that bundle;
 - `sha256`: exact SHA-256 of the bundle bytes;
 - `unityVersion`: Unity version used to build the bundle;
-- `bundleDependencies`: explicit OFCM content IDs for required bundles.
+- `dependencies`: optional top-level array of OFCM asset IDs loaded first.
+
+The SDK emits `properties.bundleName` from the Unity index (falling back to
+`m_Name`) and `properties.cabNames` as comma-separated internal CAB names.
+These apply to assets and streamed maps. Within each type of identity, matching
+is case-insensitive. Reuse requires matching SHA-256 and Unity version, even
+across different Mod directories. Re-export distinct bundles with unique names.
+The preflight uses declared identities. It cannot infer missing names from a
+legacy package or detect a false name. The SDK records Unity's dependency names
+in `properties.bundleDependencies` for inspection. Only top-level `dependencies`
+establish OFCM load order. Declare provider Mods in the manifest dependencies.
 
 Each Mod owns its private files. Different authors can use the same `bundleFile` and
 `assetPath`. Resolution uses the registered owner even when one Mod ID prefixes another.
@@ -31,7 +41,12 @@ and set it in the build pipeline. Renaming a file after export leaves its intern
 
 The client validates the resource graph before invoking a Mod entrypoint: the declared bundle
 file must exist inside the owning Mod, every asset `dependencies` ID must already resolve,
-cycles are rejected, and fish `modelAssetIds` must resolve to registered assets. A failed
+cycles are rejected, and item `assetIds`, fish `modelAssetIds`, map
+`thumbnailAssetId` and map `dependencies` must resolve to registered assets.
+A single-package check defers external references. The enabled-set check follows
+Mod activation order and defers earlier managed providers to the live registry.
+The `bundles` array in `validate --json` groups declarations by owner, file,
+digest and Unity version. Empty name lists mean no identity was declared. A failed
 graph removes all content owned by that Mod from the live registry.
 
 ## Asset Overrides

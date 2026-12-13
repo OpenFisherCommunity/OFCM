@@ -10,6 +10,8 @@ public sealed class ContentPreflight
     public IReadOnlyList<PlannedItem> Items { get; }
     public IReadOnlyList<PlannedFish> Fish { get; }
 
+    public IReadOnlyList<PlannedBundle> Bundles { get; private init; } = Array.Empty<PlannedBundle>();
+
     private ContentPreflight(List<ModManifest> ordered, List<OfcmIssue> issues, List<PlannedItem> items, List<PlannedFish> fish)
     {
         Ordered = ordered;
@@ -36,6 +38,8 @@ public sealed class ContentPreflight
         var claims = new List<Claim>();
         var items = new List<PlannedItem>();
         var species = new List<PlannedFish>();
+        var registries = new Dictionary<string, ContentRegistry>(StringComparer.Ordinal);
+        var bundles = new List<PlannedBundle>();
         foreach (var mod in resolved.Ordered)
         {
             var registry = new ContentRegistry();
@@ -44,13 +48,6 @@ public sealed class ContentPreflight
                 // Per-owner scratch registries ensure a malformed file cannot leave partial claims.
                 ContentFileLoader.Load(registry, mod);
                 var assets = registry.Assets;
-                var ids = assets.Select(asset => asset.Id).ToHashSet(StringComparer.Ordinal);
-                foreach (var fish in registry.Fish)
-                {
-                    foreach (var id in fish.ModelAssetIds)
-                        if (!ids.Contains(id) && id.StartsWith(mod.Id + ".", StringComparison.Ordinal))
-                            throw new InvalidDataException($"Fish '{fish.Id}' references missing model '{id}'.");
-                }
                 foreach (var route in FishModelRoutes.Build(registry.Fish, assets))
                     claims.Add(new Claim("asset override", ContentRegistry.NormalizeResourceKey("fishes", route.RequestId),
                         mod.Id, route.AssetId));
@@ -62,6 +59,8 @@ public sealed class ContentPreflight
                 continue;
             }
 
+            registries.Add(mod.Id, registry);
+            bundles.AddRange(registry.Bundles());
             foreach (var entry in registry.All)
                 claims.Add(new Claim("content ID", entry.Id, mod.Id, entry.Id));
             foreach (var item in registry.Items)
@@ -125,6 +124,15 @@ public sealed class ContentPreflight
             }
         }
 
+        foreach (var (message, owners) in PlannedBundle.Conflicts(bundles))
+            foreach (var owner in owners)
+            {
+                blocked.Add(owner);
+                issues.Add(new OfcmIssue("content-conflict", message, owner));
+            }
+
+        var available = new HashSet<string>(StringComparer.Ordinal);
+        var managed = new List<string>();
         var ordered = new List<ModManifest>();
         foreach (var mod in resolved.Ordered)
         {
@@ -132,6 +140,23 @@ public sealed class ContentPreflight
             var dependency = mod.Dependencies.FirstOrDefault(blocked.Contains);
             if (dependency == null)
             {
+                // Mirror activation order. Earlier managed entrypoints can contribute
+                // dynamic assets, which are checked against the live registry by OfcmHost.
+                var registry = registries[mod.Id];
+                try
+                {
+                    registry.ValidateOwnerReferences(mod.Id, id => available.Contains(id) ||
+                        managed.Any(prefix => id.StartsWith(prefix, StringComparison.Ordinal)));
+                }
+                catch (Exception e)
+                {
+                    blocked.Add(mod.Id);
+                    issues.Add(new OfcmIssue("content", e.Message, mod.Id, e));
+                    continue;
+                }
+                available.UnionWith(registry.Assets.Select(a => a.Id));
+                if (mod.Runtime == ModRuntimeKinds.Managed || mod.EntryAssembly != null)
+                    managed.Add(mod.Id + ".");
                 ordered.Add(mod);
                 continue;
             }
@@ -142,6 +167,10 @@ public sealed class ContentPreflight
         items.Sort((a, b) => StringComparer.Ordinal.Compare(a.ContentId, b.ContentId));
         species.RemoveAll(row => blocked.Contains(row.ModId));
         species.Sort((a, b) => StringComparer.Ordinal.Compare(a.ContentId, b.ContentId));
-        return new ContentPreflight(ordered, issues, items, species);
+        return new ContentPreflight(ordered, issues, items, species)
+        {
+            Bundles = bundles.Where(b => !blocked.Contains(b.ModId))
+                .OrderBy(b => b.ContentId, StringComparer.Ordinal).ToArray()
+        };
     }
 }

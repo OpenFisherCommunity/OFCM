@@ -138,11 +138,15 @@ Bundle 必须带有完整性属性：
   "sha256": "<64-char lowercase SHA-256>",
   "unityVersion": "2022.3.62f3",
   "allowMonoBehaviour": false,
-  "bundleDependencies": ["shared-assets.bundle"]
+  "bundleName": "example_models",
+  "cabNames": "CAB-0123456789abcdef0123456789abcdef",
+  "bundleDependencies": "shared-assets.bundle"
 }
 ```
 
-运行时加载前会重新计算 SHA-256，检查 Unity 版本、依赖顺序和 PPtr；默认拒绝 MonoBehaviour。使用 `client/tools/bundle/ofcm_bundle.py` 检查和生成元数据。
+以上字段放在 `properties` 中。用 SDK 从成品读取内部名称。旧包可省略名称，此时预检无法判断对应的 Unity 内部冲突。
+`bundleDependencies` 记录 Unity 依赖名称。要让 OFCM 先加载所需资源，请在资源或地图声明的顶层填写 `"dependencies": ["example.shared.base"]`，跨 Mod 还要在清单中依赖提供方。
+SDK 检查 PPtr 并默认拒绝 MonoBehaviour。运行时按依赖顺序加载并核对 SHA-256 和 Unity 版本。
 
 地图声明了 `assetBundleFile` 和 `sceneAssetPath` 时，场景从已加载的 Bundle
 运行，不再要求写入 `globalgamemanagers`。同步加载、异步加载和

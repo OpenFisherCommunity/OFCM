@@ -22,7 +22,7 @@ $py = .\.deps\bundle-tool-venv\Scripts\python.exe
 `validate` 会检查：
 
 - Unity 引擎版本和 UnityFS/BundleFile 元数据；
-- AssetBundle 元数据对象和 `path_id=1`；
+- AssetBundle 元数据对象和正数 `path_id`；
 - `m_AssetBundleName` 唯一性；
 - container 资源路径和重复项；
 - 所有对象可读取；
@@ -31,8 +31,10 @@ $py = .\.deps\bundle-tool-venv\Scripts\python.exe
 - container PPtr 是否存在；
 - 默认拒绝 MonoBehaviour。
 
-`manifest` 会生成 OFCM 必需的 `sha256`、`unityVersion`、`allowMonoBehaviour`
-和 `bundleDependencies` 属性。运行时加载前会重新计算 SHA-256，并拒绝被替换的 Bundle。
+`manifest` 从成品读取 SHA-256、Unity 版本、内部 Bundle 名和 CAB 名。用 `--asset-path` 指定容器中的资源，
+用 `--asset-kind` 选择类型。可重复传入 `--dependency <OFCM资源ID>` 写入顶层 `dependencies`。
+`properties.bundleDependencies` 保留 Unity 原始依赖名称供核对。运行时加载前会核对文件摘要。
+`allocate <ModID> <局部名>` 提供导出前可用的名称和 CAB 建议值，不改写现有包。
 
 ## 测试
 

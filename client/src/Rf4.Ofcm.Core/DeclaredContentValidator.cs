@@ -9,7 +9,11 @@ public static class DeclaredContentValidator
     {
         var registry = new ContentRegistry();
         ContentFileLoader.Load(registry, manifest);
-        registry.ValidateOwnerReferences(manifest.Id, standalonePackage: true);
+        // A dependency can have an ID nested under this package's namespace.
+        registry.ValidateOwnerReferences(manifest.Id, id =>
+            !id.StartsWith(manifest.Id + ".", StringComparison.Ordinal) ||
+            manifest.Dependencies.Any(dep => dep.Length > manifest.Id.Length &&
+                id.StartsWith(dep + ".", StringComparison.Ordinal)));
 
         // Many assets can point at one large file. Verify every declaration, hash identical inputs once.
         var checkedBundles = new HashSet<(string Path, string? Sha256, string? Unity)>();

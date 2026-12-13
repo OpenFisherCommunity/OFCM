@@ -69,6 +69,10 @@ var tests = new (string Name, Action Run)[]
     ("ofcm rpc client exposes rate limit metadata", OfcmRpcClientExposesRateLimitMetadata),
     ("ofcm rpc client dispatches filtered sse events", OfcmRpcClientDispatchesFilteredSseEvents),
     ("ofcm ui presentation parses server payloads", OfcmUiPresentationParsesServerPayloads),
+    ("bundle identities reject conflicting owners and their dependents", BundleIdentityConflicts),
+    ("identical bundle declarations can share bytes", BundleIdentityReuse),
+    ("item and map references fail before activation", MissingContentReferences),
+    ("resource references respect provider load order", ResourceProviderOrder),
     ("asset dependencies enter content manifest", AssetDependenciesEnterContentManifest),
     ("missing asset dependency is rejected", MissingAssetDependencyIsRejected),
     ("asset dependency cycle is rejected", AssetDependencyCycleIsRejected),
@@ -350,6 +354,95 @@ static void ItemNumericIdsAreAllocatedAndPersisted()
             new Dictionary<string, int>());
         AssertTrue(collision.ByContentId.Values.Distinct().Count() == items.Length);
         AssertTrue(!collision.ByContentId.Values.Contains(16434));
+    });
+}
+
+static void ResourcePackage(string root, string owner, string bytes, string name, string cab,
+    object[]? extra = null, params string[] dependencies)
+{
+    var dir = Directory.CreateDirectory(Path.Combine(root, owner)).FullName;
+    WriteManifest(dir, JsonSerializer.Serialize(new
+    {
+        id = owner, version = "1.0.0", dependencies, contentFiles = new[] { "content.json" }
+    }));
+    var bundle = Path.Combine(dir, "same.bundle");
+    File.WriteAllText(bundle, bytes);
+    var properties = new { sha256 = Sha256Hex(bundle), unityVersion = "2022.3.62f3", bundleName = name, cabNames = cab };
+    object entry = owner == "author.map"
+        ? new { id = owner + ".world", kind = "map", mapKey = "lake", sceneName = "lake",
+            assetBundleFile = "same.bundle", sceneAssetPath = "Assets/Lake.unity", properties }
+        : new { id = owner + ".model", kind = "asset", bundleFile = "same.bundle", assetPath = "assets/root", properties };
+    var content = new[] { entry }.Concat(extra ?? Array.Empty<object>());
+    File.WriteAllText(Path.Combine(dir, "content.json"), JsonSerializer.Serialize(new { content }));
+}
+
+static void BundleIdentityConflicts()
+{
+    foreach (var byName in new[] { true, false })
+    WithTempRoot(root =>
+    {
+        ResourcePackage(root, "author.a", "a", "same", "CAB-1,CAB-2");
+        ResourcePackage(root, "author.map", "b", byName ? "SAME" : "unique", byName ? "CAB-3" : "cab-2");
+        ResourcePackage(root, "author.child", "c", "child", "CAB-4", null, "author.a");
+        ResourcePackage(root, "author.safe", "s", "safe", "CAB-5");
+        using var host = new OfcmHost(new OfcmHostOptions(root));
+        var result = host.Load();
+        AssertSequence(new[] { "author.safe" }, result.LoadOrder);
+        AssertEqual(2, result.Issues.Count(i => i.Stage == "content-conflict" &&
+            i.Message.Contains(byName ? "Bundle name" : "CAB") && i.Message.Contains("author.map.world")));
+        AssertEqual(1, result.Issues.Count(i => i.Stage == "dependency"));
+    });
+}
+
+static void BundleIdentityReuse()
+{
+    WithTempRoot(root =>
+    {
+        ResourcePackage(root, "author.a", "shared", "shared", "CAB-1");
+        ResourcePackage(root, "author.b", "shared", "shared", "CAB-1");
+        ResourcePackage(root, "author.c", "other", "different", "CAB-2");
+        using var host = new OfcmHost(new OfcmHostOptions(root));
+        AssertEqual(0, host.Load().Issues.Count);
+        AssertEqual(3, host.Content.Assets.Count);
+    });
+}
+
+static void MissingContentReferences()
+{
+    WithTempRoot(root =>
+    {
+        ResourcePackage(root, "author.a", "a", "a", "CAB-a", new object[] {
+            new { id = "author.a.rod", kind = "item", systemId = "@rod", categoryId = 2,
+                assetIds = new[] { "absent.model" } } });
+        ResourcePackage(root, "author.b", "b", "b", "CAB-b", new object[] {
+            new { id = "author.b.map", kind = "map", mapKey = "a", sceneName = "a", thumbnailAssetId = "author.b.icon" } });
+        ResourcePackage(root, "author.c", "c", "c", "CAB-c", new object[] {
+            new { id = "author.c.map", kind = "map", mapKey = "b", sceneName = "b", dependencies = new[] { "author.c.d" } } });
+        var mods = ModDiscovery.Discover(root).Manifests;
+        AssertEqual(2, DeclaredContentValidator.Validate(mods.Single(m => m.Id == "author.a"), null));
+        using var host = new OfcmHost(new OfcmHostOptions(root));
+        var result = host.Load();
+        AssertEqual(0, result.LoadedMods.Count);
+        foreach (var field in new[] { "assetIds", "thumbnailAssetId", "dependencies" })
+            AssertTrue(result.Issues.Any(i => i.Stage == "content" && i.Message.Contains(field)));
+    });
+}
+
+static void ResourceProviderOrder()
+{
+    WithTempRoot(root =>
+    {
+        ResourcePackage(root, "author.a.lib", "a", "a", "CAB-a");
+        ResourcePackage(root, "author.a", "b", "b", "CAB-b", new object[] {
+            new { id = "author.a.rod", kind = "item", systemId = "@rod", categoryId = 2,
+                assetIds = new[] { "author.a.lib.model" } },
+            new { id = "author.a.map", kind = "map", mapKey = "a", sceneName = "a",
+                thumbnailAssetId = "author.a.model", dependencies = new[] { "author.a.lib.model" } }
+        }, "author.a.lib");
+        var consumer = ModDiscovery.Discover(root).Manifests.Single(m => m.Id == "author.a");
+        AssertEqual(3, DeclaredContentValidator.Validate(consumer, null));
+        using var host = new OfcmHost(new OfcmHostOptions(root));
+        AssertSequence(new[] { "author.a.lib", "author.a" }, host.Load().LoadOrder);
     });
 }
 

@@ -154,6 +154,7 @@ internal sealed class ContentRegistry : IContentCatalog
 
         if (!string.IsNullOrWhiteSpace(map.AssetBundleFile))
         {
+            ValidateRelativeAssetPath(map.AssetBundleFile, "assetBundleFile");
             ValidateBundleMetadata("map", map.BundleMetadata);
         }
 
@@ -267,14 +268,45 @@ internal sealed class ContentRegistry : IContentCatalog
         return false;
     }
 
-    public void ValidateOwnerReferences(string ownerModId, bool standalonePackage = false)
+    internal IEnumerable<PlannedBundle> Bundles()
     {
-        // Static inspection cannot resolve assets supplied by other packages.
-        bool Missing(string id) => !_assets.ContainsKey(id) &&
-            (!standalonePackage || id.StartsWith(ownerModId + ".", StringComparison.Ordinal));
+        foreach (var entry in _assets.Values)
+        {
+            var a = entry.Definition;
+            yield return PlannedBundle.From(entry.OwnerModId, a.Id, a.BundleFile, a.BundleMetadata, a.Properties);
+        }
+        foreach (var entry in _maps.Values)
+        {
+            var m = entry.Definition;
+            if (!string.IsNullOrWhiteSpace(m.AssetBundleFile))
+                yield return PlannedBundle.From(entry.OwnerModId, m.Id, m.AssetBundleFile, m.BundleMetadata, m.Properties);
+        }
+    }
+
+    public void ValidateOwnerReferences(string ownerModId, Func<string, bool>? externalAsset = null)
+    {
+        bool Missing(string id) => !_assets.ContainsKey(id) && externalAsset?.Invoke(id) != true;
+        void Require(string source, string field, string id)
+        {
+            if (Missing(id))
+                throw new InvalidDataException($"OFCM asset missing: '{source}' {field} requires '{id}'.");
+        }
 
         lock (_gate)
         {
+            foreach (var conflict in PlannedBundle.Conflicts(Bundles()))
+                throw new InvalidDataException(conflict.Message);
+            foreach (var entry in _items.Values.Where(e => e.OwnerModId == ownerModId))
+                foreach (var id in entry.Definition.AssetIds)
+                    Require(entry.Definition.Id, "assetIds", id);
+            foreach (var entry in _maps.Values.Where(e => e.OwnerModId == ownerModId))
+            {
+                var map = entry.Definition;
+                if (!string.IsNullOrWhiteSpace(map.ThumbnailAssetId))
+                    Require(map.Id, "thumbnailAssetId", map.ThumbnailAssetId);
+                foreach (var id in map.Dependencies)
+                    Require(map.Id, "dependencies", id);
+            }
             var ownedAssets = _assets.Values
                 .Where(entry => string.Equals(entry.OwnerModId, ownerModId, StringComparison.Ordinal))
                 .Select(entry => entry.Definition)
