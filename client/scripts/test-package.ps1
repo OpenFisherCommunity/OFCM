@@ -58,3 +58,6 @@ try {
         Remove-Item -LiteralPath $temp -Recurse -Force
     }
 }
+# The last assertion may deliberately expect a nonzero native exit code.
+# Only reach this point when every assertion and cleanup succeeded.
+exit 0
