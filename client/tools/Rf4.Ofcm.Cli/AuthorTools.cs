@@ -83,17 +83,11 @@ internal static class AuthorTools
         {
             File.Delete(temporary);
         }
-        if (zipBytes > (256L << 20))
+        if (zipBytes > ModArchive.MaxZipBytes)
             package.Warnings.Add("ZIP exceeds the server Web Manager limit of 256 MiB. Use directory deployment.");
         if (json)
         {
-            Console.WriteLine(JsonSerializer.Serialize(new
-            {
-                schema = 1, ok = true, id = package.Mod.Id, version = package.Mod.Version,
-                apiVersion = package.Mod.ApiVersion, gameVersion = package.Mod.GameVersion,
-                fileCount = package.Files.Count, unpackedBytes = package.Bytes, output, zipBytes, sha256,
-                digests = package.Digests, warnings = package.Warnings
-            }));
+            WriteReport(package, zipBytes, sha256, output);
             return 0;
         }
         foreach (var warning in package.Warnings) Console.Error.WriteLine($"Warning: {warning}");
@@ -132,31 +126,77 @@ internal static class AuthorTools
     private sealed record Package(ModManifest Mod, HashSet<string> Files, long Bytes, int DeclaredContent,
         Dictionary<string, string> Digests, List<string> Warnings);
 
+    private static void WriteReport(Package package, long? zipBytes, string? sha256, string? output = null)
+    {
+        var mod = package.Mod;
+        Console.WriteLine(JsonSerializer.Serialize(new
+        {
+            schema = 1, ok = true, id = mod.Id, version = mod.Version, apiVersion = mod.ApiVersion,
+            gameVersion = mod.GameVersion, dependencies = mod.Dependencies, loadAfter = mod.LoadAfter,
+            clientRuntime = mod.Client is { Enabled: true } ? mod.Runtime : null,
+            serverRuntime = mod.Server is { Enabled: true } ? mod.Server.Runtime : null,
+            fileCount = package.Files.Count, unpackedBytes = package.Bytes, output, zipBytes, sha256,
+            declaredClientContent = package.DeclaredContent, requiresNativePreparation = mod.Native != null,
+            digests = package.Digests, warnings = package.Warnings
+        }));
+    }
+
     private static int Check(string[] args)
     {
-        if (args.Length is not (2 or 3) || args[1] == "--json" || (args.Length == 3 && args[2] != "--json"))
+        static int Usage()
         {
-            Console.Error.WriteLine("Usage: check <staged-mod-directory> [--json]");
+            Console.Error.WriteLine("Usage: check <staged-mod-directory|mod.zip> [--sha256 <zip-hash>] [--json]");
             return 2;
         }
-        var json = args.Length == 3;
+        if (args.Length < 2 || args[1].StartsWith("--")) return Usage();
+        var json = false;
+        string? expected = null;
+        for (var i = 2; i < args.Length; i++)
+        {
+            if (args[i] == "--json" && !json) json = true;
+            else if (args[i] == "--sha256" && expected == null && i + 1 < args.Length)
+            {
+                expected = args[++i];
+                if (expected.Length != 64 || !expected.All(char.IsAsciiHexDigit)) return Usage();
+            }
+            else return Usage();
+        }
+
         try
         {
-            var package = Inspect(Path.GetFullPath(args[1]));
+            var input = Path.GetFullPath(args[1]);
+            Package package;
+            long? zipBytes = null;
+            string? sha256 = null;
+            if (Directory.Exists(input))
+            {
+                if (expected != null) return Usage();
+                package = Inspect(input);
+            }
+            else
+            {
+                if (!Path.GetExtension(input).Equals(".zip", StringComparison.OrdinalIgnoreCase))
+                    throw new ArgumentException("Expected a staged Mod directory or a .zip file.");
+                var stage = Directory.CreateTempSubdirectory("ofcm-check-");
+                try
+                {
+                    (zipBytes, sha256) = ModArchive.Extract(input, stage.FullName, expected);
+                    package = Inspect(stage.FullName);
+                }
+                finally
+                {
+                    stage.Delete(recursive: true);
+                }
+            }
             var mod = package.Mod;
             if (json)
             {
-                Console.WriteLine(JsonSerializer.Serialize(new
-                {
-                    schema = 1, ok = true, id = mod.Id, version = mod.Version, apiVersion = mod.ApiVersion,
-                    gameVersion = mod.GameVersion, fileCount = package.Files.Count, unpackedBytes = package.Bytes,
-                    declaredClientContent = package.DeclaredContent, requiresNativePreparation = mod.Native != null,
-                    digests = package.Digests, warnings = package.Warnings
-                }));
+                WriteReport(package, zipBytes, sha256);
             }
             else
             {
                 Console.WriteLine($"OK {mod.Id} {mod.Version}: {package.Files.Count} files, {package.Bytes} bytes");
+                if (sha256 != null) Console.WriteLine($"ZIP SHA-256: {sha256}");
                 foreach (var pair in package.Digests) Console.WriteLine($"{pair.Key}: {pair.Value}");
                 foreach (var warning in package.Warnings) Console.Error.WriteLine($"Warning: {warning}");
             }
@@ -214,7 +254,7 @@ internal static class AuthorTools
         }
 
         var warnings = new List<string>();
-        if (files.Count > 8192 || bytes > (512L << 20))
+        if (files.Count > ModArchive.MaxEntries || bytes > ModArchive.MaxUnpackedBytes)
             warnings.Add("Exceeds the server Web Manager limit (8192 files, 512 MiB unpacked). Use directory deployment.");
         if (mod.Native?.Files.Any(file => file.Mode == "qdp") == true)
             warnings.Add("QDP output must be verified against the matching game baseline before launch.");

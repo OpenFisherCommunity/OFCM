@@ -59,7 +59,8 @@ if ($LASTEXITCODE) { throw '构建或检查失败' }
 
 | 命令 | 输入和作用 |
 |---|---|
-| `check <directory> [--json]` | 单个已整理的 Mod 成品目录。只读检查，不加载 Mod DLL，不启动 sidecar，不要求其他 Mod 已安装 |
+| `check <directory> [--json]` | 只读检查单个 Mod 成品目录，不加载 Mod DLL，不启动 sidecar，不要求其他 Mod 已安装 |
+| `check <mod.zip> [--sha256 <hash>] [--json]` | 对最终 ZIP 复验，按需比对已知 SHA-256，再按目录规则检查内容 |
 | `build <project> <output.zip> [--json]` | 编译可信托管项目并对本次输出执行 pack |
 | `pack <directory> <output.zip> [--json]` | 自动执行与 check 相同的检查。成功后将目录内文件按相对路径写入新的外部 ZIP，根目录直接包含 mod.json |
 | `list`、`validate` | 接受 Mods 父目录，检查清单和启用集合的依赖。在实际组合中使用 |
@@ -69,7 +70,13 @@ if ($LASTEXITCODE) { throw '构建或检查失败' }
 
 - 客户端检查使用宿主的声明式内容注册规则，校验包内资产依赖、AssetBundle SHA-256、目标 Unity 版本和 copy 补丁的目标摘要。Unity 版本检查对 RF4 4.0.25034 和 `*` 使用 2022.3.62f3。QDP 还需在匹配基线上验证。
 - 服务端检查使用 SDK 自带的 `bin/internal/check-server.exe`，复用 Overlay 的内容解析和配置资源校验。声明 `server.configWireDirectory` 时，索引、9 个文件的长度、SHA-1 和版本表必须匹配。声明共享契约时，两端算出的哈希必须一致。
-- 单包检查不验证动态注册的内容、跨包资产是否齐全、代码能否运行或签名是否受信任。联调时还要检查实际启用组合与服务端协商。Web Manager 限制为 8192 个条目、解压后 512 MiB、ZIP 256 MiB，超限时工具发出警告。
+- 单包检查不验证动态注册的内容、跨包资产是否齐全、代码能否运行或签名是否受信任。联调时还要检查实际启用组合与服务端协商。
+
+### 复验最终 ZIP
+
+发布前运行 `& $dev check .\Demo.zip`。交付后可用发布者提供的 64 位十六进制 SHA-256 比对收到的文件。摘要可以核对文件是否一致，不能证明发布者身份。
+
+ZIP 根目录必须直接包含 `mod.json`。检查器拒绝重复路径、链接和目录层级错误，按文件校验解压长度与 CRC，在独立临时目录里复用内容、清单和双端契约检查，完成后清理，不修改输入包。ZIP 复验采用 Web Manager 的上限，最多 8192 个条目、解压后 512 MiB、ZIP 256 MiB。超限时请使用 `check <directory>` 检查目录并安排目录部署。目录检查和打包仍会对超限发出警告。
 
 ### CI 读取结果
 
@@ -78,9 +85,13 @@ if ($LASTEXITCODE) { throw '构建或检查失败' }
 ```powershell
 $result = & $dev build .\Demo .\Demo-ci.zip --json | ConvertFrom-Json
 if ($LASTEXITCODE -or !$result.ok) { throw "构建失败 $($result.error)" }
-$result | Select-Object id, version, output, sha256
+$verified = & $dev check $result.output --sha256 $result.sha256 --json | ConvertFrom-Json
+if ($LASTEXITCODE -or !$verified.ok) { throw "成品复验失败 $($verified.error)" }
+$verified | Select-Object id, version, clientRuntime, serverRuntime, dependencies, sha256
 ```
 
-`check --json` 的标准输出是一个 JSON 对象。成功时返回 `schema=1`、`ok=true`、Mod 和版本信息、`fileCount`、`unpackedBytes`、`declaredClientContent`、`requiresNativePreparation`、`digests`、`warnings`。摘要按声明提供 `contractHash`、`serverHash` 和 `configWireFingerprint`。失败时返回 `schema=1`、`ok=false` 和 `error`。检查通过、检查失败、用法错误的退出码依次是 0、1、2。用法错误输出帮助文本。
+`check --json` 的标准输出是一个 JSON 对象。成功时返回 `schema=1`、`ok=true`、Mod 和版本信息、`fileCount`、`unpackedBytes`、`declaredClientContent`、`requiresNativePreparation`、`digests`、`warnings`。摘要按声明提供 `contractHash`、`serverHash` 和 `configWireFingerprint`。检查 ZIP 时还会给出 `zipBytes` 和 `sha256`。失败时返回 `schema=1`、`ok=false` 和 `error`。检查通过、检查失败、用法错误的退出码依次是 0、1、2。用法错误输出帮助文本。
+
+三个命令都报告 `dependencies` 和 `loadAfter` 的清单声明，组合加载顺序由 `validate` 计算。`clientRuntime`、`serverRuntime` 表示对应端的运行方式，未启用时为 null。`none` 表示无代码入口，该端仍可能声明内容。
 
 签名使用 `bin/ofcm-sign.exe` 的 keygen、sign、verify。签名前确认成品不再变化，密钥另存。参数见 [签名](SIGNING.md)。可选的 Bundle 工具位于 SDK 根目录的 `tools/bundle`，用自己的 Python 虚拟环境安装同目录下 requirements.txt 后运行 `ofcm_bundle.py --help`。

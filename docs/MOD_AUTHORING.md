@@ -1,6 +1,6 @@
 # Mod 开发
 
-先看 [SDK 快速开始](SDK.md)。纯内容项目可用 `new <id> <directory> --template declarative`，托管项目可用默认模板。发布前对成品目录执行 `check`。
+先看 [SDK 快速开始](SDK.md)。纯内容项目可用 `new <id> <directory> --template declarative`，托管项目可用默认模板。发布前对成品目录执行 `check`，打包后使用 `check <mod.zip> --sha256 <hash>` 复验。
 
 ## 选择运行方式
 
