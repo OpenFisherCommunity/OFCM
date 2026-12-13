@@ -17,6 +17,10 @@ function Set-Fixture([string]$Path, [string]$Text) {
     [IO.File]::WriteAllText($dest, $Text)
 }
 try {
+    $usage = & $playerPath --help
+    if ($LASTEXITCODE -or ($usage -match '^\s*(new|build|check|pack|manifest|run)\b')) { throw 'Author command in player help' }
+    & $playerPath build $root "$root.zip" 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 2 -or (Test-Path "$root.zip")) { throw 'Player accepted author build' }
     if ((Read-Report 2 @('--unknown')).issues.code -notcontains 'usage') { throw 'Invalid arguments' }
     if ((Read-Report 1).issues.code -notcontains 'game.directory') { throw 'Missing directory' }
     $null = [IO.Directory]::CreateDirectory("$root/Mods/OFCM")

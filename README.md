@@ -50,7 +50,7 @@ scripts/                仓库级验证脚本
 | 我想做什么 | 当前入口 | 日常操作范围 |
 |---|---|---|
 | 在客户端加载 Mod | [安装与运行](docs/INSTALL.md) | 将成品解压到 `Mods/OFCM/<id>/`，确保该目录直接包含 `mod.json`。按需应用启动前补丁，查看 `BepInEx/LogOutput.log` |
-| 制作 Mod | [SDK 快速开始](docs/SDK.md) · [Mod 开发](docs/MOD_AUTHORING.md) · [清单](docs/MOD_MANIFEST.md) · [示例](client/samples/README.md) | 在自己的仓库维护 `mod.json`、内容和入口代码。托管 Mod 引用 `Rf4.Ofcm.Api` |
+| 制作 Mod | [SDK 快速开始](docs/SDK.md) · [Mod 开发](docs/MOD_AUTHORING.md) · [清单](docs/MOD_MANIFEST.md) · [示例](client/samples/README.md) | 解压 Sdk，使用 `bin/ofcm-dev.exe new` 创建项目。托管项目用 `build` 生成 ZIP，纯内容目录用 `check` 和 `pack` |
 | 管理模拟器上的 Mod | [服务端部署](docs/INSTALL.md#服务端) · [Web Manager](docs/MOD_MANAGER.md) | 使用已集成 OFCM 的服务端、`gateway.ofcm` 和本机管理页 |
 | 构建或维护 OFCM | [构建](docs/BUILD.md) · [服务端 Overlay](docs/SERVER_OVERLAY.md) | 宿主、工具、上游集成和发布脚本 |
 

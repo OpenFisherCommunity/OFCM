@@ -21,7 +21,7 @@ static int CliMain(string[] args)
 
     var command = args[0];
 #if !PLAYER
-    if (command is "pack" or "new" or "check")
+    if (command is "pack" or "new" or "check" or "build")
     {
         return AuthorTools.Execute(args);
     }
@@ -438,7 +438,8 @@ static void PrintUsage()
 #if !PLAYER
     Console.WriteLine("  new <mod-id> <empty-directory> [--template managed|declarative]");
     Console.WriteLine("  check <staged-mod-directory> [--json]");
-    Console.WriteLine("  pack <staged-mod-directory> <output.zip>");
+    Console.WriteLine("  build <project-directory|project.csproj> <output.zip> [--json] (trusted projects only)");
+    Console.WriteLine("  pack <staged-mod-directory> <output.zip> [--json]");
     Console.WriteLine("  manifest | run <mods-dir> (executes trusted mod code)");
 #endif
 }

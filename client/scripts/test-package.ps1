@@ -10,6 +10,15 @@ function Invoke-PackageTest([string]$Program, [string[]]$Arguments, [int]$Expect
     & $Program @Arguments
     if ($LASTEXITCODE -ne $Expected) { throw "$Program $Arguments returned $LASTEXITCODE (expected $Expected)" }
 }
+function Test-ZipReport([string]$Dev, [string]$Action, [string]$Source, [string]$OutputPath, [string]$Id) {
+    $raw = @(Invoke-PackageTest $Dev @($Action,$Source,$OutputPath,'--json'))
+    if ($raw.Count -ne 1) { throw "Unexpected stdout from $Action" }
+    $result = $raw[0] | ConvertFrom-Json
+    if (!$result.ok -or $result.schema -ne 1 -or $result.id -ne $Id -or $result.output -ne $OutputPath -or
+        $result.zipBytes -ne (Get-Item -LiteralPath $OutputPath).Length -or
+        $result.sha256 -ne (Get-FileHash -LiteralPath $OutputPath).Hash) { throw "Invalid $Action report" }
+    return $result
+}
 function Test-AuthorChecks([string]$Dev, [string]$Work) {
     $mod = New-Item -Path "$Work\author test" -ItemType Directory
     # Intentionally invalid DLL bytes. Static checks must never load the entry.
@@ -36,6 +45,14 @@ function Test-AuthorChecks([string]$Dev, [string]$Work) {
         throw 'Incomplete static package report'
     }
     Invoke-PackageTest $Dev @('pack',"$mod","$Work\valid-dual.zip")
+    $tools = New-Item -Path "$mod\tools" -ItemType Directory
+    foreach ($name in 'ofcm.exe','ofcm-dev.dll','ofcm-sign.exe','check-server.exe') {
+        $tool = Join-Path $tools $name
+        Set-Content -LiteralPath $tool -Value 'fixture'
+        $bad = Invoke-PackageTest $Dev @('pack',"$mod","$Work\with-tool.zip",'--json') 1 | ConvertFrom-Json
+        if ($bad.ok -or !$bad.error.Contains($name) -or (Test-Path "$Work\with-tool.zip")) { throw "Published $name" }
+        Remove-Item -LiteralPath $tool
+    }
     $asset.dependencies = @('example.demo.missing')
     @{content=@($asset)} | ConvertTo-Json -Depth 6 | Set-Content "$mod\client.json"
     $bad = Invoke-PackageTest $Dev @('check',"$mod",'--json') 1 | ConvertFrom-Json
@@ -74,6 +91,11 @@ try {
     }
     if ($info.target -eq 'Sdk') {
         if ($info.framework -or ($info.files.component -cne 'sdk')) { throw 'Unexpected SDK component' }
+        if ($info.files.path -match '^(BepInEx|Mods|tools/ofcm)/|^bin/(ofcm|Rf4\.Ofcm\.Cli)\.(exe|dll)$') {
+            throw 'Player files in SDK'
+        }
+        $references = @($info.files.path -match '^ref/.*\.dll$')
+        if ($references.Count -ne 1 -or $references[0] -cne 'ref/net6.0/Rf4.Ofcm.Api.dll') { throw 'Unexpected SDK references' }
     } else {
         $fw = $info.framework
         if ($fw.schema -ne 1 -or !$fw.bepInExVersion -or !$fw.unityVersion -or
@@ -104,21 +126,45 @@ try {
         $report = Invoke-PackageTest $dev @('check',$content,'--json') | ConvertFrom-Json
         if (!$report.ok -or $report.id -ne 'example.shared' -or $report.declaredClientContent -ne 1 -or
             !$report.digests.contractHash -or !$report.digests.serverHash) { throw 'Invalid declarative template' }
-        Invoke-PackageTest $dev @('pack',$content,"$temp\shared.zip")
+        $packed = Test-ZipReport $dev pack $content "$temp\shared.zip" 'example.shared'
+        if ($packed.digests.contractHash -ne $report.digests.contractHash) { throw 'Pack lost contract digest' }
         Invoke-PackageTest $dev @('run',"$temp\declarative")
         $project = "$temp\demo"
         $out = "$project\bin\Release\net6.0"
         Invoke-PackageTest $dev @('new','example.demo',$project)
+        $null = [IO.Directory]::CreateDirectory($out)
+        Set-Content "$out\stale.txt" 'not a project input'
+        $zip = "$temp\demo.zip"
+        $built = Test-ZipReport $dev build $project $zip 'example.demo'
+        $duplicate = Invoke-PackageTest $dev @('build',$project,$zip,'--json') 1 | ConvertFrom-Json
+        if ($duplicate.ok -or !$duplicate.error -or (Get-FileHash $zip).Hash -ne $built.sha256) { throw 'Overwrote existing ZIP' }
+        $dest = "$temp\mods\example.demo"
+        [IO.Compression.ZipFile]::ExtractToDirectory($zip,$dest)
+        $checked = Invoke-PackageTest $dev @('check',$dest,'--json') | ConvertFrom-Json
+        if (!$checked.ok -or $checked.fileCount -ne $built.fileCount -or (Test-Path "$dest\stale.txt") -or
+            !(Test-Path "$dest\Starter.dll")) { throw 'Incorrect managed ZIP contents' }
         Invoke-PackageTest $dotnet @('build',"$project\Starter.csproj",'-c','Release',"-p:OfcmSdkRoot=$root")
-        Invoke-PackageTest $dev @('pack',$out,"$temp\demo.zip")
-        [IO.Compression.ZipFile]::ExtractToDirectory("$temp\demo.zip","$temp\mods\example.demo")
+        Invoke-PackageTest $dev @('pack',$out,"$temp\manual.zip")
         Invoke-PackageTest $dev @('validate',"$temp\mods")
         Invoke-PackageTest $dev @('run',"$temp\mods")
         Copy-Item "$root\ref\net6.0\Rf4.Ofcm.Api.dll" $out
         Invoke-PackageTest $dev @('pack',$out,"$temp\invalid.zip") 1
         if (Test-Path "$temp\invalid.zip") { throw 'Invalid package was published' }
+        $badZip = "$temp\failed.zip"
+        Set-Content "$project\second.csproj" '<Project />'
+        $bad = Invoke-PackageTest $dev @('build',$project,$badZip,'--json') 1 | ConvertFrom-Json
+        if ($bad.ok -or $bad.error -notmatch 'one .csproj') { throw 'Ambiguous project accepted' }
+        $proj = "$project\Starter.csproj"
+        (Get-Content $proj -Raw).Replace('<Private>false', '<Private>true') | Set-Content $proj
+        $bad = Invoke-PackageTest $dev @('build',$proj,$badZip,'--json') 1 | ConvertFrom-Json
+        if ($bad.ok -or $bad.error -notmatch 'Rf4.Ofcm.Api.dll' -or (Test-Path $badZip)) { throw 'Host assembly published' }
+        Set-Content "$project\Starter.cs" '#error expected compiler failure'
+        $bad = Invoke-PackageTest $dev @('build',$proj,$badZip,'--json') 1 | ConvertFrom-Json
+        if ($bad.ok -or $bad.error -notmatch 'dotnet build failed' -or (Test-Path $badZip)) { throw 'Failed build published' }
     } elseif ($info.target -eq 'Client') {
-        if ($info.files.path -match '^(sdk|templates|bin|Mods|BepInEx/interop|rf4_x64_Data)/') { throw 'Unexpected player package entries' }
+        if ($info.files.path -match '^(sdk|templates|samples|ref|bin|Mods|BepInEx/interop|rf4_x64_Data)/|/(ofcm-dev|ofcm-sign|check-server)\.(exe|dll)$') {
+            throw 'Unexpected player package entries'
+        }
         foreach ($name in 'Api','Core','BepInEx') {
             if (!(Test-Path "$root\BepInEx\plugins\OFCM\Rf4.Ofcm.$name.dll")) { throw "Missing host assembly: $name" }
         }
