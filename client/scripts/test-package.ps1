@@ -77,6 +77,7 @@ try {
     } else {
         $fw = $info.framework
         if ($fw.schema -ne 1 -or !$fw.bepInExVersion -or !$fw.unityVersion -or
+            ($fw.requiredInterop -join ',') -cne 'UnityEngine.CoreModule.dll,Assembly-CSharp.dll,Il2Cppmscorlib.dll' -or
             $fw.interop -cnotin 'local','bundled') { throw 'Invalid framework contract' }
         foreach ($path in 'winhttp.dll','doorstop_config.ini','dotnet/coreclr.dll','BepInEx/core/BepInEx.Unity.IL2CPP.dll',
             'BepInEx/plugins/OFCM/Rf4.Ofcm.Api.dll','BepInEx/plugins/OFCM/Rf4.Ofcm.Core.dll','BepInEx/plugins/OFCM/Rf4.Ofcm.BepInEx.dll') {
@@ -85,8 +86,10 @@ try {
         if ($inventory['tools/ofcm/ofcm.exe'] -cne 'playerTools' -or
             $inventory['BepInEx/config/community.ofcm.loader.cfg'] -cne 'configuration') { throw 'Invalid player components' }
         if ($fw.interop -eq 'bundled') {
-            if ($info.target -ne 'Staging' -or $inventory['BepInEx/interop/UnityEngine.CoreModule.dll'] -cne 'interop' -or
-                $inventory['BepInEx/interop/Assembly-CSharp.dll'] -cne 'interop') { throw 'Incomplete interop' }
+            if ($info.target -ne 'Staging') { throw 'Only Staging may bundle interop' }
+            foreach ($dll in $fw.requiredInterop) {
+                if ($inventory["BepInEx/interop/$dll"] -cne 'interop') { throw "Incomplete interop: $dll" }
+            }
         } elseif ($info.files.component -contains 'interop' -or $info.files.path -match '^BepInEx/(interop|unity-libs)/') {
             throw 'Local interop unexpectedly included'
         }
@@ -120,6 +123,7 @@ try {
             if (!(Test-Path "$root\BepInEx\plugins\OFCM\Rf4.Ofcm.$name.dll")) { throw "Missing host assembly: $name" }
         }
         $player = "$root\tools\ofcm\ofcm.exe"
+        & "$PSScriptRoot\test-doctor.ps1" $player
         $env:RF4_OFCM_PRIVATE_SERVER_ONLY = '0'
         Invoke-PackageTest $player @('prepare') 1
         $env:RF4_OFCM_PRIVATE_SERVER_ONLY = '1'

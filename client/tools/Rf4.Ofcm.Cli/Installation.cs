@@ -4,17 +4,11 @@ using Rf4.Ofcm.Core;
 
 internal static class Installation
 {
-    public static int Execute(string[] args, Func<string[], int> native, Func<string, string, int> validate)
+    internal const string ConfigPath = "BepInEx/config/community.ofcm.loader.cfg";
+    internal static (string Version, OfcmSafetyDecision Policy) ReadConfig(string root)
     {
-        var root = args.Length switch
-        {
-            1 => Path.Combine(AppContext.BaseDirectory, "..", ".."),
-            3 when args[1] == "--game-dir" => args[2],
-            _ => throw new ArgumentException("Expected [--game-dir <game-dir>].")
-        };
-        root = Path.GetFullPath(root);
-        var config = Path.Combine(root, "BepInEx", "config", "community.ofcm.loader.cfg");
-        var version = "4.0.25034";
+        var config = Path.Combine(root, ConfigPath);
+        var version = RuntimeDoctor.GameVersion;
         var directory = @"Mods\OFCM";
         var enabled = false;
         var general = false;
@@ -33,6 +27,19 @@ internal static class Installation
         }
         var policy = OfcmSafetyPolicy.Evaluate(enabled,
             Environment.GetEnvironmentVariable(OfcmSafetyPolicy.PrivateServerAcknowledgementVariable), root, directory);
+        return (version, policy);
+    }
+
+    public static int Execute(string[] args, Func<string[], int> native)
+    {
+        if (args[0] == "doctor") return RuntimeDoctor.Execute(args);
+        var root = args.Length switch
+        {
+            1 => DefaultRoot,
+            3 when args[1] == "--game-dir" => Path.GetFullPath(args[2]),
+            _ => throw new ArgumentException("Expected [--game-dir <game-dir>].")
+        };
+        var (version, policy) = ReadConfig(root);
         if (!policy.Allowed) throw new InvalidOperationException(policy.Message);
         var mods = policy.ModsDirectory!;
         Console.WriteLine($"Game: {root} ({version})\nMods: {mods}");
@@ -40,27 +47,10 @@ internal static class Installation
         {
             throw new DirectoryNotFoundException($"Missing ModsDirectory: {mods}. Check the configuration first.");
         }
-        if (args[0] == "prepare")
-        {
-            return native(["native", "prepare", mods, "--game-dir", root, "--game-version", version]);
-        }
-
-        var missing = false;
-        foreach (var file in new[]
-        {
-            "rf4_x64.exe", "winhttp.dll", "doorstop_config.ini", "BepInEx/core/BepInEx.Unity.IL2CPP.dll",
-            "BepInEx/interop/UnityEngine.CoreModule.dll", "BepInEx/interop/Assembly-CSharp.dll",
-            "BepInEx/interop/Il2Cppmscorlib.dll", "BepInEx/plugins/OFCM/Rf4.Ofcm.Api.dll",
-            "BepInEx/plugins/OFCM/Rf4.Ofcm.Core.dll", "BepInEx/plugins/OFCM/Rf4.Ofcm.BepInEx.dll",
-            "tools/ofcm/scene/python.exe", "tools/ofcm/scene/ofcm_native_scene.py"
-        })
-        {
-            if (File.Exists(Path.Combine(root, file))) continue;
-            Console.Error.WriteLine($"Missing: {file}");
-            missing = true;
-        }
-        return validate(mods, version) == 0 && !missing ? 0 : 1;
+        return native(["native", "prepare", mods, "--game-dir", root, "--game-version", version]);
     }
+
+    internal static string DefaultRoot => Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", ".."));
 
     public static FileStream? Lock(string root, string action)
     {

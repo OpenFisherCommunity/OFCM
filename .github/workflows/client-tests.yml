@@ -34,6 +34,9 @@ jobs:
           .\scripts\test-package.ps1 ..\artifacts\sdk-smoke.zip
       - name: Compile the player entry without game dependencies
         run: dotnet build .\tools\Rf4.Ofcm.Cli -c Release -p:Distribution=Player
+      - name: Exercise read-only player diagnostics
+        shell: pwsh
+        run: .\scripts\test-doctor.ps1 .\tools\Rf4.Ofcm.Cli\bin\Release\net10.0\ofcm.exe
   bundle-tool:
     runs-on: ubuntu-latest
     steps:

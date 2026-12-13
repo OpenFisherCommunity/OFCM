@@ -30,6 +30,22 @@ if ($LASTEXITCODE) { throw '准备失败，请按提示处理后重试' }
 
 卸载前先禁用并成功执行 `prepare`，确认后再移走 Mod。自定义目录时把 list、enable、disable 的目录参数一并改为实际位置。不要手动清理 `.ofcm/native`。文件被外部修改或备份缺失时，先核对文件与备份，暂停启动。游戏内加载及协商见 `BepInEx/LogOutput.log`。
 
+### 只读诊断
+
+玩家在安装目录执行 `ofcm doctor` 可查看缺失的文件、配置问题和 Mod 加载顺序。环境管理工具也可从可信的独立 Client 工具目录调用它，检查另一个游戏副本。只在已确认的离线环境中设置上文的私服环境变量。
+
+```powershell
+$report = & $ofcm doctor --game-dir $gameRoot --runtime-only --json | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0) { $report.issues | Format-Table code,path,modId,message }
+```
+
+- `--runtime-only` 只跳过场景处理工具检查，适用于没有安装玩家工具的托管目录。私服开关、游戏文件、框架、interop、配置和 Mod 依赖仍须通过。
+- `--json` 向标准输出写一份 JSON。退出码 0 表示通过，1 表示发现问题，2 表示参数错误。读取 `schema`（当前为 1）、`ok`、`apiVersion`、`supportedGameVersion`、`gameVersion`（配置值）和 `runtimeOnly`。无法读取配置时 `gameVersion` 为 null。
+- `mods` 包含清单数 `manifests`、禁用列表项数 `disabled` 和按加载顺序排列的 `order`（id、version）。未检查时为 null。诊断只解析清单，不执行 Mod 或写入游戏目录。
+- `issues[]` 中按 `code` 处理问题。`interop.missing`、`framework.missing`、`playerTools.missing` 等提供相对路径 `path`。`mods.dependency` 可按 `modId` 定位。配置和私服条件分别使用 `config.*` 和 `policy.acknowledgement`。展示 `message` 前请留意其中可能包含本机路径。
+
+通过检查只说明必需文件存在、配置与声明兼容。游戏二进制版本、文件真实性和实际加载结果仍需另行确认。
+
 ## 客户端配置
 
 `BepInEx/config/community.ofcm.loader.cfg`：

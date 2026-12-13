@@ -1,0 +1,73 @@
+#Requires -Version 7.2
+param([Parameter(Mandatory)][string]$Player)
+$ErrorActionPreference = 'Stop'
+$playerPath = (Resolve-Path -LiteralPath $Player).Path
+$root = Join-Path ([IO.Path]::GetTempPath()) "OFCM 诊断 $([guid]::NewGuid())"
+$ack = $env:RF4_OFCM_PRIVATE_SERVER_ONLY
+function Read-Report([int]$Expected, [string[]]$Options = @()) {
+    $raw = & $playerPath doctor --json --game-dir $root @Options
+    if ($LASTEXITCODE -ne $Expected -or @($raw).Count -ne 1) { throw "Bad doctor output: $raw" }
+    $result = $raw | ConvertFrom-Json
+    if ($result.schema -ne 1 -or $result.ok -ne ($Expected -eq 0)) { throw "Bad report: $raw" }
+    return $result
+}
+function Set-Fixture([string]$Path, [string]$Text) {
+    $dest = Join-Path $root $Path
+    $null = [IO.Directory]::CreateDirectory((Split-Path $dest))
+    [IO.File]::WriteAllText($dest, $Text)
+}
+try {
+    if ((Read-Report 2 @('--unknown')).issues.code -notcontains 'usage') { throw 'Invalid arguments' }
+    if ((Read-Report 1).issues.code -notcontains 'game.directory') { throw 'Missing directory' }
+    $null = [IO.Directory]::CreateDirectory("$root/Mods/OFCM")
+    $empty = Read-Report 1
+    if ($empty.issues.code -notcontains 'config.missing' -or
+        $empty.issues.path -notcontains 'BepInEx/interop/Il2Cppmscorlib.dll') { throw 'Missing files not reported' }
+    foreach ($issue in $empty.issues) {
+        if ($issue.code -notin 'config.missing','playerTools.missing') { Set-Fixture $issue.path 'placeholder' }
+    }
+    $cfg = 'BepInEx/config/community.ofcm.loader.cfg'
+    $config = "[General]" + [Environment]::NewLine + "Enabled=true" + [Environment]::NewLine + "ModsDirectory=Mods/OFCM"
+    Set-Fixture $cfg ($config.Replace('true','invalid'))
+    if ((Read-Report 1).issues.code -notcontains 'config.invalid') { throw 'Invalid configuration' }
+    Set-Fixture $cfg $config
+    $env:RF4_OFCM_PRIVATE_SERVER_ONLY = '0'
+    if ((Read-Report 1 @('--runtime-only')).issues.code -notcontains 'policy.acknowledgement') { throw 'Gate bypassed' }
+    $env:RF4_OFCM_PRIVATE_SERVER_ONLY = '1'
+    if ((Read-Report 1).issues.code -notcontains 'playerTools.missing') { throw 'Full check skipped scene tools' }
+    $ok = Read-Report 0 @('--runtime-only')
+    if (!$ok.runtimeOnly -or $ok.mods.manifests -ne 0 -or $ok.issues.Count -ne 0) { throw 'Invalid runtime report' }
+    Set-Fixture $cfg ($config + [Environment]::NewLine + 'GameVersion=0.0.0')
+    if ((Read-Report 1).issues.code -notcontains 'game.version') { throw 'Wrong game version accepted' }
+    Set-Fixture $cfg $config
+    Set-Fixture 'tools/ofcm/scene/python.exe' 'placeholder'
+    Set-Fixture 'tools/ofcm/scene/ofcm_native_scene.py' 'placeholder'
+    $mod = 'Mods/OFCM/example.test/mod.json'
+    Set-Fixture $mod '{'
+    if ((Read-Report 1).issues.code -notcontains 'mods.manifest') { throw 'Invalid manifest accepted' }
+    $manifest = @{id='example.test'; version='1.0.0'; apiVersion=$ok.apiVersion; dependencies=@('example.missing')
+        client=@{enabled=$true;runtime='managed';entry='Example.dll';entryType='Example.Entry'}}
+    Set-Fixture $mod ($manifest | ConvertTo-Json)
+    Set-Fixture 'Mods/OFCM/example.test/Example.dll' 'not an assembly'
+    $bad = Read-Report 1
+    if ($bad.issues.code -notcontains 'mods.dependency' -or $bad.issues.modId -notcontains 'example.test') {
+        throw "Missing dependency not diagnosed: $($bad.issues.message)"
+    }
+    Set-Fixture 'Mods/OFCM/.ofcm-disabled' 'example.test'
+    if ((Read-Report 0).mods.disabled -ne 1) { throw 'Disabled mod was checked' }
+    Set-Fixture 'Mods/OFCM/.ofcm-disabled' ''
+    $manifest.dependencies = @()
+    Set-Fixture $mod ($manifest | ConvertTo-Json)
+    $before = @(Get-ChildItem -LiteralPath $root -Recurse -Force -File | Get-FileHash)
+    if ((Read-Report 0).mods.order[0].id -ne 'example.test') { throw 'Missing load order' }
+    & $playerPath doctor --game-dir $root
+    if ($LASTEXITCODE) { throw 'Text doctor failed' }
+    $after = @(Get-ChildItem -LiteralPath $root -Recurse -Force -File | Get-FileHash)
+    if ((Compare-Object $before $after -Property Path,Hash) -or (Test-Path "$root/.ofcm")) { throw 'Doctor changed files' }
+    Write-Host 'Player diagnostics verified'
+} finally {
+    $env:RF4_OFCM_PRIVATE_SERVER_ONLY = $ack
+    if ((Test-Path -LiteralPath $root) -and (Split-Path (Resolve-Path $root).Path) -eq [IO.Path]::GetTempPath().TrimEnd('\')) {
+        Remove-Item -LiteralPath $root -Recurse -Force
+    }
+}
