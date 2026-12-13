@@ -42,7 +42,8 @@ if ($LASTEXITCODE -ne 0) { $report.issues | Format-Table code,path,modId,message
 - `--runtime-only` 只跳过场景处理工具检查，适用于没有安装玩家工具的托管目录。私服开关、游戏文件、框架、interop、配置和 Mod 依赖仍须通过。
 - `--json` 向标准输出写一份 JSON。退出码 0 表示通过，1 表示发现问题，2 表示参数错误。读取 `schema`（当前为 1）、`ok`、`apiVersion`、`supportedGameVersion`、`gameVersion`（配置值）和 `runtimeOnly`。无法读取配置时 `gameVersion` 为 null。
 - `apiVersion` 是诊断工具支持的 API 版本。`installedApiVersion` 来自目标目录中 API DLL 的程序集元数据，无法读取时为 null。`framework.api.invalid` 表示无法识别该程序集，`framework.api.version` 表示版本与工具不一致。请用同一套 Client 包更新插件和工具。
-- `mods` 包含清单数 `manifests`、禁用列表项数 `disabled` 和按加载顺序排列的 `order`（id、version）。未检查时为 null。诊断只解析清单，不执行 Mod 或写入游戏目录。
+- `mods` 包含清单数 `manifests`、禁用列表项数 `disabled` 和按加载顺序排列的 `order`（id、version）。未检查时为 null。诊断只读取清单和声明的内容文件，不执行 Mod 或写入游戏目录。
+- `mods.content-conflict` 表示全局内容标识冲突，`mods.native-conflict` 表示多个声明占用同一原生文件或场景。查看消息中的 Mod ID 与资源名，停用冲突方之一后重新运行诊断。双方都启用时，OFCM 会阻止原生准备，并跳过冲突的 Mod 和依赖它们的 Mod。不同 Mod 目录中同名的私有资源文件允许共存。
 - `issues[]` 中按 `code` 处理问题。`interop.missing`、`framework.missing`、`playerTools.missing` 等提供相对路径 `path`。`mods.dependency` 可按 `modId` 定位。配置和私服条件分别使用 `config.*` 和 `policy.acknowledgement`。展示 `message` 前请留意其中可能包含本机路径。
 
 通过检查只说明必需文件存在、配置与声明兼容。游戏二进制版本、文件真实性和实际加载结果仍需另行确认。

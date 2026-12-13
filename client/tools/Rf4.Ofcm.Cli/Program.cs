@@ -55,7 +55,7 @@ static int CliMain(string[] args)
         "enable" => SetModEnabled(modsDirectory, args, enabled: true),
         "disable" => SetModEnabled(modsDirectory, args, enabled: false),
 #endif
-        "validate" => Validate(modsDirectory, gameVersion),
+        "validate" => Validate(modsDirectory, gameVersion, args.Contains("--json")),
 #if !PLAYER
         "manifest" => WriteContentManifest(modsDirectory, gameVersion),
         "run" => Run(modsDirectory, gameVersion),
@@ -280,10 +280,10 @@ static int SetModEnabled(string modsDirectory, string[] args, bool enabled)
 
 #endif
 
-static int Validate(string modsDirectory, string gameVersion)
+static int Validate(string modsDirectory, string gameVersion, bool json)
 {
     var checks = ModValidation.Inspect(modsDirectory, gameVersion);
-    checks.Print();
+    checks.Print(json);
     return checks.Issues.Count == 0 ? 0 : 1;
 }
 
@@ -427,7 +427,8 @@ static int Unknown(string command)
 static void PrintUsage()
 {
     Console.WriteLine("OFCM - offline simulator only");
-    Console.WriteLine("  list | validate <mods-dir> [--game-version <version>]");
+    Console.WriteLine("  list <mods-dir> [--game-version <version>]");
+    Console.WriteLine("  validate <mods-dir> [--game-version <version>] [--json]");
 #if !SDK_TOOL
     Console.WriteLine("  doctor [--game-dir <game-dir>] [--runtime-only] [--json]");
     Console.WriteLine("  prepare [--game-dir <game-dir>]");

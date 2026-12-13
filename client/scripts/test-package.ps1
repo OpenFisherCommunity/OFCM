@@ -26,6 +26,29 @@ function Test-ZipReport([string]$Dev, [string]$Action, [string]$Source, [string]
         $verified.digests.serverHash -ne $result.digests.serverHash) { throw 'ZIP changed content hashes' }
     return $result
 }
+function Test-ContentPreflight([string]$Cli, [string]$Work) {
+    $set = "$Work\combined"
+    foreach ($id in 'example.left','example.right') {
+        $mod = [IO.Directory]::CreateDirectory("$set\$id").FullName
+        @{id=$id;version='1.0.0';client=@{runtime='managed';entry='invalid.dll';contentFiles=@('items.json')}} |
+            ConvertTo-Json -Depth 5 | Set-Content "$mod\mod.json"
+        Set-Content "$mod\invalid.dll" 'Must never be loaded during validation'
+        @{content=@(@{id="$id.float"; kind='item'; systemId='float';categoryId=28})} |
+            ConvertTo-Json -Depth 5 | Set-Content "$mod\items.json"
+    }
+    $bad = Invoke-PackageTest $Cli @('validate',$set,'--json') 1 | ConvertFrom-Json
+    if ($bad.ok -or $bad.issues.Count -ne 2 -or $bad.order.Count -or $bad.items.Count -or
+        $bad.issues[0].stage -ne 'content-conflict' -or !$bad.issues[0].message.Contains('example.right.float')) {
+        throw 'Incomplete resource conflict diagnostics'
+    }
+    foreach ($id in 'example.left','example.right') {
+        $file = "$set\$id\items.json"
+        (Get-Content $file -Raw).Replace('"float"', '"@float"') | Set-Content $file
+    }
+    $good = Invoke-PackageTest $Cli @('validate',$set,'--json') | ConvertFrom-Json
+    if (!$good.ok -or $good.order.Count -ne 2 -or $good.items.Count -ne 2 -or
+        $good.items[0].systemId -eq $good.items[1].systemId) { throw 'Local IDs not isolated' }
+}
 function Test-ArchiveChecks([string]$Dev, [string]$Work) {
     $source = "$Work\valid-dual.zip"
     $hash = (Get-FileHash $source).Hash
@@ -190,6 +213,7 @@ try {
         Invoke-PackageTest "$root\bin\ofcm-dev.exe" @('prepare','--game-dir',$root) 2
         if ((Test-Path "$root\BepInEx") -or !(Test-Path "$root\bin\ofcm-sign.exe")) { throw 'Invalid SDK layout' }
         $dev = "$root\bin\ofcm-dev.exe"
+        Test-ContentPreflight $dev $temp
         Test-AuthorChecks $dev $temp
         $content = "$temp\declarative\example.shared"
         Invoke-PackageTest $dev @('new','example.shared',$content,'--template','declarative')
@@ -250,6 +274,7 @@ try {
             if (!(Test-Path "$root\BepInEx\plugins\OFCM\Rf4.Ofcm.$name.dll")) { throw "Missing host assembly: $name" }
         }
         $player = "$root\tools\ofcm\ofcm.exe"
+        Test-ContentPreflight $player $temp
         & "$PSScriptRoot\test-doctor.ps1" $player
         $env:RF4_OFCM_PRIVATE_SERVER_ONLY = '0'
         Invoke-PackageTest $player @('prepare') 1

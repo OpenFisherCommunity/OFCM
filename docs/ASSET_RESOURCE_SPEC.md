@@ -79,7 +79,12 @@ fails registration, including names introduced by embedded gear items.
 
 ## Conflict Behavior
 
-Conflicts are deterministic and fail the affected mod load with an explicit `OFCM ... conflict` error. OFCM does not silently choose a winner based on filesystem or load order. This keeps diagnostics stable when several mods are enabled.
+Run `validate <mods-dir> --json` with either CLI to inspect the planned item names and
+conflict owners. Static preflight excludes every claimant of a conflicting declaration
+and their dependents before Mod activation. The native planner blocks writes while
+issues remain. Disabled Mods make no claims. Global file checks normalize separators,
+case and redundant dot components. Registrations made by managed code are checked
+when that code executes.
 
 
 ## Server Global Resource Overrides

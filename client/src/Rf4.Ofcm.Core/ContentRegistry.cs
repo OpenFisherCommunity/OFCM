@@ -371,7 +371,7 @@ internal sealed class ContentRegistry : IContentCatalog
         owners[key] = ownerModId;
     }
 
-    private static string NormalizeResourceKey(string bundleFile, string assetPath) =>
+    internal static string NormalizeResourceKey(string bundleFile, string assetPath) =>
         bundleFile.Trim().Replace('\\', '/').TrimStart('/', '.').ToLowerInvariant() + "|" +
         assetPath.Trim().Replace('\\', '/').TrimStart('/', '.').ToLowerInvariant();
 

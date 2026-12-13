@@ -18,6 +18,7 @@ var tests = new (string Name, Action Run)[]
     ("map identity conflicts are rejected", MapIdentityConflictsAreRejected),
     ("item numeric IDs are allocated and persisted by OFCM", ItemNumericIdsAreAllocatedAndPersisted),
     ("independent Mods can share local names", IndependentContentNames),
+    ("preflight blocks all conflicting owners before activation", ConflictingOwners),
     ("allocation reserves catalog and inactive IDs", ReserveItemIds),
     ("game api defaults unavailable", GameApiDefaultsUnavailable),
     ("host exposes injected game api", HostExposesInjectedGameApi),
@@ -380,6 +381,46 @@ static void IndependentContentNames()
         AssertEqual(2, manifest.Items.Count);
         AssertTrue(manifest.Items.All(i => i.NumericId == 0));
         AssertTrue(host.Content.All.Where(i => i.Kind == "item").All(i => i.Properties["numericId"] == ""));
+    });
+}
+
+static void ConflictingOwners()
+{
+    WithTempRoot(root =>
+    {
+        foreach (var id in new[] { "author.a", "author.b", "author.c", "author.d", "author.safe" })
+        {
+            var dir = Directory.CreateDirectory(Path.Combine(root, id)).FullName;
+            var depends = id == "author.c" ? new[] { "author.a" } :
+                id == "author.d" ? new[] { "author.c" } : Array.Empty<string>();
+            WriteManifest(dir, JsonSerializer.Serialize(new
+            {
+                id, version = "1.0.0", dependencies = depends, contentFiles = new[] { "items.json" }
+            }));
+            var systemId = id == "author.a" ? "ROD" : id == "author.b" ? "rod" : "@rod";
+            File.WriteAllText(Path.Combine(dir, "items.json"), $$"""
+                {"content":[{"id":"{{id}}.rod","kind":"item","categoryId":1,"systemId":"{{systemId}}"}]}
+                """);
+        }
+
+        using (var host = new OfcmHost(new OfcmHostOptions(root)))
+        {
+            var result = host.Load();
+            AssertSequence(new[] { "author.safe" }, result.LoadOrder);
+            AssertEqual(2, result.Issues.Count(i => i.Stage == "content-conflict" &&
+                i.Message.Contains("author.a.rod") && i.Message.Contains("author.b.rod")));
+            AssertEqual(2, result.Issues.Count(i => i.Stage == "dependency"));
+            AssertEqual(1, host.Content.Items.Count);
+        }
+        var game = Path.Combine(root, "game");
+        var plan = NativeClientPatchService.Plan(root, game, "4.0.25034", OfcmApi.ParsedVersion);
+        AssertTrue(plan.HasBlockingIssues);
+        AssertTrue(!NativeClientPatchService.Apply(plan, game).Ok);
+        AssertTrue(!Directory.Exists(game));
+        ModControlFile.SetEnabled(root, "author.b", false);
+        using var clean = new OfcmHost(new OfcmHostOptions(root));
+        AssertEqual(0, clean.Load().Issues.Count);
+        AssertEqual(4, clean.Content.Items.Count);
     });
 }
 
@@ -2227,6 +2268,7 @@ static void NativeClientPatchRejectsConflictingTargets()
             Directory.CreateDirectory(source);
             File.WriteAllText(Path.Combine(source, "level29"), $"target-{index}");
             var targetHash = Sha256Hex(Path.Combine(source, "level29"));
+            var relative = index == 1 ? "rf4_x64_Data/level29" : "RF4_X64_DATA/./level29";
             File.WriteAllText(Path.Combine(mod, "mod.json"), $$"""
             {
               "id": "example.native{{index}}",
@@ -2239,7 +2281,7 @@ static void NativeClientPatchRejectsConflictingTargets()
                   "files": [
                     {
                       "id": "level29",
-                      "path": "rf4_x64_Data/level29",
+                      "path": "{{relative}}",
                       "source": "client/native/level29",
                       "baseSha256": "{{baseHash}}",
                       "targetSha256": "{{targetHash}}"
@@ -2254,7 +2296,9 @@ static void NativeClientPatchRejectsConflictingTargets()
 
         var plan = NativeClientPatchService.Plan(mods, game, "4.0.25034", OfcmApi.ParsedVersion);
         AssertTrue(plan.HasBlockingIssues);
-        AssertTrue(plan.Issues.Any(issue => issue.Stage == "native-conflict"));
+        AssertEqual(2, plan.Issues.Count(issue => issue.Stage == "native-conflict" &&
+            issue.Message.Contains("example.native1") && issue.Message.Contains("example.native2")));
+        AssertEqual(0, plan.Files.Count);
     });
 }
 

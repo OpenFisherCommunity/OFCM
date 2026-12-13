@@ -122,7 +122,8 @@ public static class NativeClientPatchService
         var effective = discovery.Manifests
             .Select(manifest => disabled.Contains(manifest.Id) ? manifest.WithEnabled(false) : manifest)
             .ToList();
-        var resolution = new DependencyResolver().Resolve(effective, supportedGameVersion, supportedApiVersion);
+        var resolution = ContentPreflight.Inspect(
+            new DependencyResolver().Resolve(effective, supportedGameVersion, supportedApiVersion));
         var issues = discovery.Issues.Concat(resolution.Issues).ToList();
         var files = new List<NativeClientPatchEntry>();
         var statePath = Path.Combine(gameRoot, StateDirectoryName, StateFileName);
@@ -131,7 +132,6 @@ public static class NativeClientPatchService
             : null;
         var scenes = new List<NativeBuildSceneClaim>();
         var managedScenes = new List<NativeManagedSceneClaim>();
-        var targetOwners = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var sceneNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var scenePaths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var sceneIndices = new Dictionary<int, string>();
@@ -175,17 +175,7 @@ public static class NativeClientPatchService
                     Backup = file.Backup,
                     Required = file.Required
                 };
-                if (!targetOwners.TryAdd(entry.TargetRelativePath, manifest.Id))
-                {
-                    entry.Status = NativePatchStatuses.Conflict;
-                    entry.Message = $"Native target '{entry.TargetRelativePath}' is claimed by " +
-                                    $"'{targetOwners[entry.TargetRelativePath]}' and '{manifest.Id}'.";
-                    issues.Add(new OfcmIssue("native-conflict", entry.Message, manifest.Id));
-                }
-                else
-                {
-                    InspectFile(entry, issues, original, hash);
-                }
+                InspectFile(entry, issues, original, hash);
                 files.Add(entry);
             }
 
@@ -717,7 +707,9 @@ public static class NativeClientPatchService
         }
     }
 
-    private static string NormalizeRelative(string path) => path.Trim().Replace('\\', '/');
+    internal static string NormalizeRelative(string path) =>
+        string.Join("/", path.Trim().Split(new[] { '/', '\\' }, StringSplitOptions.RemoveEmptyEntries)
+            .Where(part => part != "."));
 
     private static void AddSceneConflict(
         IDictionary<string, string> seen,

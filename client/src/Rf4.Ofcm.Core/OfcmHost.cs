@@ -120,10 +120,10 @@ public sealed class OfcmHost : IDisposable
                 : manifest)
             .ToList();
 
-        var resolution = new DependencyResolver().Resolve(
+        var resolution = ContentPreflight.Inspect(new DependencyResolver().Resolve(
             effectiveManifests,
             _options.GameVersion,
-            _options.ApiVersion);
+            _options.ApiVersion));
         issues.AddRange(resolution.Issues);
 
         _logger.Info(

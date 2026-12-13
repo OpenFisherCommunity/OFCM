@@ -555,7 +555,7 @@ public static class ManifestLoader
             {
                 throw new ManifestException("client.native.files entries require path and source.");
             }
-            if (!targetPaths.Add(file.Path))
+            if (!targetPaths.Add(NativeClientPatchService.NormalizeRelative(file.Path)))
             {
                 throw new ManifestException($"Duplicate client.native target path '{file.Path}'.");
             }
