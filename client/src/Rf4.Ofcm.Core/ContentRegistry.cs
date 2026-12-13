@@ -5,6 +5,7 @@ namespace Rf4.Ofcm.Core;
 internal sealed class ContentRegistry : IContentCatalog
 {
     private readonly object _gate = new();
+    private readonly Dictionary<string, PlannedBundle> _bundles = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ContentEntry> _entries = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TypedEntry<ItemContentDefinition>> _items = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TypedEntry<GearContentDefinition>> _gears = new(StringComparer.Ordinal);
@@ -125,7 +126,7 @@ internal sealed class ContentRegistry : IContentCatalog
         }
     }
 
-    public void RegisterMap(string ownerModId, MapContentDefinition map)
+    public void RegisterMap(string ownerModId, MapContentDefinition map, UnityBundleIdentity? identity = null)
     {
         ArgumentNullException.ThrowIfNull(map);
         var owner = ownerModId;
@@ -152,10 +153,12 @@ internal sealed class ContentRegistry : IContentCatalog
             throw new ArgumentException("Map key and scene name are required.", nameof(map));
         }
 
+        PlannedBundle? planned = null;
         if (!string.IsNullOrWhiteSpace(map.AssetBundleFile))
         {
             ValidateRelativeAssetPath(map.AssetBundleFile, "assetBundleFile");
             ValidateBundleMetadata("map", map.BundleMetadata);
+            planned = PlannedBundle.From(owner, map.Id, map.AssetBundleFile, map.BundleMetadata, map.Properties, identity);
         }
 
         lock (_gate)
@@ -174,10 +177,11 @@ internal sealed class ContentRegistry : IContentCatalog
                 BuildMapProperties(map),
                 map.DataJson));
             AddTypedEntry(_maps, owner, map.Id, map);
+            if (planned != null) _bundles.Add(map.Id, planned);
         }
     }
 
-    public void RegisterAsset(string ownerModId, AssetContentDefinition asset)
+    public void RegisterAsset(string ownerModId, AssetContentDefinition asset, UnityBundleIdentity? identity = null)
     {
         ArgumentNullException.ThrowIfNull(asset);
         var owner = ownerModId;
@@ -198,6 +202,7 @@ internal sealed class ContentRegistry : IContentCatalog
         }
 
         ValidateBundleMetadata("asset", asset.BundleMetadata);
+        var planned = PlannedBundle.From(owner, asset.Id, asset.BundleFile, asset.BundleMetadata, asset.Properties, identity);
 
         lock (_gate)
         {
@@ -217,6 +222,7 @@ internal sealed class ContentRegistry : IContentCatalog
                 asset.Id,
                 BuildAssetProperties(asset)));
             AddTypedEntry(_assets, owner, asset.Id, asset);
+            _bundles.Add(asset.Id, planned);
         }
     }
 
@@ -268,20 +274,7 @@ internal sealed class ContentRegistry : IContentCatalog
         return false;
     }
 
-    internal IEnumerable<PlannedBundle> Bundles()
-    {
-        foreach (var entry in _assets.Values)
-        {
-            var a = entry.Definition;
-            yield return PlannedBundle.From(entry.OwnerModId, a.Id, a.BundleFile, a.BundleMetadata, a.Properties);
-        }
-        foreach (var entry in _maps.Values)
-        {
-            var m = entry.Definition;
-            if (!string.IsNullOrWhiteSpace(m.AssetBundleFile))
-                yield return PlannedBundle.From(entry.OwnerModId, m.Id, m.AssetBundleFile, m.BundleMetadata, m.Properties);
-        }
-    }
+    internal IEnumerable<PlannedBundle> Bundles() => _bundles.Values;
 
     public void ValidateOwnerReferences(string ownerModId, Func<string, bool>? externalAsset = null)
     {
@@ -391,6 +384,8 @@ internal sealed class ContentRegistry : IContentCatalog
     {
         lock (_gate)
         {
+            foreach (var bundle in _bundles.Values.Where(b => b.ModId == ownerModId).ToList())
+                _bundles.Remove(bundle.ContentId);
             RemoveOwned(_entries, ownerModId);
             RemoveOwned(_items, ownerModId);
             RemoveOwned(_gears, ownerModId);

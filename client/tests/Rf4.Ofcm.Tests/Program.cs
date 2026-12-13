@@ -69,6 +69,8 @@ var tests = new (string Name, Action Run)[]
     ("ofcm rpc client exposes rate limit metadata", OfcmRpcClientExposesRateLimitMetadata),
     ("ofcm rpc client dispatches filtered sse events", OfcmRpcClientDispatchesFilteredSseEvents),
     ("ofcm ui presentation parses server payloads", OfcmUiPresentationParsesServerPayloads),
+    ("large plain UnityFS blocks use unsigned lengths", LargeUnityBlock),
+    ("malformed UnityFS directories fail before activation", InvalidUnityDirectory),
     ("bundle identities reject conflicting owners and their dependents", BundleIdentityConflicts),
     ("identical bundle declarations can share bytes", BundleIdentityReuse),
     ("item and map references fail before activation", MissingContentReferences),
@@ -374,6 +376,47 @@ static void ResourcePackage(string root, string owner, string bytes, string name
         : new { id = owner + ".model", kind = "asset", bundleFile = "same.bundle", assetPath = "assets/root", properties };
     var content = new[] { entry }.Concat(extra ?? Array.Empty<object>());
     File.WriteAllText(Path.Combine(dir, "content.json"), JsonSerializer.Serialize(new { content }));
+}
+
+static void LargeUnityBlock()
+{
+    // Model a > 3 GiB plain block while retaining just the bytes the reader needs.
+    const uint size = 0xc0000000;
+    const int directoryLength = 60;
+    var data = new byte[48 + directoryLength + 48];
+    "UnityFS\0"u8.CopyTo(data);
+    System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(data.AsSpan(8), 8);
+    var length = size + 48L + directoryLength;
+    System.Buffers.Binary.BinaryPrimitives.WriteInt64BigEndian(data.AsSpan(14), length);
+    void Number(int position, uint n) =>
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(data.AsSpan(position), n);
+    Number(22, directoryLength);
+    Number(26, directoryLength);
+    Number(30, 64);
+    Number(64, 1);
+    Number(68, size);
+    Number(72, size);
+    Number(78, 1);
+    Number(94, size);
+    Number(98, 4);
+    "CAB-x\0"u8.CopyTo(data.AsSpan(102));
+    using var stream = new LargeBlockStream(data, length);
+    var result = UnityBundleIdentity.Read(stream, "large.bundle");
+    AssertSequence(new[] { "CAB-x" }, result!.Cabs);
+    AssertEqual((long)data.Length, stream.Position);
+}
+
+static void InvalidUnityDirectory()
+{
+    WithTempRoot(root =>
+    {
+        ResourcePackage(root, "bad.mod", "UnityFS\0\0\0\0\u0008", "one", "CAB-1");
+        ResourcePackage(root, "safe.mod", "legacy", "two", "CAB-2");
+        using var host = new OfcmHost(new OfcmHostOptions(root));
+        var result = host.Load();
+        AssertSequence(new[] { "safe.mod" }, result.LoadOrder);
+        AssertTrue(result.Issues.Single().Message.Contains("Invalid UnityFS index"));
+    });
 }
 
 static void BundleIdentityConflicts()
@@ -2733,6 +2776,11 @@ static void AssertSequence<T>(IEnumerable<T> expected, IEnumerable<T> actual)
         throw new InvalidOperationException(
             $"Expected [{string.Join(", ", expectedArray)}], got [{string.Join(", ", actualArray)}].");
     }
+}
+
+internal sealed class LargeBlockStream(byte[] prefix, long length) : MemoryStream(prefix)
+{
+    public override long Length => length;
 }
 
 internal sealed class FakeGameApi : IGameReadOnlyApi

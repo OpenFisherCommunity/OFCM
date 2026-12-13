@@ -144,7 +144,7 @@ Bundle 必须带有完整性属性：
 }
 ```
 
-以上字段放在 `properties` 中。用 SDK 从成品读取内部名称。旧包可省略名称，此时预检无法判断对应的 Unity 内部冲突。
+以上字段放在 `properties` 中。用 SDK 从成品读取内部名称。旧包可省略名称。预检会尝试从 UnityFS 目录和资源索引中读取内部名称。声明与可读取的名称不符时会拒绝该包。
 `bundleDependencies` 记录 Unity 依赖名称。要让 OFCM 先加载所需资源，请在资源或地图声明的顶层填写 `"dependencies": ["example.shared.base"]`，跨 Mod 还要在清单中依赖提供方。
 SDK 检查 PPtr 并默认拒绝 MonoBehaviour。运行时按依赖顺序加载并核对 SHA-256 和 Unity 版本。
 

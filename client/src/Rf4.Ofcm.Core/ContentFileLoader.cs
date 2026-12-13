@@ -41,6 +41,15 @@ internal static class ContentFileLoader
 
     public static void Load(ContentRegistry registry, ModManifest manifest)
     {
+        var inspected = new Dictionary<string, UnityBundleIdentity?>(StringComparer.Ordinal);
+        UnityBundleIdentity? Inspect(string relative, string field)
+        {
+            var path = PathSafety.ResolveExistingFile(manifest.DirectoryPath, relative, field);
+            if (!inspected.TryGetValue(path, out var identity))
+                inspected[path] = identity = UnityBundleIdentity.Read(path);
+            return identity;
+        }
+
         foreach (var relativePath in manifest.ContentFiles)
         {
             var path = PathSafety.ResolveExistingFile(
@@ -75,8 +84,7 @@ internal static class ContentFileLoader
                 {
                     case "asset":
                         var asset = ParseAsset(id, entry, relativePath);
-                        PathSafety.ResolveExistingFile(manifest.DirectoryPath, asset.BundleFile, "bundleFile");
-                        registry.RegisterAsset(manifest.Id, asset);
+                        registry.RegisterAsset(manifest.Id, asset, Inspect(asset.BundleFile, "bundleFile"));
                         break;
                     case "item" when entry.TryGetProperty("systemId", out _) &&
                                        entry.TryGetProperty("categoryId", out _):
@@ -87,11 +95,8 @@ internal static class ContentFileLoader
                         break;
                     case "map":
                         var map = ParseMap(id, displayName, entry, relativePath);
-                        if (!string.IsNullOrWhiteSpace(map.AssetBundleFile))
-                        {
-                            PathSafety.ResolveExistingFile(manifest.DirectoryPath, map.AssetBundleFile, "assetBundleFile");
-                        }
-                        registry.RegisterMap(manifest.Id, map);
+                        registry.RegisterMap(manifest.Id, map, string.IsNullOrWhiteSpace(map.AssetBundleFile)
+                            ? null : Inspect(map.AssetBundleFile, "assetBundleFile"));
                         break;
                     case "fish":
                         registry.RegisterFish(manifest.Id, ParseFish(id, displayName, entry, relativePath));
