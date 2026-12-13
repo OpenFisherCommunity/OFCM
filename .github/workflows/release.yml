@@ -14,13 +14,14 @@ permissions:
 
 jobs:
   client:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && !github.event.release.prerelease
     uses: ./.github/workflows/client-tests.yml
   overlay:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && !github.event.release.prerelease
     uses: ./.github/workflows/server-overlay.yml
 
   packages:
+    if: ${{ !github.event.release.prerelease }}
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -63,7 +64,7 @@ jobs:
     permissions:
       contents: write
     concurrency:
-      group: ofcm-publish-${{ github.ref }}
+      group: ofcm-publish-${{ github.ref == 'refs/heads/main' && 'preview' || github.ref }}
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7
@@ -79,3 +80,22 @@ jobs:
           script: |
             const { publish } = require('./scripts/publish-release.cjs')
             await publish({ github, context, core })
+
+  manual-preview:
+    if: github.event_name == 'release' && github.event.release.prerelease
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: ofcm-publish-preview
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/github-script@v8
+        with:
+          script: |
+            const { retainLatestPreview } = require('./scripts/publish-release.cjs')
+            await retainLatestPreview(github, context.repo, context.payload.release.id)

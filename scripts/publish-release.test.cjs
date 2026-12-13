@@ -5,7 +5,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const os = require('node:os')
 const { createHash } = require('node:crypto')
-const { channel, publish } = require('./publish-release.cjs')
+const { channel, publish, retainLatestPreview } = require('./publish-release.cjs')
 
 function fixture(t) {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'ofcm-release-'))
@@ -46,7 +46,7 @@ function fixture(t) {
       return { data: Object.assign(releases.at(-1), opts) }
     },
     deleteRelease: opts => {
-      assert.equal(releases.at(-1).draft, false)
+      assert.ok(releases.some(r => r.id !== opts.release_id && r.prerelease && !r.draft))
       const index = releases.findIndex(r => r.id === opts.release_id)
       assert.ok(index >= 0 && releases[index].prerelease && !releases[index].draft)
       releases.splice(index, 1)
@@ -55,7 +55,7 @@ function fixture(t) {
   const github = { rest: { repos, git: { deleteRef: opts => removedTags.push(opts.ref) } },
     paginate: (fn, opts) => fn(opts) }
   const run = () => publish({ github, context, folder, core: { info() {} } })
-  return { context, releases, removedTags, repos, assets, run, folder }
+  return { context, releases, removedTags, repos, assets, run, folder, github }
 }
 
 test('only main and stable numeric tags can publish', () => {
@@ -82,6 +82,15 @@ test('a stable tag leaves the preview channel alone', async t => {
   assert.equal(f.releases.at(-1).tag_name, 'v1.2.3')
   assert.equal(f.releases.at(-1).make_latest, 'true')
   assert.equal(f.releases.at(-1).prerelease, false)
+})
+
+test('manual previews keep the newest publication even when webhooks arrive late', async t => {
+  const f = fixture(t)
+  f.releases[1].published_at = '2026-01-01T00:00:00Z'
+  f.releases[2].published_at = '2026-01-02T00:00:00Z'
+  await retainLatestPreview(f.github, f.context.repo, 2)
+  assert.deepEqual(f.releases.map(r => r.id), [1, 3, 4])
+  assert.deepEqual(f.removedTags, ['tags/preview-123456789abc'])
 })
 
 test('a stale main run cannot replace a newer preview', async t => {

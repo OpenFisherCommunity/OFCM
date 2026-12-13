@@ -94,11 +94,18 @@ async function publish({ github, context, core, folder = 'artifacts/release' }) 
   }
   core.info('Published ' + release.html_url)
   if (!preview || release.draft || !release.prerelease) return
-  const releases = await list()
-  if (!releases.some(r => r.id === release.id && !r.draft && r.prerelease))
+  await retainLatestPreview(github, repo, release.id)
+}
+
+async function retainLatestPreview(github, repo, publishedId) {
+  const api = github.rest.repos
+  const releases = await github.paginate(api.listReleases, { ...repo, per_page: 100 })
+  const previews = releases.filter(r => r.prerelease && !r.draft)
+  if (!previews.some(r => r.id === publishedId))
     throw Error('Published preview not found, skipping cleanup')
-  for (const old of releases) {
-    if (old.id === release.id || old.draft || !old.prerelease) continue
+  // Delayed webhooks and retries must not displace a newer publication.
+  previews.sort((a, b) => Date.parse(b.published_at) - Date.parse(a.published_at) || b.id - a.id)
+  for (const old of previews.slice(1)) {
     // Recheck in case a maintainer promoted a preview while the build was running.
     const current = (await api.getRelease({ ...repo, release_id: old.id })).data
     if (current.draft || !current.prerelease || current.tag_name !== old.tag_name) continue
@@ -113,4 +120,4 @@ async function publish({ github, context, core, folder = 'artifacts/release' }) 
   }
 }
 
-module.exports = { publish, channel, artifacts }
+module.exports = { publish, channel, artifacts, retainLatestPreview }
