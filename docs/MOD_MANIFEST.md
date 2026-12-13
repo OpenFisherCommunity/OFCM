@@ -30,11 +30,16 @@
     "entry": "Example.Lake.dll",
     "entryType": "Example.LakeMod",
     "contentFiles": ["client/content/items.json"],
+    "requiredFiles": ["client/tools/helper.exe", "client/data/names.json"],
     "capabilities": ["state.read", "content.items", "rpc.handle"],
     "hooks": []
   }
 }
 ```
+
+`client.requiredFiles` 可选，用来列出随 Mod 交付的辅助程序、脚本和数据。每项都是相对 Mod 根目录的文件路径，使用 `/` 分隔。不得包含绝对路径、空段、`.`、`..`、通配符、链接或重复路径。不要把外部依赖、可选配置或首次运行才生成的文件列在这里。
+
+SDK 打包和复验时检查文件是否齐全。玩家端的 `doctor`、`validate`、原生准备和加载会在解析依赖时检查已启用的客户端。缺失文件会阻止该 Mod 和依赖它的 Mod 加载，补齐文件后可重新检查。检查仅确认文件存在，不执行程序，也不安装依赖或验证文件内容。旧版 OFCM 会忽略此字段。
 
 Native：
 

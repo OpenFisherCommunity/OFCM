@@ -74,6 +74,7 @@ public sealed class ClientModManifest
     public string? EntryType { get; init; }
     public string? NativeEntry { get; init; }
     public IReadOnlyList<string> ContentFiles { get; init; } = Array.Empty<string>();
+    public IReadOnlyList<string> RequiredFiles { get; init; } = Array.Empty<string>();
     public IReadOnlyList<string> Capabilities { get; init; } = Array.Empty<string>();
     public IReadOnlyList<HookDescriptor> Hooks { get; init; } = Array.Empty<HookDescriptor>();
     public NativeClientManifest? Native { get; init; }

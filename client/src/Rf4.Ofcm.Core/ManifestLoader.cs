@@ -70,6 +70,7 @@ public static class ManifestLoader
                 EntryType = entryType,
                 NativeEntry = nativeEntry,
                 ContentFiles = contentFiles,
+                RequiredFiles = client?.RequiredFiles ?? Array.Empty<string>(),
                 Capabilities = capabilities,
                 Hooks = hooks,
                 Native = client?.Native
@@ -134,10 +135,33 @@ public static class ManifestLoader
             EntryType = OptionalString(client, "entryType"),
             NativeEntry = OptionalString(client, "nativeEntry"),
             ContentFiles = StringArray(client, "contentFiles"),
+            RequiredFiles = ReadRequiredFiles(client),
             Capabilities = StringArray(client, "capabilities"),
             Hooks = ReadHooks(client),
             Native = ReadNativeClientPart(client)
         };
+    }
+
+    private static IReadOnlyList<string> ReadRequiredFiles(JsonElement client)
+    {
+        if (!client.TryGetProperty("requiredFiles", out var files))
+            return Array.Empty<string>();
+        if (files.ValueKind != JsonValueKind.Array)
+            throw new ManifestException("client.requiredFiles must be an array of relative file paths.");
+
+        var paths = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in files.EnumerateArray())
+        {
+            var path = item.ValueKind == JsonValueKind.String ? item.GetString()!.Replace('\\', '/') : "";
+            if (path.Any(char.IsControl) || path.IndexOfAny("<>:\"|?*".ToCharArray()) >= 0 ||
+                path.Split('/').Any(part => part.Length == 0 || part.EndsWith('.') || part != part.Trim()))
+                throw new ManifestException($"Invalid client.requiredFiles path: '{path}'.");
+            if (!seen.Add(path))
+                throw new ManifestException($"Duplicate client.requiredFiles path: '{path}'.");
+            paths.Add(path);
+        }
+        return paths;
     }
 
     private static NativeClientManifest? ReadNativeClientPart(JsonElement client)

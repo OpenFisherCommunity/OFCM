@@ -134,6 +134,7 @@ internal static class AuthorTools
             schema = 1, ok = true, id = mod.Id, version = mod.Version, apiVersion = mod.ApiVersion,
             gameVersion = mod.GameVersion, dependencies = mod.Dependencies, loadAfter = mod.LoadAfter,
             clientRuntime = mod.Client is { Enabled: true } ? mod.Runtime : null,
+            requiredClientFiles = mod.Client?.RequiredFiles ?? [],
             serverRuntime = mod.Server is { Enabled: true } ? mod.Server.Runtime : null,
             fileCount = package.Files.Count, unpackedBytes = package.Bytes, output, zipBytes, sha256,
             declaredClientContent = package.DeclaredContent, requiresNativePreparation = mod.Native != null,
@@ -235,7 +236,7 @@ internal static class AuthorTools
         }
         var mod = ManifestLoader.LoadFromDirectory(root);
         IEnumerable<string?> required = new[] { mod.EntryAssembly, mod.NativeEntry, mod.Server?.Entry, mod.Shared?.ContractFile };
-        required = required.Concat(mod.ContentFiles).Concat(mod.Server?.ContentFiles ?? [])
+        required = required.Concat(mod.Client?.RequiredFiles ?? []).Concat(mod.ContentFiles).Concat(mod.Server?.ContentFiles ?? [])
             .Concat(mod.Shared?.Files ?? []).Concat(mod.Native?.Files.Where(f => f.Required).Select(f => f.Source) ?? [])
             .Concat(mod.Native?.ManagedScenes.Select(f => f.Source) ?? []);
         foreach (var file in required)

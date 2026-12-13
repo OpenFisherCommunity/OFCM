@@ -31,6 +31,7 @@ function Test-ArchiveChecks([string]$Dev, [string]$Work) {
     $hash = (Get-FileHash $source).Hash
     $report = Invoke-PackageTest $Dev @('check',$source,'--json') | ConvertFrom-Json
     if (!$report.ok -or $report.sha256 -ne $hash -or $report.clientRuntime -ne 'managed' -or
+        $report.requiredClientFiles[0] -ne 'helper.exe' -or
         $report.serverRuntime -ne 'none' -or $report.dependencies[0] -ne 'example.external' -or
         $report.loadAfter[0] -ne 'example.first') { throw 'Incomplete ZIP metadata' }
     $bad = Invoke-PackageTest $Dev @('check',$source,'--json','--sha256',('0' * 64)) 1 | ConvertFrom-Json
@@ -96,10 +97,15 @@ function Test-AuthorChecks([string]$Dev, [string]$Work) {
     @{content=@($asset)} | ConvertTo-Json -Depth 6 | Set-Content "$mod\client.json"
     @{
         id='example.demo'; version='1.0.0'; apiVersion='0.8.0'; dependencies=@('example.external'); loadAfter=@('example.first')
-        client=@{enabled=$true; runtime='managed'; entry='Example.dll'; contentFiles=@('client.json')}
+        client=@{enabled=$true; runtime='managed'; entry='Example.dll'; contentFiles=@('client.json'); requiredFiles=@('helper.exe')}
         server=@{enabled=$true; runtime='none'; contentFiles=@('server.json')}
         shared=@{contractFile='contract.json'}
     } | ConvertTo-Json -Depth 6 | Set-Content "$mod\mod.json"
+    $missing = Invoke-PackageTest $Dev @('pack',"$mod","$Work\missing-helper.zip",'--json') 1 | ConvertFrom-Json
+    if ($missing.ok -or !$missing.error.Contains('helper.exe') -or (Test-Path "$Work\missing-helper.zip")) {
+        throw 'Published an incomplete client package'
+    }
+    Set-Content "$mod\helper.exe" 'fixture'
     $report = Invoke-PackageTest $Dev @('check',"$mod",'--json') | ConvertFrom-Json
     if (!$report.ok -or $report.schema -ne 1 -or $report.declaredClientContent -ne 1 -or
         $report.digests.serverHash.Length -ne 64 -or $report.digests.contractHash.Length -ne 64) {
