@@ -56,7 +56,7 @@ internal static class ContentManifestBuilder
                 "item",
                 item.ItemFamilyKey ?? string.Empty,
                 item.CategoryId,
-                item.NumericId ?? 0,
+                0, // Live catalog bindings are submitted separately after allocation.
                 item.ConfigTypeName ?? string.Empty,
                 item.ConfigFields
                     .OrderBy(pair => pair.Key, StringComparer.Ordinal)

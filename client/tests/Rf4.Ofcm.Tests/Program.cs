@@ -361,7 +361,7 @@ static void IndependentContentNames()
             File.WriteAllText(bundle, owner);
             File.WriteAllText(Path.Combine(dir, "items.json"), $$"""
             {"content":[
-                {"id":"{{owner}}.item.float","kind":"item","categoryId":28,"systemId":"@float","templateSystemId":"@base"},
+                {"id":"{{owner}}.item.float","kind":"item","categoryId":28,"systemId":"@float","templateSystemId":"@base","numericId":123},
                 {"id":"{{owner}}.nested.model","kind":"asset","bundleFile":"same.bundle","assetPath":"assets/model",
                  "properties":{"sha256":"{{Sha256Hex(bundle)}}","unityVersion":"2022.3.62f3"} }
             ]}
@@ -376,7 +376,10 @@ static void IndependentContentNames()
         AssertEqual(2, host.Content.Assets.Count);
         AssertEqual(Path.Combine(root, "example.alpha"), host.GetContentDirectory("example.alpha.nested.model"));
         AssertEqual(Path.Combine(root, "example.alpha.nested"), host.GetContentDirectory("example.alpha.nested.nested.model"));
-        AssertEqual(2, host.CreateContentManifest().Items.Count);
+        var manifest = host.CreateContentManifest();
+        AssertEqual(2, manifest.Items.Count);
+        AssertTrue(manifest.Items.All(i => i.NumericId == 0));
+        AssertTrue(host.Content.All.Where(i => i.Kind == "item").All(i => i.Properties["numericId"] == ""));
     });
 }
 

@@ -442,7 +442,7 @@ internal sealed class ContentRegistry : IContentCatalog
             ["systemId"] = item.SystemId,
             ["categoryId"] = item.CategoryId.ToString(),
             ["configType"] = item.ConfigTypeName ?? string.Empty,
-            ["numericId"] = item.NumericId?.ToString() ?? string.Empty
+            ["numericId"] = string.Empty
         };
         foreach (var pair in item.ConfigFields)
         {

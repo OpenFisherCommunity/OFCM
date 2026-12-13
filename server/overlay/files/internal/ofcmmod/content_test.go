@@ -4,8 +4,8 @@ import "testing"
 
 func TestLocalItemSystemID(t *testing.T) {
 	item, err := parseItem("example.alpha", rawContentEntry{ID: "example.alpha.item.float",
-		SystemID: "@float", TemplateSystemID: "@base", CategoryID: 28})
-	if err != nil || item.SystemID != "ofcm_63321a3533541def_float" || item.TemplateSystemID != "ofcm_63321a3533541def_base" {
+		SystemID: "@float", TemplateSystemID: "@base", CategoryID: 28, NumericID: 123})
+	if err != nil || item.NumericID != 0 || item.SystemID != "ofcm_63321a3533541def_float" || item.TemplateSystemID != "ofcm_63321a3533541def_base" {
 		t.Fatalf("item=%+v err=%v", item, err)
 	}
 	for _, invalid := range []string{"@", "@Float", "@a/b"} {

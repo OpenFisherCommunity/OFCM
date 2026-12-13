@@ -163,7 +163,8 @@ func parseItem(owner string, entry rawContentEntry) (ofcmcontent.ItemDefinition,
 	}
 	return ofcmcontent.ItemDefinition{
 		ID: entry.ID, SystemID: systemID, DisplayName: entry.DisplayName,
-		Kind: entry.Kind, CategoryID: entry.CategoryID, NumericID: entry.NumericID,
+		// Package IDs are hints from legacy tools. Only the live catalog can bind numbers.
+		Kind: entry.Kind, CategoryID: entry.CategoryID, NumericID: 0,
 		ConfigType: entry.ConfigType, ConfigFields: normalizedStringMap(entry.ConfigFields),
 		ServerAttributes: attrs, AssetIDs: assets, TemplateSystemID: template,
 	}, nil
