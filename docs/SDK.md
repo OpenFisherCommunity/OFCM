@@ -63,7 +63,8 @@ if ($LASTEXITCODE) { throw '构建或检查失败' }
 | `check <mod.zip> [--sha256 <hash>] [--json]` | 对最终 ZIP 复验，按需比对已知 SHA-256，再按目录规则检查内容 |
 | `build <project> <output.zip> [--json]` | 编译可信托管项目并对本次输出执行 pack |
 | `pack <directory> <output.zip> [--json]` | 自动执行与 check 相同的检查。成功后将目录内文件按相对路径写入新的外部 ZIP，根目录直接包含 mod.json |
-| `list`、`validate` | 接受 Mods 父目录，检查清单和启用集合的依赖。在实际组合中使用 |
+| `list <mods-dir>` | 列出 Mods 父目录下的清单 |
+| `validate <mods-dir> [--json]` | 只读检查已启用 Mod 的依赖、声明内容和全局资源冲突，不执行 Mod 代码 |
 | `manifest`、`run` | 可能执行 Mod 代码，仅对可信测试目录显式调用 |
 
 成品目录只放运行所需文件。包含源码、`bin`、`obj`、宿主 DLL 或私钥等文件时，检查会失败。不要打包 OFCM 的玩家程序、作者工具、签名工具或服务端检查器。自带辅助程序和私有 DLL 请避开这些保留文件名。
@@ -95,6 +96,10 @@ $verified | Select-Object id, version, clientRuntime, serverRuntime, dependencie
 `check --json` 的标准输出是一个 JSON 对象。成功时返回 `schema=1`、`ok=true`、Mod 和版本信息、`fileCount`、`unpackedBytes`、`declaredClientContent`、`requiresNativePreparation`、`digests`、`warnings`。摘要按声明提供 `contractHash`、`serverHash` 和 `configWireFingerprint`。检查 ZIP 时还会给出 `zipBytes` 和 `sha256`。失败时返回 `schema=1`、`ok=false` 和 `error`。检查通过、检查失败、用法错误的退出码依次是 0、1、2。用法错误输出帮助文本。
 
 三个命令都报告 `dependencies` 和 `loadAfter` 的清单声明，组合加载顺序由 `validate` 计算。`clientRuntime`、`serverRuntime` 表示对应端的运行方式，未启用时为 null。`none` 表示无代码入口，该端仍可能声明内容。
+
+组合检查使用 `& $dev validate .\Mods --json`。返回 `schema=1`、`ok`、`manifests`、`disabled`、可加载的 Mod ID 顺序 `order`，以及 `items` 和 `issues`。每条物品记录包含 `modId`、`contentId` 与解析后的 `systemId`。数字 ID 需要实际游戏目录，静态检查不会写入分配结果。每条问题包含 `stage`、`modId`、`message`。发现问题时退出码为 1。
+
+静态检查覆盖声明的内容 ID、物品、鱼种、地图标识、资源替换目标、原生文件和场景。发现冲突时，全部冲突方及依赖它们的 Mod 都从加载计划中移除。单包完整性仍用 `check` 检查，补丁基线用玩家端 `native plan` 检查。动态注册的内容只能在执行时校验。
 
 签名使用 `bin/ofcm-sign.exe` 的 keygen、sign、verify。签名前确认成品不再变化，密钥另存。参数见 [签名](SIGNING.md)。可选的 Bundle 工具位于 SDK 根目录的 `tools/bundle`，请使用 Python 3.11 或更高版本的独立虚拟环境安装同目录下的 requirements.txt。
 

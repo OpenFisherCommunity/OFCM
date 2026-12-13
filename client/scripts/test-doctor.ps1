@@ -89,6 +89,19 @@ try {
     if ($LASTEXITCODE) { throw 'Text doctor failed' }
     $after = @(Get-ChildItem -LiteralPath $root -Recurse -Force -File | Get-FileHash)
     if ((Compare-Object $before $after -Property Path,Hash) -or (Test-Path "$root/.ofcm")) { throw 'Doctor changed files' }
+    foreach ($id in 'example.test','example.other') {
+        Set-Fixture "Mods/OFCM/$id/mod.json" (@{id=$id;version='1.0.0';contentFiles=@('items.json')} | ConvertTo-Json)
+        Set-Fixture "Mods/OFCM/$id/items.json" (@{content=@(@{id="$id.rod";kind='item';systemId='rod';categoryId=1})} |
+            ConvertTo-Json -Depth 5)
+    }
+    $conflict = Read-Report 1
+    if ($conflict.mods.order.Count -or $conflict.issues.Count -ne 2 -or
+        $conflict.issues.code -notcontains 'mods.content-conflict' -or
+        $conflict.issues.modId -notcontains 'example.test' -or $conflict.issues.modId -notcontains 'example.other') {
+        throw 'Doctor did not identify both global item owners'
+    }
+    Set-Fixture 'Mods/OFCM/.ofcm-disabled' 'example.other'
+    if ((Read-Report 0).mods.order[0].id -ne 'example.test') { throw 'Conflict survived disable' }
     Write-Host 'Player diagnostics verified'
 } finally {
     $env:RF4_OFCM_PRIVATE_SERVER_ONLY = $ack

@@ -1,0 +1,118 @@
+namespace Rf4.Ofcm.Core;
+
+public sealed record PlannedItem(string ModId, string ContentId, string SystemId);
+
+/// <summary>Checks the enabled set before any Mod entrypoint runs or native files are changed.</summary>
+public sealed class ContentPreflight
+{
+    public IReadOnlyList<ModManifest> Ordered { get; }
+    public IReadOnlyList<OfcmIssue> Issues { get; }
+    public IReadOnlyList<PlannedItem> Items { get; }
+
+    private ContentPreflight(List<ModManifest> ordered, List<OfcmIssue> issues, List<PlannedItem> items)
+    {
+        Ordered = ordered;
+        Issues = issues;
+        Items = items;
+    }
+
+    private sealed record Claim(string Kind, string Key, string Mod, string Id, bool Native = false);
+
+    public static ContentPreflight Inspect(DependencyResolution resolved)
+    {
+        var issues = resolved.Issues.ToList();
+        var blocked = new HashSet<string>(StringComparer.Ordinal);
+        var claims = new List<Claim>();
+        var items = new List<PlannedItem>();
+        foreach (var mod in resolved.Ordered)
+        {
+            var registry = new ContentRegistry();
+            try
+            {
+                // Per-owner scratch registries ensure a malformed file cannot leave partial claims.
+                ContentFileLoader.Load(registry, mod);
+            }
+            catch (Exception e)
+            {
+                issues.Add(new OfcmIssue("content", e.Message, mod.Id, e));
+                blocked.Add(mod.Id);
+                continue;
+            }
+
+            foreach (var entry in registry.All)
+                claims.Add(new Claim("content ID", entry.Id, mod.Id, entry.Id));
+            foreach (var item in registry.Items)
+            {
+                items.Add(new PlannedItem(mod.Id, item.Id, item.SystemId));
+                claims.Add(new Claim("item systemId", item.SystemId, mod.Id, item.Id));
+            }
+            foreach (var fish in registry.Fish)
+                claims.Add(new Claim("fish key", fish.FishKey, mod.Id, fish.Id));
+            foreach (var map in registry.Maps)
+            {
+                foreach (var key in new[] { map.MapKey, map.SceneName, map.ServerLocationKey })
+                    if (!string.IsNullOrWhiteSpace(key))
+                        claims.Add(new Claim("map identity", key, mod.Id, map.Id));
+            }
+            foreach (var asset in registry.Assets.Where(asset => asset.IsAssetOverride))
+                claims.Add(new Claim("asset override",
+                    ContentRegistry.NormalizeResourceKey(asset.SourceBundle!, asset.SourceAssetId!), mod.Id, asset.Id));
+
+            if (mod.Native == null) continue;
+            foreach (var file in mod.Native.Files)
+                claims.Add(new Claim("native target", NativeClientPatchService.NormalizeRelative(file.Path),
+                    mod.Id, file.Id, true));
+            foreach (var scene in mod.Native.BuildScenes)
+            {
+                claims.Add(new Claim("scene name", scene.SceneName, mod.Id, scene.SceneName, true));
+                claims.Add(new Claim("scene path", NativeClientPatchService.NormalizeRelative(scene.SceneAssetPath),
+                    mod.Id, scene.SceneName, true));
+                claims.Add(new Claim("scene index", scene.SceneBuildIndex.ToString(), mod.Id, scene.SceneName, true));
+                claims.Add(new Claim("scene file", NativeClientPatchService.NormalizeRelative(scene.SceneFile),
+                    mod.Id, scene.SceneName, true));
+            }
+            foreach (var scene in mod.Native.ManagedScenes)
+            {
+                claims.Add(new Claim("scene name", scene.SceneName, mod.Id, scene.SceneName, true));
+                claims.Add(new Claim("scene path", NativeClientPatchService.NormalizeRelative(scene.SceneAssetPath),
+                    mod.Id, scene.SceneName, true));
+            }
+        }
+
+        foreach (var kind in claims.GroupBy(c => c.Kind))
+        {
+            var comparer = kind.Key == "content ID" ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
+            foreach (var group in kind.GroupBy(c => c.Key, comparer))
+            {
+                // A map may intentionally use the same key for several roles.
+                var owners = group.DistinctBy(c => (c.Mod, c.Id)).ToList();
+                if (owners.Count < 2) continue;
+                var names = string.Join(", ", owners.Select(c => $"{c.Mod} ({c.Id})"));
+                var message = $"Conflicting {kind.Key} '{group.Key}': {names}.";
+                if (kind.Key == "item systemId") message += " Use @name for Mod-local items.";
+                foreach (var owner in owners.Select(c => c.Mod).Distinct(StringComparer.Ordinal))
+                {
+                    blocked.Add(owner);
+                    issues.Add(new OfcmIssue(owners[0].Native ? "native-conflict" : "content-conflict", message, owner));
+                }
+            }
+        }
+
+        var ordered = new List<ModManifest>();
+        foreach (var mod in resolved.Ordered)
+        {
+            if (blocked.Contains(mod.Id)) continue;
+            var dependency = mod.Dependencies.FirstOrDefault(blocked.Contains);
+            if (dependency == null)
+            {
+                ordered.Add(mod);
+                continue;
+            }
+            blocked.Add(mod.Id);
+            issues.Add(new OfcmIssue("dependency", $"Dependency '{dependency}' failed content preflight.", mod.Id));
+        }
+        items.RemoveAll(item => blocked.Contains(item.ModId));
+        items.Sort((a, b) => StringComparer.Ordinal.Compare(a.ContentId, b.ContentId));
+        return new ContentPreflight(ordered, issues, items);
+    }
+}

@@ -2,20 +2,32 @@ using Rf4.Ofcm.Api;
 using Rf4.Ofcm.Core;
 
 internal sealed record ModValidation(int Manifests, int Disabled, IReadOnlyList<ModManifest> Ordered,
-    IReadOnlyList<OfcmIssue> Issues)
+    IReadOnlyList<OfcmIssue> Issues, IReadOnlyList<PlannedItem> Items)
 {
     public static ModValidation Inspect(string modsDirectory, string gameVersion)
     {
         var discovery = ModDiscovery.Discover(modsDirectory);
         var disabled = ModControlFile.LoadDisabledModIds(modsDirectory);
         var manifests = discovery.Manifests.Select(m => disabled.Contains(m.Id) ? m.WithEnabled(false) : m);
-        var resolution = new DependencyResolver().Resolve(manifests, gameVersion, OfcmApi.ParsedVersion);
+        var resolution = ContentPreflight.Inspect(
+            new DependencyResolver().Resolve(manifests, gameVersion, OfcmApi.ParsedVersion));
         return new(discovery.Manifests.Count, disabled.Count, resolution.Ordered,
-            discovery.Issues.Concat(resolution.Issues).ToList());
+            discovery.Issues.Concat(resolution.Issues).ToList(), resolution.Items);
     }
 
-    public void Print()
+    public void Print(bool json = false)
     {
+        if (json)
+        {
+            Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new
+            {
+                schema = 1, ok = Issues.Count == 0, manifests = Manifests, disabled = Disabled,
+                order = Ordered.Select(mod => mod.Id),
+                items = Items.Select(item => new { modId = item.ModId, contentId = item.ContentId, systemId = item.SystemId }),
+                issues = Issues.Select(issue => new { stage = issue.Stage, modId = issue.ModId, message = issue.Message })
+            }));
+            return;
+        }
         Console.WriteLine($"Manifests: {Manifests}");
         Console.WriteLine($"Disabled:  {Disabled}");
         Console.WriteLine($"Loadable:  {Ordered.Count}");
