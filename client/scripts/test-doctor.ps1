@@ -102,7 +102,14 @@ try {
         throw 'Doctor did not identify both global item owners'
     }
     Set-Fixture 'Mods/OFCM/.ofcm-disabled' 'example.other'
-    if ((Read-Report 1).mods.order[0].id -ne 'example.test') { throw 'Conflict survived disable' }
+    $restored = Read-Report 1
+    if ($restored.mods.order[0].id -ne 'example.test' -or $restored.issues.Count -ne 1 -or
+        $restored.issues[0].code -ne 'game.assembly') { throw 'Expected only the placeholder assembly failure' }
+    # The synthetic game must fail doctor. Its enabled Mod set must still validate independently.
+    $plan = & $playerPath validate "$root/Mods/OFCM" --json | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0 -or !$plan.ok -or $plan.order.Count -ne 1 -or $plan.order[0] -ne 'example.test') {
+        throw 'Enabled Mod set did not validate after disabling the conflicting owner'
+    }
     Write-Host 'Player diagnostics verified'
 } finally {
     $env:RF4_OFCM_PRIVATE_SERVER_ONLY = $ack
