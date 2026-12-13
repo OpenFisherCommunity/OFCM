@@ -28,21 +28,44 @@ def allocation(owner: str, local: str) -> dict:
     name = scoped_name(owner, local)
     digest = hashlib.sha256(f"ofcm.pathid.v1/{owner}/{local}".encode()).digest()
     path_id = (int.from_bytes(digest[:8], "little") & ((1 << 63) - 1)) or 1
-    return {"name": name, "assetPath": f"assets/ofcm/{owner}/{local}", "pathId": str(path_id)}
+    return {"name": name, "assetPath": f"assets/ofcm/{owner}/{local}", "pathId": str(path_id),
+            "cabName": "CAB-" + hashlib.sha256(name.encode()).hexdigest()[:32]}
+
+
+def bundle_identity(name: str, files: list[str]) -> dict[str, str]:
+    """Use actual serialized file names, excluding streamed companion files."""
+    cabs = sorted({file for file in files if file.lower().startswith("cab-")
+                   and not file.lower().endswith((".ress", ".resource"))})
+    if any("," in file for file in cabs):
+        raise ValueError("CAB names cannot contain commas")
+    result = {"bundleName": name} if name else {}
+    if cabs:
+        result["cabNames"] = ",".join(cabs)
+    return result
+
+
+def relative_bundle_path(value: str) -> str:
+    relative = value.replace("\\", "/")
+    if not relative or ":" in relative or any(p in ("", ".", "..") for p in relative.split("/")):
+        raise ValueError("Expected a Mod-relative bundle path")
+    return relative
 
 
 def fish_assets(owner: str, local: str, bundle: Path, bundle_file: str, family: str, model: str) -> dict:
     """Generate model declarations after the author has exported the scoped prefabs."""
     key = scoped_name(owner, local)
-    relative = bundle_file.replace("\\", "/")
-    if not relative or ":" in relative or any(p in ("", ".", "..") for p in relative.split("/")):
-        raise ValueError("Expected a Mod-relative bundle path")
+    relative = relative_bundle_path(bundle_file)
     if family.casefold() == model.casefold():
         raise ValueError("Family and model prefabs must differ")
     env = UnityPy.load(str(bundle))
     files = list(env.files.values())
     if len(files) != 1 or not hasattr(files[0], "files"):
         raise ValueError("Expected one Unity AssetBundle")
+    indexes = [obj.read_typetree() for obj in env.objects if obj.type.name == "AssetBundle"]
+    if len(indexes) != 1:
+        raise ValueError("Expected one AssetBundle metadata object")
+    index = indexes[0]
+    identity = bundle_identity(index.get("m_AssetBundleName") or index.get("m_Name"), list(files[0].files))
     container = env.container
     digest = sha256_file(bundle)
     entries = []
@@ -55,7 +78,7 @@ def fish_assets(owner: str, local: str, bundle: Path, bundle_file: str, family: 
         entries.append({
             "id": f"{owner}.fish.{local}.{role}", "kind": "asset", "assetKind": "FishModel",
             "bundleFile": relative, "assetPath": path,
-            "properties": {"fishRole": role, "sha256": digest, "unityVersion": obj.assets_file.unity_version},
+            "properties": {**identity, "fishRole": role, "sha256": digest, "unityVersion": obj.assets_file.unity_version},
         })
     return {"fishKey": key, "modelAssetIds": [entry["id"] for entry in entries], "content": entries}
 
@@ -366,19 +389,33 @@ def make_manifest(
     content_id: str,
     bundle_file: str,
     allow_monobehaviour: bool,
+    asset_kind: str = "AssetBundle",
+    asset_path: str | None = None,
+    dependencies: list[str] | None = None,
 ) -> dict[str, Any]:
-    first = report["asset_bundles"][0] if report["asset_bundles"] else {}
+    if len(report["asset_bundles"]) != 1 or len(report["bundle_files"]) != 1:
+        raise ValueError("Expected one bundle and one AssetBundle metadata object")
+    first = report["asset_bundles"][0]
+    identity = bundle_identity(first["asset_bundle_name"] or first["name"],
+                               report["bundle_files"][0]["serialized_files"])
     container = first.get("container", [])
     if not container:
         raise ValueError("bundle has no container asset path")
+    if asset_path is not None and asset_path not in container:
+        raise ValueError(f"Missing container path: {asset_path}")
+    refs = list(dict.fromkeys(dep.strip() for dep in dependencies or []))
+    if "" in refs or content_id in refs:
+        raise ValueError("Expected non-empty dependency IDs other than this content ID")
     return {
         "content": [{
             "id": content_id,
             "kind": "asset",
-            "assetKind": "AssetBundle",
-            "bundleFile": bundle_file,
-            "assetPath": container[0],
+            "assetKind": asset_kind,
+            "bundleFile": relative_bundle_path(bundle_file),
+            "assetPath": asset_path or container[0],
+            "dependencies": refs,
             "properties": {
+                **identity,
                 "sha256": report["sha256"],
                 "unityVersion": report["unity_version"] or "",
                 "allowMonoBehaviour": "true" if allow_monobehaviour else "false",
@@ -451,6 +488,10 @@ def main() -> int:
     manifest_parser.add_argument("bundle")
     manifest_parser.add_argument("--content-id", required=True)
     manifest_parser.add_argument("--bundle-file", required=True)
+    manifest_parser.add_argument("--asset-kind", default="AssetBundle",
+                                 choices=["AssetBundle", "Generic", "ItemModel", "ItemIcon", "FishModel", "MapThumbnail"])
+    manifest_parser.add_argument("--asset-path", help="exact container path (defaults to the first entry)")
+    manifest_parser.add_argument("--dependency", action="append", help="required OFCM asset ID, repeat as needed")
     manifest_parser.add_argument("--allow-monobehaviour", action="store_true")
 
     args = parser.parse_args()
@@ -490,6 +531,7 @@ def main() -> int:
             args.content_id,
             args.bundle_file,
             args.allow_monobehaviour,
+            args.asset_kind, args.asset_path, args.dependency,
         )
         print(json.dumps(manifest, ensure_ascii=False, indent=2))
         return 0

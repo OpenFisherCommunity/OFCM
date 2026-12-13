@@ -103,6 +103,19 @@ $verified | Select-Object id, version, clientRuntime, serverRuntime, dependencie
 
 签名使用 `bin/ofcm-sign.exe` 的 keygen、sign、verify。签名前确认成品不再变化，密钥另存。参数见 [签名](SIGNING.md)。可选的 Bundle 工具位于 SDK 根目录的 `tools/bundle`，请使用 Python 3.11 或更高版本的独立虚拟环境安装同目录下的 requirements.txt。
 
+### 独立资源的导出与预检
+
+在 SDK 目录中执行以下命令。导出前用 `allocate` 获取内部名称、CAB 名称、资源路径及候选 PathID。由导出器写入名称并同步引用。导出后用 `manifest` 读取成品中的实际标识。
+
+~~~powershell
+python tools/bundle/ofcm_bundle.py allocate example.alpha rod
+python tools/bundle/ofcm_bundle.py manifest assets/rod.bundle --content-id example.alpha.rod_model --bundle-file assets/rod.bundle --asset-kind ItemModel --asset-path assets/ofcm/example.alpha/rod.prefab --dependency example.shared.materials
+~~~
+
+将结果放入客户端内容文件。无依赖时省略 `--dependency`，多条依赖可重复指定。跨 Mod 引用要在 `mod.json` 中依赖提供方。物品的 `assetIds` 可引用此模型的内容 ID。该检查只确认引用存在，装备显示和组件绑定需要对应的运行时支持。
+
+地图场景可将同一资源包的 `properties` 和顶层 `dependencies` 填入地图声明。使用 `ofcm-dev check <目录>` 校验单包，再用 `ofcm-dev validate <Mods目录> --json` 核对已启用的整套内容。查看 `bundles` 中的文件、摘要、声明数及内部名称。名称列表为空表示没有相应声明，建议用新版工具重新生成。多作者可以使用相同的文件名，不同内容需要不同的内部标识。仅修改外部文件名无法解决内部冲突。
+
 ### 新增鱼包和资源预分配
 
 1. 按 [鱼种声明](CONTENT_API.md#鱼类与地图名册) 添加 fish、鱼种键、地图和权重。服务端也需要同步名册。模型优先打进自己目录下的 AssetBundle，通过 modelAssetIds 关联 FishModel。需要代码时用 OFCM 的 managed 或 native 入口加载自己的 DLL。

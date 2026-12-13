@@ -15,7 +15,9 @@ class NameTests(unittest.TestCase):
         obj = SimpleNamespace(type=SimpleNamespace(name="GameObject"),
                               assets_file=SimpleNamespace(unity_version="2022.3.62f3"))
         pointer = SimpleNamespace(deref=lambda: obj)
-        env = SimpleNamespace(files={"bundle": SimpleNamespace(files={})},
+        index = SimpleNamespace(type=SimpleNamespace(name="AssetBundle"),
+                                read_typetree=lambda: {"m_AssetBundleName": "marine"})
+        env = SimpleNamespace(files={"bundle": SimpleNamespace(files={"CAB-abc": None})}, objects=[index],
                               container={"family.prefab": pointer, "model.prefab": pointer})
         with tempfile.TemporaryDirectory() as temp, patch.object(ofcm_bundle.UnityPy, "load", return_value=env):
             bundle = Path(temp) / "sample.bundle"
@@ -25,6 +27,9 @@ class NameTests(unittest.TestCase):
             self.assertEqual(result["fishKey"], "ofcm_63321a3533541def_silver")
             self.assertEqual(result["modelAssetIds"], [row["id"] for row in result["content"]])
             self.assertEqual([row["properties"]["fishRole"] for row in result["content"]], ["family", "model"])
+            for record in result["content"]:
+                self.assertEqual(record["properties"]["bundleName"], "marine")
+                self.assertEqual(record["properties"]["cabNames"], "CAB-abc")
             for path, model in [("../models", "model.prefab"), ("models", "absent"), ("models", "family.prefab")]:
                 with self.assertRaises(ValueError):
                     ofcm_bundle.fish_assets(*args, path, "family.prefab", model)
@@ -35,6 +40,8 @@ class NameTests(unittest.TestCase):
         self.assertEqual(a, ofcm_bundle.allocation("example.alpha", "model"))
         self.assertNotEqual(a["assetPath"], b["assetPath"])
         self.assertNotEqual(a["pathId"], b["pathId"])
+        self.assertNotEqual(a["cabName"], b["cabName"])
+        self.assertRegex(a["cabName"], r"^CAB-[a-f0-9]{32}$")
         self.assertTrue(0 < int(a["pathId"]) < 1 << 63)
 
     def test_scoped_name_matches_client_and_server(self):
@@ -126,6 +133,21 @@ class OfcmBundleTests(unittest.TestCase):
         report["read_errors"] = ["Mesh:42: malformed index buffer"]
         errors = ofcm_bundle.validate_report(report, True)
         self.assertTrue(any("malformed index buffer" in error for error in errors))
+
+    def test_selected_asset_and_global_names(self):
+        report = base_report()
+        report["asset_bundles"][0].update(asset_bundle_name="", container=["default", "rod"])
+        report["bundle_files"][0]["serialized_files"] += ["CAB-sample.resS", "CAB-2", "CAB-2.resource"]
+        args = (report, "alpha.rod", "assets/same.bundle", False, "ItemModel")
+        asset = ofcm_bundle.make_manifest(*args, "rod", ["beta.base", "beta.base"])["content"][0]
+        self.assertEqual(asset["properties"]["bundleName"], "sample")
+        self.assertEqual(asset["properties"]["cabNames"], "CAB-2,CAB-sample")
+        self.assertEqual(asset["assetPath"], "rod")
+        self.assertEqual(asset["assetKind"], "ItemModel")
+        self.assertEqual(asset["dependencies"], ["beta.base"])
+        for path, deps in [("absent", []), ("rod", ["alpha.rod"]), ("rod", [" "])]:
+            with self.assertRaises(ValueError):
+                ofcm_bundle.make_manifest(*args, path, deps)
 
     def test_manifest_contains_integrity_metadata(self) -> None:
         manifest = ofcm_bundle.make_manifest(
