@@ -1,6 +1,7 @@
 #if !PLAYER
 using System.Diagnostics;
 using System.IO.Compression;
+using System.Security.Cryptography;
 using System.Text.Json;
 using Rf4.Ofcm.Core;
 
@@ -10,18 +11,59 @@ internal static class AuthorTools
     {
         if (args[0] == "check") return Check(args);
         if (args[0] == "new") return CreateProject(args);
-        if (args.Length != 3) throw new ArgumentException("Expected pack <directory> <output.zip>.");
+        var build = args[0] == "build";
+        if (args.Length is not (3 or 4) || args[1].StartsWith("--") || args[2].StartsWith("--") ||
+            (args.Length == 4 && args[3] != "--json"))
+        {
+            Console.Error.WriteLine(build
+                ? "Usage: build <project-directory|project.csproj> <output.zip> [--json]"
+                : "Usage: pack <staged-mod-directory> <output.zip> [--json]");
+            return 2;
+        }
+        var json = args.Length == 4;
+        try
+        {
+            var root = Path.GetFullPath(args[1]);
+            var output = Path.GetFullPath(args[2]);
+            if (!Path.GetExtension(output).Equals(".zip", StringComparison.OrdinalIgnoreCase) ||
+                !Directory.Exists(Path.GetDirectoryName(output)) || Path.Exists(output))
+                throw new ArgumentException("Choose a new .zip in an existing directory.");
+            if (!build) return Pack(root, output, json);
 
-        var root = Path.GetFullPath(args[1]);
-        var output = Path.GetFullPath(args[2]);
-        if (!Path.GetExtension(output).Equals(".zip", StringComparison.OrdinalIgnoreCase) ||
-            output.StartsWith(Path.TrimEndingDirectorySeparator(root) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            var stage = Directory.CreateTempSubdirectory("ofcm-build-");
+            try
+            {
+                ManagedBuild.Compile(root, stage.FullName);
+                return Pack(stage.FullName, output, json);
+            }
+            finally
+            {
+                try { stage.Delete(recursive: true); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    // A locked temporary file must not turn a published ZIP into a second JSON result.
+                    Console.Error.WriteLine($"Warning: cannot remove {stage.FullName}: {e.Message}");
+                }
+            }
+        }
+        catch (Exception error) when (json)
+        {
+            Console.WriteLine(JsonSerializer.Serialize(new { schema = 1, ok = false, error = error.Message }));
+            return 1;
+        }
+    }
+
+    private static int Pack(string root, string output, bool json)
+    {
+        var relative = Path.GetRelativePath(root, output);
+        if (!Path.IsPathRooted(relative) && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal))
         {
             throw new ArgumentException("Choose a .zip outside the staged directory.");
         }
         var package = Inspect(root);
-        foreach (var warning in package.Warnings) Console.Error.WriteLine($"Warning: {warning}");
         var temporary = output + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        long zipBytes;
+        string? sha256 = null;
         try
         {
             using (var zip = ZipFile.Open(temporary, ZipArchiveMode.Create))
@@ -29,14 +71,32 @@ internal static class AuthorTools
                 foreach (var file in package.Files.Order(StringComparer.Ordinal))
                     zip.CreateEntryFromFile(Path.Combine(root, file), file);
             }
+            zipBytes = new FileInfo(temporary).Length;
+            if (json)
+            {
+                using var stream = File.OpenRead(temporary);
+                sha256 = Convert.ToHexStringLower(SHA256.HashData(stream));
+            }
             File.Move(temporary, output);
         }
         finally
         {
             File.Delete(temporary);
         }
-        if (new FileInfo(output).Length > (256L << 20))
-            Console.Error.WriteLine("Warning: ZIP exceeds the server Web Manager limit of 256 MiB. Use directory deployment.");
+        if (zipBytes > (256L << 20))
+            package.Warnings.Add("ZIP exceeds the server Web Manager limit of 256 MiB. Use directory deployment.");
+        if (json)
+        {
+            Console.WriteLine(JsonSerializer.Serialize(new
+            {
+                schema = 1, ok = true, id = package.Mod.Id, version = package.Mod.Version,
+                apiVersion = package.Mod.ApiVersion, gameVersion = package.Mod.GameVersion,
+                fileCount = package.Files.Count, unpackedBytes = package.Bytes, output, zipBytes, sha256,
+                digests = package.Digests, warnings = package.Warnings
+            }));
+            return 0;
+        }
+        foreach (var warning in package.Warnings) Console.Error.WriteLine($"Warning: {warning}");
         Console.WriteLine($"Packed {package.Mod.Id} {package.Mod.Version}: {package.Files.Count} files -> {output}");
         return 0;
     }
@@ -64,7 +124,7 @@ internal static class AuthorTools
             File.WriteAllText(path, text.Replace("community.example.starter", args[1]));
         }
         Console.WriteLine(kind == "managed"
-            ? $"Build {target.FullName} with -p:OfcmSdkRoot=<sdk-directory>."
+            ? $"Run ofcm-dev build \"{target.FullName}\" {args[1]}.zip."
             : $"Edit shared/content.json and run ofcm-dev check \"{target.FullName}\".");
         return 0;
     }
@@ -119,7 +179,9 @@ internal static class AuthorTools
             var path = Path.GetRelativePath(root, item.FullName).Replace('\\', '/');
             if (item.Attributes.HasFlag(FileAttributes.ReparsePoint) || item.Name.StartsWith('.') ||
                 item.Name.ToLowerInvariant() is "bin" or "obj" or "config.yaml" or "gameassembly.dll" or "global-metadata.dat"
-                    or "rf4.ofcm.api.dll" or "rf4.ofcm.core.dll" or "rf4.ofcm.bepinex.dll" or "0harmony.dll" ||
+                    or "rf4.ofcm.api.dll" or "rf4.ofcm.core.dll" or "rf4.ofcm.bepinex.dll" or "0harmony.dll"
+                    or "ofcm.exe" or "ofcm.dll" or "rf4.ofcm.cli.exe" or "rf4.ofcm.cli.dll"
+                    or "ofcm-dev.exe" or "ofcm-dev.dll" or "ofcm-sign.exe" or "check-server.exe" ||
                 item.Extension.ToLowerInvariant() is ".cs" or ".csproj" or ".pdb" or ".pem" or ".key" or ".pfx" or ".p12" ||
                 (item.Name.Equals("mod.json", StringComparison.OrdinalIgnoreCase) && path != "mod.json"))
             {

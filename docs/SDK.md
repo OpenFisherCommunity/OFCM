@@ -3,8 +3,8 @@
 使用 PowerShell 7，在空工作目录运行下面的命令。将第一行改为解压后的 SDK 根目录，保留 `bin/internal` 和 `templates` 的相对位置。
 
 ```powershell
-$env:OFCM_SDK_ROOT = 'D:\Tools\OFCM-SDK'
-$dev = Join-Path $env:OFCM_SDK_ROOT 'bin\ofcm-dev.exe'
+$sdk = 'D:\Tools\OFCM-SDK'
+$dev = Join-Path $sdk 'bin\ofcm-dev.exe'
 ```
 
 ## 只写内容，创建双端声明式 Mod
@@ -22,14 +22,20 @@ if ($LASTEXITCODE) { throw '请修正上方报告的错误' }
 
 ## 编写 C# 逻辑，创建托管 Mod
 
-安装 .NET SDK（构建基线为 .NET 10 SDK，输出 net6.0）。`new` 默认使用 `managed` 模板。将自己的逻辑写入 `Starter.cs`，编译后检查输出目录。
+安装 .NET 10 SDK x64。无需克隆 OFCM 或安装游戏。`new` 默认使用 `managed` 模板。将自己的逻辑写入 `Starter.cs`，再用 `build` 生成可分发的 ZIP。
+
+建议在独立工作目录创建项目。构建从工程所在目录启动，会遵循该目录及其上级的 `global.json`。若提示找不到兼容 SDK，请核对该文件锁定的版本与 `dotnet --list-sdks` 的输出。
 
 ```powershell
 & $dev new community.example.demo .\Demo
-dotnet build .\Demo\Starter.csproj -c Release
-if ($LASTEXITCODE) { throw '编译失败' }
-& $dev pack .\Demo\bin\Release\net6.0 .\Demo.zip
+if ($LASTEXITCODE) { throw '创建项目失败' }
+& $dev build .\Demo .\Demo.zip
+if ($LASTEXITCODE) { throw '构建或检查失败' }
 ```
+
+**仅对可信工程执行 build。** MSBuild 会运行项目定义的构建任务。目录中有多个工程时请明确指定 `Demo\Starter.csproj`。工具自动向子进程提供当前 SDK 路径，将 Release/net6.0 输出写到新的临时目录并检查、打包。已存在的 ZIP 不会被覆盖。辅助文件应在工程中声明 `CopyToOutputDirectory`，例如 `<None Update="content\**\*" CopyToOutputDirectory="PreserveNewest" />`。
+
+需要手动整理文件或签名时，可设置 `$env:OFCM_SDK_ROOT = $sdk`，运行 `dotnet build .\Demo\Starter.csproj -c Release`，从 `Demo\bin\Release\net6.0` 整理出成品目录，再使用 `check`、签名工具和 `pack`。
 
 将成品 ZIP 解压到离线副本的 `Mods/OFCM/community.example.demo/`。自建工程使用模板中的 `Reference` 与 `Private=false`，只引用 SDK 的 `ref/net6.0/Rf4.Ofcm.Api.dll`。不要随 Mod 复制宿主实现。Native 示例位于 `samples/native-basic`，头文件位于 `sdk/native/include`。
 
@@ -38,17 +44,26 @@ if ($LASTEXITCODE) { throw '编译失败' }
 | 命令 | 输入和作用 |
 |---|---|
 | `check <directory> [--json]` | 单个已整理的 Mod 成品目录。只读检查，不加载 Mod DLL，不启动 sidecar，不要求其他 Mod 已安装 |
-| `pack <directory> <output.zip>` | 自动执行与 check 相同的检查。成功后将目录内文件按相对路径写入新的外部 ZIP，根目录直接包含 mod.json |
+| `build <project> <output.zip> [--json]` | 编译可信托管项目并对本次输出执行 pack |
+| `pack <directory> <output.zip> [--json]` | 自动执行与 check 相同的检查。成功后将目录内文件按相对路径写入新的外部 ZIP，根目录直接包含 mod.json |
 | `list`、`validate` | 接受 Mods 父目录，检查清单和启用集合的依赖。在实际组合中使用 |
 | `manifest`、`run` | 可能执行 Mod 代码，仅对可信测试目录显式调用 |
 
-成品目录只放运行所需文件。包含源码、`bin`、`obj`、宿主 DLL 或私钥等文件时，检查会失败。辅助程序和私有 DLL 需由作者自行放入成品目录。
+成品目录只放运行所需文件。包含源码、`bin`、`obj`、宿主 DLL 或私钥等文件时，检查会失败。不要打包 OFCM 的玩家程序、作者工具、签名工具或服务端检查器。自带辅助程序和私有 DLL 请避开这些保留文件名。
 
 - 客户端检查使用宿主的声明式内容注册规则，校验包内资产依赖、AssetBundle SHA-256、目标 Unity 版本和 copy 补丁的目标摘要。Unity 版本检查对 RF4 4.0.25034 和 `*` 使用 2022.3.62f3。QDP 还需在匹配基线上验证。
 - 服务端检查使用 SDK 自带的 `bin/internal/check-server.exe`，复用 Overlay 的内容解析和配置资源校验。声明 `server.configWireDirectory` 时，索引、9 个文件的长度、SHA-1 和版本表必须匹配。声明共享契约时，两端算出的哈希必须一致。
 - 单包检查不验证动态注册的内容、跨包资产是否齐全、代码能否运行或签名是否受信任。联调时还要检查实际启用组合与服务端协商。Web Manager 限制为 8192 个条目、解压后 512 MiB、ZIP 256 MiB，超限时工具发出警告。
 
 ### CI 读取结果
+
+`build` 和 `pack` 加上 `--json` 后，成功报告包含 `schema=1`、`ok=true`、Mod ID 和版本、`fileCount`、`unpackedBytes`、`digests`、`warnings`、输出绝对路径 `output`、ZIP 字节数 `zipBytes` 和 ZIP 的 `sha256`。构建日志写到标准错误。失败格式和退出码与 `check` 一致。
+
+```powershell
+$result = & $dev build .\Demo .\Demo-ci.zip --json | ConvertFrom-Json
+if ($LASTEXITCODE -or !$result.ok) { throw "构建失败 $($result.error)" }
+$result | Select-Object id, version, output, sha256
+```
 
 `check --json` 的标准输出是一个 JSON 对象。成功时返回 `schema=1`、`ok=true`、Mod 和版本信息、`fileCount`、`unpackedBytes`、`declaredClientContent`、`requiresNativePreparation`、`digests`、`warnings`。摘要按声明提供 `contractHash`、`serverHash` 和 `configWireFingerprint`。失败时返回 `schema=1`、`ok=false` 和 `error`。检查通过、检查失败、用法错误的退出码依次是 0、1、2。用法错误输出帮助文本。
 
