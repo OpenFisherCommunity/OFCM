@@ -52,6 +52,7 @@ public sealed class OfcmBepInExPlugin : BasePlugin
     private ISessionContext? _activeSession;
     private string _sessionEndpointLabel = "private-or-mock";
     private int _probeFailureLogged;
+    private FileStream? _assemblyGuard;
 
     public static OfcmBepInExPlugin? Instance { get; private set; }
 
@@ -164,6 +165,13 @@ public sealed class OfcmBepInExPlugin : BasePlugin
                 Log.LogError(safety.Message);
             }
 
+            return;
+        }
+
+        try { _assemblyGuard = GameBaseline.OpenVerified(root, gameVersion.Value); }
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            Log.LogError($"OFCM cannot verify GameAssembly.dll: {error.Message}");
             return;
         }
 
@@ -328,6 +336,8 @@ public sealed class OfcmBepInExPlugin : BasePlugin
 
     public override bool Unload()
     {
+        _assemblyGuard?.Dispose();
+        _assemblyGuard = null;
         AppDomain.CurrentDomain.ProcessExit -= OnProcessExit;
         OfcmUpdateComponent.Tick = null;
         EndCurrentSession();

@@ -66,6 +66,8 @@ function Install-SceneRuntime([string]$Destination) {
         '--target', "$Destination\packages", '-r', "$client\tools\native\requirements-win-x64.txt")
     Add-Content "$Destination\python311._pth" -Value "`npackages" -Encoding ascii
     Copy-Item "$client\tools\native\ofcm_native_scene.py" $Destination
+    Copy-Item "$client\tools\bundle\ofcm_rebase.py" $Destination
+    Invoke-BuildStep "$Destination\python.exe" @('-I', '-B', "$Destination\ofcm_rebase.py", '--help')
     Invoke-BuildStep "$Destination\python.exe" @('-B', "$Destination\ofcm_native_scene.py", '--help')
 }
 function Build-Sdk {

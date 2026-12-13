@@ -6,6 +6,9 @@ using Rf4.Ofcm.Core;
 var tests = new (string Name, Action Run)[]
 {
     ("manifest parses", ManifestParses),
+    ("native DLLs and modified catalog baselines are blocked", ProtectedBaselines),
+    ("shared targets require independent deltas and preparation", SharedBundles),
+    ("superseded and stale item bindings cannot win", StaleBindings),
     ("required client files gate dependencies", RequiredClientFiles),
     ("dependency order", DependencyOrder),
     ("missing dependency is isolated", MissingDependencyIsIsolated),
@@ -421,6 +424,100 @@ static void ConflictingOwners()
         using var clean = new OfcmHost(new OfcmHostOptions(root));
         AssertEqual(0, clean.Load().Issues.Count);
         AssertEqual(4, clean.Content.Items.Count);
+    });
+}
+
+static void StaleBindings()
+{
+    WithTempRoot(root =>
+    {
+        var old = new ItemContentDefinition("example.a.first", "old", "Old", 1);
+        var active = new ItemContentDefinition("example.b.next", "new", "New", 1);
+        var catalog = new Dictionary<string, int>();
+        var first = ItemNumericIdAllocator.Allocate(root, new[] { old }, Array.Empty<int>(), catalog);
+        ItemNumericIdAllocator.Commit(root, first.State);
+        var stale = ItemNumericIdAllocator.Allocate(root, new[] { old }, Array.Empty<int>(), catalog);
+        catalog["new"] = first.BySystemId["old"];
+        var fresh = ItemNumericIdAllocator.Allocate(root, new[] { active }, Array.Empty<int>(), catalog);
+        AssertEqual(active.Id, fresh.State.Items.Single().ContentId);
+        ItemNumericIdAllocator.Commit(root, fresh.State);
+        try { ItemNumericIdAllocator.Commit(root, stale.State); }
+        catch (IOException)
+        {
+            var back = ItemNumericIdAllocator.Allocate(root, new[] { old, active }, Array.Empty<int>(), catalog);
+            AssertTrue(back.BySystemId["old"] != back.BySystemId["new"]);
+            return;
+        }
+        throw new Exception("Stale binding writer accepted.");
+    });
+}
+
+static void ProtectedBaselines()
+{
+    WithTempRoot(root =>
+    {
+        var dll = Path.Combine(root, GameBaseline.AssemblyName);
+        File.WriteAllText(dll, "fixture");
+        var rejected = false;
+        try { using var stream = GameBaseline.OpenVerified(root, GameBaseline.Version); }
+        catch (InvalidDataException) { rejected = true; }
+        AssertTrue(rejected);
+        foreach (var path in new[] { "GameAssembly.dll", "./GAMEASSEMBLY.DLL.", "other.dll",
+                     "rf4_x64_Data/Data/fishes", "rf4_x64_Data/Data/lures", "rf4_x64_Data/Data/baits" })
+        {
+            File.WriteAllText(Path.Combine(root, "mod.json"), $$"""
+                { "id":"example.owner","version":"1.0.0","client":{"runtime":"none","native":{
+                  "files":[{"id":"data","path":"{{path}}","source":"data.qdp","mode":"qdp",
+                  "baseSha256":"{{new string('a', 64)}}","targetSha256":"{{new string('b', 64)}}"}]
+                } } }
+                """);
+            try { ManifestLoader.LoadFromFile(Path.Combine(root, "mod.json")); }
+            catch (ManifestException error) when (error.Message.Contains("Protected") || error.Message.Contains("original")) { continue; }
+            throw new Exception($"Unprotected target {path}");
+        }
+    });
+}
+
+static void SharedBundles()
+{
+    WithTempRoot(root =>
+    {
+        var mods = Path.Combine(root, "mods");
+        var target = Path.Combine(root, "example.bin");
+        File.WriteAllText(target, "unchanged");
+        var sha = Sha256Hex(target);
+        void Add(string id, string hash, string? merge, string mode = "qdp")
+        {
+            var owner = Directory.CreateDirectory(Path.Combine(mods, id)).FullName;
+            File.WriteAllText(Path.Combine(owner, "data.qdp"), "invalid");
+            var file = new { id = "data", path = "example.bin", source = "data.qdp", mode,
+                baseSha256 = hash, targetSha256 = new string('b', 64), merge };
+            File.WriteAllText(Path.Combine(owner, "mod.json"), JsonSerializer.Serialize(new
+            {
+                id, version = "1.0.0", client = new { runtime = "none", native = new { files = new[] { file } } }
+            }));
+        }
+        NativeClientPatchPlan Plan() => NativeClientPatchService.Plan(mods, root, GameBaseline.Version, OfcmApi.ParsedVersion);
+        Add("example.b", sha, NativeClientFile.Additive);
+        Add("example.a", sha, null);
+        AssertTrue(Plan().HasBlockingIssues);
+        Add("example.a", new string('a', 64), NativeClientFile.Additive);
+        AssertTrue(Plan().HasBlockingIssues);
+        Add("example.a", sha, NativeClientFile.Additive, "copy");
+        AssertTrue(Plan().HasBlockingIssues);
+        Add("example.a", sha, NativeClientFile.Additive);
+        var plan = Plan();
+        AssertTrue(!plan.HasBlockingIssues && plan.HasSharedTargets);
+        AssertTrue(!NativeClientPatchService.Apply(plan, root).Ok);
+        AssertTrue(!NativeClientPatchService.Reconcile(plan, root).Ok);
+        try { using var session = NativeBundleMergeService.Prepare(plan, root, "unused", "unused"); }
+        catch (EndOfStreamException)
+        {
+            AssertEqual("unchanged", File.ReadAllText(target));
+            AssertTrue(!File.Exists(Path.Combine(root, ".ofcm/native/state.json")));
+            return;
+        }
+        throw new Exception("Unverified inputs were accepted.");
     });
 }
 

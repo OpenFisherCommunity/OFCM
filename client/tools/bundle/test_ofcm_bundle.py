@@ -9,6 +9,14 @@ import ofcm_bundle
 
 
 class NameTests(unittest.TestCase):
+    def test_object_allocation(self):
+        a = ofcm_bundle.allocation("example.alpha", "model")
+        b = ofcm_bundle.allocation("example.beta", "model")
+        self.assertEqual(a, ofcm_bundle.allocation("example.alpha", "model"))
+        self.assertNotEqual(a["assetPath"], b["assetPath"])
+        self.assertNotEqual(a["pathId"], b["pathId"])
+        self.assertTrue(0 < int(a["pathId"]) < 1 << 63)
+
     def test_scoped_name_matches_client_and_server(self):
         self.assertEqual(ofcm_bundle.scoped_name("example.alpha", "float"), "ofcm_63321a3533541def_float")
         self.assertNotEqual(ofcm_bundle.scoped_name("example.beta", "float"), "ofcm_63321a3533541def_float")

@@ -76,7 +76,7 @@ public static class NativeSceneMergeService
                 new[] { "inspect", "--baseline", baselinePath });
             var baselineSceneCount = ReadRequiredInt(baselineReport, "sceneCount");
             var bindings = LoadBindings(bindingPath, baselineSceneCount);
-            var assigned = Allocate(plan.ManagedScenes, bindings, baselineSceneCount);
+            var assigned = Allocate(plan.ManagedScenes, bindings, baselineSceneCount, OccupiedLevels(plan, gameRoot));
             var generatedPath = GenerateMergedGlobal(
                 baselinePath,
                 nativeStateDirectory,
@@ -94,12 +94,12 @@ public static class NativeSceneMergeService
                     assigned.Count == 0 ? baselineSceneCount : assigned.Max(row => row.BuildIndex) + 1),
                 Scenes = MergeBindings(bindings.Scenes, assigned)
             };
+            var preparedPlan = AddGeneratedFiles(plan, assigned, generatedPath, gameRoot);
             if (persistBindings)
             {
                 WriteJson(bindingPath, nextBindings);
             }
 
-            var preparedPlan = AddGeneratedFiles(plan, assigned, generatedPath, gameRoot);
             return new NativeSceneMergeResult
             {
                 Ok = true,
@@ -222,23 +222,46 @@ public static class NativeSceneMergeService
         return state;
     }
 
+    private static HashSet<int> OccupiedLevels(NativeClientPatchPlan plan, string gameRoot)
+    {
+        var occupied = plan.BuildScenes.Select(s => s.SceneBuildIndex).ToHashSet();
+        var statePath = Path.Combine(gameRoot, StateDirectoryName, "state.json");
+        var created = File.Exists(statePath)
+            ? NativeClientPatchService.ReadState(statePath).Files.Where(f => !f.OriginalExists)
+                .Select(f => f.TargetRelativePath).ToHashSet(StringComparer.OrdinalIgnoreCase)
+            : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var existing = Directory.EnumerateFileSystemEntries(Path.Combine(gameRoot, "rf4_x64_Data"))
+            .Select(path => "rf4_x64_Data/" + Path.GetFileName(path)).Where(path => !created.Contains(path));
+        const string prefix = "rf4_x64_Data/level";
+        foreach (var path in existing.Concat(plan.Files.Select(f => f.TargetRelativePath)))
+            if (path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) &&
+                int.TryParse(path.AsSpan(prefix.Length), out var index) && index >= 0)
+                occupied.Add(index);
+        return occupied;
+    }
+
     private static List<NativeSceneBinding> Allocate(
         IReadOnlyList<NativeManagedSceneClaim> claims,
         NativeSceneBindingState state,
-        int baselineSceneCount)
+        int baselineSceneCount,
+        HashSet<int> occupied)
     {
+        if (state.Schema != 1 || state.Scenes.Any(row => row.BuildIndex < baselineSceneCount) ||
+            state.Scenes.DistinctBy(row => row.BuildIndex).Count() != state.Scenes.Count)
+            throw new InvalidDataException("Invalid or duplicate persisted scene build index.");
         var previous = state.Scenes.ToDictionary(row => row.SceneKey, StringComparer.Ordinal);
         var used = new HashSet<int>(state.Scenes.Select(row => row.BuildIndex));
         var next = Math.Max(
             baselineSceneCount,
-            Math.Max(state.NextBuildIndex, used.Count == 0 ? baselineSceneCount : used.Max() + 1));
+            Math.Max(state.NextBuildIndex, used.Count == 0 ? baselineSceneCount : checked(used.Max() + 1)));
+        used.UnionWith(occupied);
         var result = new List<NativeSceneBinding>();
         foreach (var claim in claims
                      .OrderBy(row => row.OwnerModId, StringComparer.Ordinal)
                      .ThenBy(row => row.SceneName, StringComparer.Ordinal))
         {
             var key = $"{claim.OwnerModId}\n{claim.SceneName}";
-            var buildIndex = previous.TryGetValue(key, out var bound) && bound.BuildIndex >= baselineSceneCount
+            var buildIndex = previous.TryGetValue(key, out var bound) && !occupied.Contains(bound.BuildIndex)
                 ? bound.BuildIndex
                 : AllocateIndex(used, ref next, baselineSceneCount);
             used.Add(buildIndex);
@@ -262,9 +285,9 @@ public static class NativeSceneMergeService
         next = Math.Max(next, baselineSceneCount);
         while (used.Contains(next))
         {
-            next++;
+            next = checked(next + 1);
         }
-        return next++;
+        return checked(next++);
     }
 
     private static IReadOnlyList<NativeSceneBinding> MergeBindings(

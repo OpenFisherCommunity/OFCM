@@ -144,36 +144,58 @@ def merge_index(base, current, extension):
     original, active, donor = map(entries, (base, current, extension))
     for variant, paths in ((current, active), (extension, donor)):
         require(variant["m_PreloadTable"][:len(preloads)] == preloads, "Base preloads changed")
+        for key in paths.keys() - original.keys():
+            path, value = paths[key]
+            start, size = value["preloadIndex"], value["preloadSize"]
+            require(start >= 0 and size >= 0 and start + size <= len(variant["m_PreloadTable"]),
+                    f"Invalid preload range: {path}")
+            require(not start < len(preloads) < start + size, f"Preload range crosses base boundary: {path}")
         require(all(paths.get(k) == v for k, v in original.items()), "Base container changed")
         require(all(variant.get(k) == v for k, v in base.items() if k not in ("m_PreloadTable", "m_Container")),
                 "Bundle identity or dependencies changed")
     delta = len(current["m_PreloadTable"]) - len(preloads)
-    for key in donor.keys() - original.keys():
+    for key in sorted(donor.keys() - original.keys()):
         path, value = donor[key]
         require(key not in active, f"Both variants added {path}")
-        start, size = value["preloadIndex"], value["preloadSize"]
-        require(start >= 0 and size >= 0 and start + size <= len(extension["m_PreloadTable"]),
-                f"Invalid preload range: {path}")
-        if start >= len(preloads):
-            value = dict(value, preloadIndex=start + delta)
-        else:
-            require(start + size <= len(preloads), f"Preload range crosses base boundary: {path}")
+        if value["preloadIndex"] >= len(preloads):
+            value = dict(value, preloadIndex=value["preloadIndex"] + delta)
         active[key] = (path, value)
     return dict(current, m_Container=sorted(active.values()),
                 m_PreloadTable=current["m_PreloadTable"] + extension["m_PreloadTable"][len(preloads):])
 
 
+def validate_variant(base, variant):
+    require(variant.prefix == base.prefix and variant.resource == base.resource
+            and variant.members[0][2:] == base.members[0][2:] and variant.types == base.types
+            and variant.after == base.after and variant.root.path_id == base.root.path_id
+            and variant.file.target_platform == base.file.target_platform, "Incompatible bundle metadata or stream")
+    for key, obj in base.objects.items():
+        other = variant.objects.get(key)
+        require(other and obj.type_id == other.type_id and
+                (obj is base.root or obj.get_raw_data() == other.get_raw_data()), f"Base object changed: {key}")
+
+    for pointer in variant.index["m_PreloadTable"][len(base.index["m_PreloadTable"]):]:
+        if pointer["m_FileID"] == 0 and pointer["m_PathID"] != 0:
+            require(pointer["m_PathID"] in variant.objects, "Dangling local preload")
+    for path, value in variant.index["m_Container"]:
+        pointer = value["asset"]
+        if pointer["m_FileID"] == 0 and pointer["m_PathID"] != 0:
+            require(pointer["m_PathID"] in variant.objects, f"Dangling container entry: {path}")
+
+
+def check_only(base, donor):
+    with ExitStack() as stack:
+        def read(path):
+            return Bundle(stack.enter_context(path.open("rb")),
+                          stack.enter_context(tempfile.TemporaryFile(dir=donor.parent)))
+        original, variant = read(base), read(donor)
+        validate_variant(original, variant)
+        merge_index(original.index, original.index, variant.index)
+
+
 def merge(base, current, extension):
     for variant in (current, extension):
-        require(variant.prefix == base.prefix and variant.resource == base.resource
-                and variant.members[0][2:] == base.members[0][2:] and variant.types == base.types
-                and variant.after == base.after and variant.root.path_id == base.root.path_id
-                and variant.file.target_platform == base.file.target_platform, "Incompatible bundle metadata or stream")
-        for key, obj in base.objects.items():
-            other = variant.objects.get(key)
-            require(other and obj.type_id == other.type_id and
-                    (obj is base.root or obj.get_raw_data() == other.get_raw_data()), f"Base object changed: {key}")
-
+        validate_variant(base, variant)
     added = extension.objects.keys() - base.objects.keys()
     conflicts = added & current.objects.keys()
     require(not conflicts, f"Overlapping object IDs: {sorted(conflicts)[:5]}")
@@ -306,6 +328,45 @@ def write_patch(source, output, copies, patch):
     return {"baseSha256": source_hash.hex(), "targetSha256": target_hash.hex(), "size": size}
 
 
+def merge_checked(original, active, expanded, output, stack, temp):
+    copies = write_bundle(active, merge(original, active, expanded), output)
+    result = Bundle(output, stack.enter_context(tempfile.TemporaryFile(dir=temp)))
+    expected = merge_index(original.index, active.index, expanded.index)
+    require(result.index == expected and result.resource == active.resource, "Output index or resource mismatch")
+    require(result.objects.keys() == active.objects.keys() | expanded.objects.keys(), "Object set mismatch")
+    for key, obj in result.objects.items():
+        source = active.objects.get(key) or expanded.objects[key]
+        require(obj.type_id == source.type_id and
+                (key == result.root.path_id or obj.get_raw_data() == source.get_raw_data()),
+                f"Output object mismatch: {key}")
+    return copies, result
+
+
+def compose(base, inputs, output):
+    """Fold independently materialized donors in the order supplied by OFCM."""
+    require(len(inputs) >= 2, "At least two contributors required")
+    if output.exists():
+        raise FileExistsError(output)
+    with tempfile.TemporaryDirectory(dir=output.parent) as temp:
+        def read(stack, path):
+            return Bundle(stack.enter_context(path.open("rb")),
+                          stack.enter_context(tempfile.TemporaryFile(dir=temp)))
+
+        with ExitStack() as original_files:
+            original = read(original_files, base)
+            current = inputs[0]
+            for number, donor in enumerate(inputs[1:]):
+                pending = Path(temp) / str(number)
+                with ExitStack() as step:
+                    active, expanded = read(step, current), read(step, donor)
+                    stream = step.enter_context(pending.open("w+b"))
+                    merge_checked(original, active, expanded, stream, step, temp)
+                if number:
+                    current.unlink()
+                current = pending
+        current.rename(output)
+
+
 def rebase(base, current, extension, patch):
     if patch.exists():
         raise FileExistsError(patch)
@@ -317,16 +378,7 @@ def rebase(base, current, extension, patch):
 
             original, active, expanded = map(read, (base, current, extension))
             output = stack.enter_context(tempfile.TemporaryFile(dir=temp))
-            copies = write_bundle(active, merge(original, active, expanded), output)
-            result = Bundle(output, stack.enter_context(tempfile.TemporaryFile(dir=temp)))
-            expected = merge_index(original.index, active.index, expanded.index)
-            require(result.index == expected and result.resource == active.resource, "Output index or resource mismatch")
-            require(result.objects.keys() == active.objects.keys() | expanded.objects.keys(), "Object set mismatch")
-            for key, obj in result.objects.items():
-                source = active.objects.get(key) or expanded.objects[key]
-                require(obj.type_id == source.type_id and
-                        (key == result.root.path_id or obj.get_raw_data() == source.get_raw_data()),
-                        f"Output object mismatch: {key}")
+            copies, result = merge_checked(original, active, expanded, output, stack, temp)
             path = Path(temp) / "patch"
             with path.open("wb") as stream:
                 report = write_patch(active.stream, output, copies, stream)
@@ -339,6 +391,24 @@ def rebase(base, current, extension, patch):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("base", "current", "extension", "patch"):
-        parser.add_argument("--" + name, type=Path, required=True)
-    print(json.dumps(rebase(**vars(parser.parse_args()))))
+    parser.add_argument("--base", type=Path, required=True)
+    parser.add_argument("--input", dest="inputs", type=Path, action="append")
+    parser.add_argument("--output", type=Path)
+    for name in ("current", "extension", "patch"):
+        parser.add_argument("--" + name, type=Path)
+    parser.add_argument("--check-only", action="store_true")
+    args = parser.parse_args()
+    if args.check_only:
+        if len(args.inputs or []) != 1 or any((args.output, args.current, args.extension, args.patch)):
+            parser.error("--check-only requires a base and one input")
+        check_only(args.base, args.inputs[0])
+        raise SystemExit(0)
+    if args.inputs and args.output and not any((args.current, args.extension, args.patch)):
+        compose(args.base, args.inputs, args.output)
+    elif len(args.inputs or []) == 1 and args.patch and not (args.current or args.extension or args.output):
+        # Export only the author's additions, referenced to the unmodified baseline.
+        print(json.dumps(rebase(args.base, args.base, args.inputs[0], args.patch)))
+    elif all((args.current, args.extension, args.patch)) and not (args.inputs or args.output):
+        print(json.dumps(rebase(args.base, args.current, args.extension, args.patch)))
+    else:
+        parser.error("Supply --input --patch, --input ... --output or --current --extension --patch")

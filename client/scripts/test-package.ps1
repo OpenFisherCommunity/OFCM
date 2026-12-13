@@ -279,10 +279,13 @@ try {
         $env:RF4_OFCM_PRIVATE_SERVER_ONLY = '0'
         Invoke-PackageTest $player @('prepare') 1
         $env:RF4_OFCM_PRIVATE_SERVER_ONLY = '1'
-        Invoke-PackageTest $player @('prepare')
+        Invoke-PackageTest $player @('prepare') 1
+        if (Test-Path "$root\.ofcm\native\state.json") { throw 'Missing game assembly did not block prepare' }
         Invoke-PackageTest $player @('manifest',"$root\Mods\OFCM") 2
         Invoke-PackageTest "$root\tools\ofcm\Rf4.Ofcm.Cli.exe" @('validate',"$root\Mods\OFCM")
         Invoke-PackageTest "$root\tools\ofcm\scene\python.exe" @('-B',"$root\tools\ofcm\scene\ofcm_native_scene.py",'--help')
+        Invoke-PackageTest "$root\tools\ofcm\scene\python.exe" @('-I','-B',"$root\tools\ofcm\scene\ofcm_rebase.py",'--help')
+        Invoke-PackageTest "$root\tools\ofcm\scene\python.exe" @('-I','-B',"$PSScriptRoot\..\tools\bundle\test_composition.py",$player)
     } elseif ($info.target -ne 'Staging') { throw 'Unknown distribution' }
     Write-Host "Verified $archivePath"
 } finally {

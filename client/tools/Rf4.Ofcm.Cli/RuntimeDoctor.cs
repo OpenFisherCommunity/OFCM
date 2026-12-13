@@ -116,6 +116,11 @@ internal static class RuntimeDoctor
             if (!File.Exists(Path.Combine(root, file))) findings.Add(new(code, $"Missing: {file}", file));
         }
         Check("game.missing", "rf4_x64.exe");
+        try { using var baseline = GameBaseline.OpenVerified(root, GameVersion); }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            findings.Add(new("game.assembly", $"Cannot verify GameAssembly.dll: {e.Message}", GameBaseline.AssemblyName));
+        }
         foreach (var file in new[] { "winhttp.dll", "doorstop_config.ini", "dotnet/coreclr.dll",
             "BepInEx/core/BepInEx.Unity.IL2CPP.dll", ApiPath,
             "BepInEx/plugins/OFCM/Rf4.Ofcm.Core.dll", "BepInEx/plugins/OFCM/Rf4.Ofcm.BepInEx.dll" })
@@ -142,6 +147,7 @@ internal static class RuntimeDoctor
         {
             Check("playerTools.missing", "tools/ofcm/scene/python.exe");
             Check("playerTools.missing", "tools/ofcm/scene/ofcm_native_scene.py");
+            Check("playerTools.missing", "tools/ofcm/scene/ofcm_rebase.py");
         }
 
         OfcmSafetyDecision policy;

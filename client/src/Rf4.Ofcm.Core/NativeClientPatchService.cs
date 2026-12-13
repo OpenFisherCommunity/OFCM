@@ -17,6 +17,9 @@ public static class NativePatchStatuses
 
 public sealed class NativeClientPatchEntry
 {
+    public string? Merge { get; init; }
+    public string? CompositionHash { get; init; }
+    internal string BaselinePath { get; init; } = string.Empty;
     public string Id { get; init; } = string.Empty;
     public string OwnerModId { get; init; } = string.Empty;
     public string SourcePath { get; init; } = string.Empty;
@@ -63,6 +66,11 @@ public sealed class NativeClientPatchPlan
     public string? Region { get; init; }
     public string? BaselineGlobalGameManagersSha256 { get; init; }
 
+    public bool HasSharedTargets => Files.GroupBy(f => NativeClientPatchService.NormalizeRelative(f.TargetRelativePath),
+        StringComparer.OrdinalIgnoreCase).Any(g => g.Count() > 1);
+
+    public bool RequiresComposition => HasSharedTargets || Files.Any(f => f.Merge != null);
+
     public bool HasBlockingIssues =>
         Issues.Count > 0 ||
         Files.Any(file => file.Status is not (NativePatchStatuses.Pending or NativePatchStatuses.UpToDate or NativePatchStatuses.OptionalMissing)) ||
@@ -89,6 +97,7 @@ public sealed class NativeClientPatchState
 
 public sealed class NativeClientPatchStateFile
 {
+    public string? CompositionHash { get; init; }
     public string Id { get; init; } = string.Empty;
     public string OwnerModId { get; init; } = string.Empty;
     public string TargetRelativePath { get; init; } = string.Empty;
@@ -127,7 +136,8 @@ public static class NativeClientPatchService
         var issues = discovery.Issues.Concat(resolution.Issues).ToList();
         var files = new List<NativeClientPatchEntry>();
         var statePath = Path.Combine(gameRoot, StateDirectoryName, StateFileName);
-        var originals = againstOriginal && File.Exists(statePath)
+        var hashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var originals = File.Exists(statePath)
             ? ReadState(statePath).Files.ToDictionary(row => row.TargetRelativePath, StringComparer.OrdinalIgnoreCase)
             : null;
         var scenes = new List<NativeBuildSceneClaim>();
@@ -155,9 +165,10 @@ public static class NativeClientPatchService
             {
                 var target = SafeCombine(gameRoot, file.Path);
                 var relative = NormalizeRelative(file.Path);
-                var original = originals?.GetValueOrDefault(relative);
+                var original = againstOriginal || file.Merge != null ? originals?.GetValueOrDefault(relative) : null;
                 var baseline = original is null ? target : original.BackupPath;
-                var hash = file.Variants.Count > 0 && File.Exists(baseline) ? Sha256File(baseline) : null;
+                if (!hashes.TryGetValue(baseline, out var hash) && File.Exists(baseline))
+                    hashes.Add(baseline, hash = Sha256File(baseline));
                 var variant = file.Variants.FirstOrDefault(v =>
                     string.Equals(hash, v.BaseSha256, StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(hash, v.TargetSha256, StringComparison.OrdinalIgnoreCase));
@@ -170,6 +181,8 @@ public static class NativeClientPatchService
                     TargetRelativePath = relative,
                     TargetPath = target,
                     Mode = file.Mode,
+                    BaselinePath = baseline,
+                    Merge = file.Merge,
                     BaseSha256 = (variant?.BaseSha256 ?? file.BaseSha256)?.Trim().ToLowerInvariant(),
                     TargetSha256 = (variant?.TargetSha256 ?? file.TargetSha256).Trim().ToLowerInvariant(),
                     Backup = file.Backup,
@@ -279,8 +292,9 @@ public static class NativeClientPatchService
         };
     }
 
-    private static bool Matches(NativeClientPatchStateFile row, NativeClientPatchEntry file) =>
+    internal static bool Matches(NativeClientPatchStateFile row, NativeClientPatchEntry file) =>
         string.Equals(row.TargetRelativePath, file.TargetRelativePath, StringComparison.OrdinalIgnoreCase) &&
+        row.CompositionHash == file.CompositionHash &&
         string.Equals(row.InstalledSha256, file.TargetSha256, StringComparison.OrdinalIgnoreCase);
 
     private static NativeClientPatchApplyResult Current() => new()
@@ -292,7 +306,7 @@ public static class NativeClientPatchService
     // Requires a plan computed with againstOriginal: true, including any generated scene files.
     public static NativeClientPatchApplyResult Reconcile(NativeClientPatchPlan plan, string gameDirectory)
     {
-        if (plan.HasBlockingIssues || plan.ManagedScenes.Any(scene => scene.BuildIndex < 0))
+        if (plan.HasBlockingIssues || plan.RequiresComposition || plan.ManagedScenes.Any(scene => scene.BuildIndex < 0))
         {
             return new() { Ok = false, Messages = new[] { "Cannot reconcile an invalid or incomplete plan." } };
         }
@@ -314,16 +328,19 @@ public static class NativeClientPatchService
             return Current();
         }
 
-        var restore = Restore(gameDirectory);
-        if (!restore.Ok || desired.Count == 0)
-        {
-            return restore;
-        }
-        return Apply(plan, gameDirectory);
+        return desired.Count == 0 ? Restore(gameDirectory) : ApplyCore(plan, gameDirectory, replacing: true);
     }
 
-    public static NativeClientPatchApplyResult Apply(NativeClientPatchPlan plan, string gameDirectory)
+    public static NativeClientPatchApplyResult Apply(NativeClientPatchPlan plan, string gameDirectory) =>
+        ApplyCore(plan, gameDirectory, replacing: false);
+
+    private static NativeClientPatchApplyResult ApplyCore(NativeClientPatchPlan plan, string gameDirectory, bool replacing)
     {
+        if (plan.Files.Any(f => GameBaseline.Protected(f.TargetRelativePath) ||
+            !string.Equals(SafeCombine(gameDirectory, f.TargetRelativePath), f.TargetPath, StringComparison.OrdinalIgnoreCase)))
+            return new() { Ok = false, Messages = new[] { "Protected or invalid native target." } };
+        if (plan.RequiresComposition)
+            return new() { Ok = false, Messages = new[] { "Shared native targets require bundle preparation." } };
         if (plan.ManagedScenes.Any(scene => scene.BuildIndex < 0))
         {
             return new NativeClientPatchApplyResult
@@ -350,7 +367,7 @@ public static class NativeClientPatchService
         var gameRoot = Path.GetFullPath(gameDirectory);
         var stateDirectory = Path.Combine(gameRoot, StateDirectoryName);
         var statePath = Path.Combine(stateDirectory, StateFileName);
-        if (File.Exists(statePath))
+        if (!replacing && File.Exists(statePath))
         {
             var existing = ReadState(statePath);
             var match = existing.Files.All(row => plan.Files.Any(file =>
@@ -403,6 +420,12 @@ public static class NativeClientPatchService
                 }
             }
 
+            // Finish decoding and checking every donor before replacing a working installation.
+            if (replacing)
+            {
+                var restore = Restore(gameDirectory);
+                if (!restore.Ok) return restore;
+            }
             foreach (var file in pending)
             {
                 var backupPath = SafeCombine(backupDirectory, file.TargetRelativePath);
@@ -412,6 +435,9 @@ public static class NativeClientPatchService
                 {
                     File.Copy(file.TargetPath, backupPath, overwrite: true);
                 }
+                var originalHash = exists ? Sha256File(backupPath) : null;
+                if (file.BaseSha256 != null && !string.Equals(originalHash, file.BaseSha256, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException($"Native base changed since planning: {file.TargetRelativePath}");
                 stateFiles.Add(new NativeClientPatchStateFile
                 {
                     Id = file.Id,
@@ -420,7 +446,8 @@ public static class NativeClientPatchService
                     TargetPath = file.TargetPath,
                     BackupPath = exists ? backupPath : string.Empty,
                     OriginalExists = exists,
-                    OriginalSha256 = exists ? Sha256File(backupPath) : null,
+                    OriginalSha256 = originalHash,
+                    CompositionHash = file.CompositionHash,
                     InstalledSha256 = file.TargetSha256
                 });
             }
@@ -591,7 +618,7 @@ public static class NativeClientPatchService
         }
 
         var targetHash = baselineHash ?? Sha256File(baseline);
-        if (string.Equals(targetHash, entry.TargetSha256, StringComparison.OrdinalIgnoreCase))
+        if (entry.Merge == null && string.Equals(targetHash, entry.TargetSha256, StringComparison.OrdinalIgnoreCase))
         {
             entry.Status = NativePatchStatuses.UpToDate;
             entry.Message = "Native target already matches.";
@@ -612,12 +639,17 @@ public static class NativeClientPatchService
         issues.Add(new OfcmIssue("native-base", entry.Message, entry.OwnerModId));
     }
 
-    private static List<string> CheckTransaction(NativeClientPatchState state, string gameDirectory, bool allowRestored)
+    internal static List<string> CheckTransaction(NativeClientPatchState state, string gameDirectory, bool allowRestored)
     {
         var errors = new List<string>();
         var root = Path.GetFullPath(gameDirectory);
         foreach (var row in state.Files)
         {
+            if (GameBaseline.Protected(row.TargetRelativePath))
+            {
+                errors.Add($"Protected native target in transaction: {row.TargetRelativePath}");
+                continue;
+            }
             var target = SafeCombine(root, row.TargetRelativePath);
             if (!string.Equals(target, row.TargetPath, StringComparison.OrdinalIgnoreCase))
             {
@@ -700,7 +732,8 @@ public static class NativeClientPatchService
                 File.Copy(file.SourcePath, destination, overwrite: true);
                 return;
             case "qdp":
-                Qdp1Codec.DecodeFile(file.SourcePath, file.TargetPath, destination);
+                Qdp1Codec.DecodeFile(file.SourcePath,
+                    string.IsNullOrEmpty(file.BaselinePath) ? file.TargetPath : file.BaselinePath, destination);
                 return;
             default:
                 throw new InvalidOperationException($"Unsupported native file mode '{file.Mode}'.");
@@ -731,14 +764,14 @@ public static class NativeClientPatchService
         }
     }
 
-    private static string Sha256File(string path)
+    internal static string Sha256File(string path)
     {
         using var stream = File.OpenRead(path);
         using var sha = SHA256.Create();
         return Convert.ToHexString(sha.ComputeHash(stream)).ToLowerInvariant();
     }
 
-    private static NativeClientPatchState ReadState(string path) =>
+    internal static NativeClientPatchState ReadState(string path) =>
         JsonSerializer.Deserialize<NativeClientPatchState>(File.ReadAllText(path), JsonOptions) ??
         throw new InvalidDataException($"Invalid native patch state: {path}");
 
