@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Only the signatures used by the plugin. These references must never ship. -->
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AssemblyName>$(Contract)</AssemblyName>
+    <AssemblyVersion>0.0.0.0</AssemblyVersion>
+    <AssemblyVersion Condition="'$(Contract)' == 'Il2Cppmscorlib'">4.0.0.0</AssemblyVersion>
+    <AssemblyVersion Condition="'$(Contract)' == 'UnityEngine.UI'">1.0.0.0</AssemblyVersion>
+    <ProduceReferenceAssembly>false</ProduceReferenceAssembly>
+    <ProduceOnlyReferenceAssembly>true</ProduceOnlyReferenceAssembly>
+    <DebugType>none</DebugType>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(Contract).cs" />
+    <Reference Include="$(EngineRefs)\*.dll" Private="false" />
+    <Reference Include="$(BepInExRoot)\BepInEx\core\Il2CppInterop.Runtime.dll" Private="false" />
+  </ItemGroup>
+</Project>

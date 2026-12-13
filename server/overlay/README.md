@@ -26,7 +26,7 @@ git -C D:\Code\rf4_server_simulator checkout 5cdae93eff49c6944a8e3947fd15652e0dc
 只检查兼容性：
 
 ```powershell
-.serveroverlayapply.ps1 -Target D:Codef4_server_simulator -CheckOnly
+.\server\overlay\apply.ps1 -Target D:\Code\rf4_server_simulator -CheckOnly
 ```
 
 ## 验证
@@ -34,13 +34,13 @@ git -C D:\Code\rf4_server_simulator checkout 5cdae93eff49c6944a8e3947fd15652e0dc
 脚本会克隆固定提交到临时目录、应用 Overlay 并执行 `go test -count=1 ./...`：
 
 ```powershell
-.serveroverlayerify.ps1
+.\server\overlay\verify.ps1
 ```
 
 保留临时 checkout 便于排查：
 
 ```powershell
-.serveroverlayerify.ps1 -Keep
+.\server\overlay\verify.ps1 -Keep
 ```
 
 ## 内容

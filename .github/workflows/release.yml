@@ -1,0 +1,101 @@
+name: OFCM distributions
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  release:
+    types: [published, released]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  client:
+    if: github.event_name != 'pull_request' && !github.event.release.prerelease
+    uses: ./.github/workflows/client-tests.yml
+  overlay:
+    if: github.event_name != 'pull_request' && !github.event.release.prerelease
+    uses: ./.github/workflows/server-overlay.yml
+
+  packages:
+    if: ${{ !github.event.release.prerelease }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.3'
+          cache: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - name: Test publication and retention
+        run: node --test scripts/publish-release.test.cjs
+      - name: Build and verify public archives
+        shell: pwsh
+        run: ./scripts/build-release.ps1
+      - uses: actions/upload-artifact@v7
+        if: github.event_name != 'pull_request'
+        with:
+          name: public-distributions
+          path: artifacts/release/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 5
+          overwrite: true
+
+  publish:
+    needs: [client, overlay, packages]
+    if: >-
+      github.event_name != 'pull_request' &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) &&
+      (github.event_name != 'release' || !github.event.release.prerelease)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    concurrency:
+      group: ofcm-publish-${{ github.ref == 'refs/heads/main' && 'preview' || github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: public-distributions
+          path: artifacts/release/
+      - name: Verify uploads, publish and retain one preview
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const { publish } = require('./scripts/publish-release.cjs')
+            await publish({ github, context, core })
+
+  manual-preview:
+    if: github.event_name == 'release' && github.event.release.prerelease
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: ofcm-publish-preview
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/github-script@v8
+        with:
+          script: |
+            const { retainLatestPreview } = require('./scripts/publish-release.cjs')
+            await retainLatestPreview(github, context.repo, context.payload.release.id)

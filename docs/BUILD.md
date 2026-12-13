@@ -29,7 +29,7 @@ $env:UnityInteropRoot = 'D:\path\to\interop-rf4-4.0.25034'
 dotnet build .\client\OFCM.sln -c Debug
 ```
 
-`UnityInteropRoot` 必须包含 `UnityEngine.CoreModule.dll`、`Il2Cppmscorlib.dll` 等与目标客户端匹配的 interop。没有匹配 interop 时，只能构建 API/Core/测试，不能构建 BepInEx 插件。
+`UnityInteropRoot` 必须包含 `UnityEngine.CoreModule.dll`、`Il2Cppmscorlib.dll` 等与目标客户端匹配的 interop。无游戏文件的公开构建可使用下文的 `-CompileContracts`。实际游玩仍需匹配的本地 interop。
 
 ## 生成 interop
 
@@ -46,13 +46,30 @@ dotnet run --project .\client\tools\Rf4.Ofcm.InteropGen\Rf4.Ofcm.InteropGen.cspr
 
 生成物只用于本地构建，不要提交。
 
+## 自动发布
+
+[发行工作流](../.github/workflows/release.yml) 在 Windows x64 上构建 Client、Sdk、ServerOverlay，生成 `SHA256SUMS.txt`。PR 会试构建并运行发布逻辑测试，没有发布权限。客户端、服务端 Overlay 和发行包检查全部通过后，发布任务才获得写入权限。
+
+- 合入 `main` 自动创建 `preview-<提交前12位>` 预发布，也可以在 Actions 选中 `main` 手动重跑。过期提交会跳过。自动预发布上传、核对并公开后，按发布时间仅保留最新一条公开预发布。手动在 GitHub 页面发布预览版时也会执行清理，附件需自行提供。正式版与草稿均保留。仅自动创建的旧预览标签会一起清理。
+- 推送 `v主版本.次版本.补丁版本` 标签自动发布正式版。也支持从 GitHub Releases 页面发布该格式的正式标签并补传附件。标签代表 OFCM 发行版本，与 API 版本、游戏版本和上游模拟器版本独立。已发布的同名文件不会被覆盖。
+- 新建发行先暂存为草稿，逐个核对远端文件大小和 SHA-256。若上传中断，修复原因后重跑同一个工作流。只有自动化自己创建的同一提交的草稿可被重用。
+
+在干净的源码 checkout 中使用下列命令本地验收，输出在 `artifacts/release/`，不会上传。
+
+```powershell
+node --test scripts/publish-release.test.cjs
+.\scripts\build-release.ps1 -Python 'C:\Python311\python.exe'
+```
+
+公开 Client 构建使用 `-CompileContracts`，从 `client/compile-contracts` 的最小接口声明生成仅用于编译的引用程序集。这些文件和私有 interop 均不会打包。若插件新增 Unity 接口，请同步维护声明，并在同一提交、SDK 版本和配置下分别用本机 interop 与 `-CompileContracts` 打包，比较 `BepInEx/plugins/OFCM` 下三个 DLL 的 SHA-256。签名、继承关系或枚举值变化都需要复核。Staging 仍使用真实本机引用。
+
 ## 打包
 
 在仓库根目录使用 Windows x64 PowerShell 7.2+、.NET 10 SDK。发行物默认写入 `artifacts/`，已有同名目录或 ZIP 时停止，可传 `-ArtifactName`。不要手动合并 CLI 的 net10.0 和插件的 net6.0 文件。
 
 | 目标 | 维护者构建依赖 | 交付范围 |
 |---|---|---|
-| Client | 匹配的本机 interop、Python 3.11 x64 和 pip | BepInEx、三枚宿主 DLL、玩家 CLI、私有场景运行环境、默认配置。排除游戏与 interop |
+| Client | 本机 interop 或 `-CompileContracts`、Python 3.11 x64 和 pip | BepInEx、三枚宿主 DLL、玩家 CLI、私有场景运行环境、默认配置。排除游戏与 interop |
 | Sdk | Go 1.27.3，构建签名程序和静态检查程序 | net6.0 API 引用、`build/Ofcm.Mod.props`、模板、Native 示例、作者 CLI、资源工具和文档。无需游戏副本 |
 | Staging | 同 Client | 从本地补充 interop，可选示例。只用于本机，禁止上传 |
 
