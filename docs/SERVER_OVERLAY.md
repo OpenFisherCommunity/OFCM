@@ -71,6 +71,12 @@ go test -count=1 ./...
 - store/admin 增加 `ofcm_` 迁移、内容、绑定和 Web Manager。
 - 独立模块位于 `files/internal/ofcm*`、`files/cmd/ofcm-*`。
 
+## 与 SDK 共用的校验
+
+`files/internal/ofcmwire` 校验单个配置资源目录并计算指纹。gameserver 保留全局选择、冲突检测和回退逻辑。SDK 的 `check` 与 `pack` 使用相同的解析器，对声明无效的包直接报错。作者可以在发布前修复资源，避免部署后才发现服务器回退到内置配置。
+
+修改 `ofcmwire`、`ofcmmod` 或 `ofcmcontent` 时，同时运行 [SDK 打包验证](BUILD.md#打包) 和本页的 Overlay 全量验证。
+
 ## 升级上游
 
 1. 更新自己的工作区到目标提交。

@@ -1,5 +1,7 @@
 # Mod 开发
 
+先看 [SDK 快速开始](SDK.md)。纯内容项目可用 `new <id> <directory> --template declarative`，托管项目可用默认模板。发布前对成品目录执行 `check`。
+
 ## 选择运行方式
 
 | 方式 | 适用场景 | 入口 |

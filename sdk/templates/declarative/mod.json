@@ -1,0 +1,22 @@
+{
+  "id": "community.example.starter",
+  "version": "1.0.0",
+  "apiVersion": "0.8.0",
+  "gameVersion": "4.0.25034",
+  "client": {
+    "enabled": true,
+    "runtime": "declarative",
+    "contentFiles": ["shared/content.json"]
+  },
+  "server": {
+    "enabled": true,
+    "required": false,
+    "runtime": "none",
+    "protocol": "ofcm.mod.v1",
+    "contentFiles": ["shared/content.json"]
+  },
+  "shared": {
+    "contractFile": "shared/content.json",
+    "contractVersion": 1
+  }
+}

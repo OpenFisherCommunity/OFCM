@@ -21,7 +21,7 @@ static int CliMain(string[] args)
 
     var command = args[0];
 #if !PLAYER
-    if (command is "pack" or "new")
+    if (command is "pack" or "new" or "check")
     {
         return AuthorTools.Execute(args);
     }
@@ -457,7 +457,8 @@ static void PrintUsage()
     Console.WriteLine("  native verify | restore --game-dir <game-dir>");
 #endif
 #if !PLAYER
-    Console.WriteLine("  new <mod-id> <empty-directory>");
+    Console.WriteLine("  new <mod-id> <empty-directory> [--template managed|declarative]");
+    Console.WriteLine("  check <staged-mod-directory> [--json]");
     Console.WriteLine("  pack <staged-mod-directory> <output.zip>");
     Console.WriteLine("  manifest | run <mods-dir> (executes trusted mod code)");
 #endif

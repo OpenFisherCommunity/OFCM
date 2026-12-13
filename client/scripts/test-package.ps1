@@ -10,6 +10,52 @@ function Invoke-PackageTest([string]$Program, [string[]]$Arguments, [int]$Expect
     & $Program @Arguments
     if ($LASTEXITCODE -ne $Expected) { throw "$Program $Arguments returned $LASTEXITCODE (expected $Expected)" }
 }
+function Test-AuthorChecks([string]$Dev, [string]$Work) {
+    $mod = New-Item -Path "$Work\author test" -ItemType Directory
+    # Intentionally invalid DLL bytes. Static checks must never load the entry.
+    Set-Content "$mod\Example.dll" 'fixture'
+    Set-Content "$mod\contract.json" '{}'
+    Set-Content "$mod\server.json" '{"content":[]}'
+    Set-Content "$mod\demo.bundle" 'bundle'
+    $hash = (Get-FileHash "$mod\demo.bundle").Hash
+    $asset = @{
+        dependencies=@('example.external.asset')
+        id='example.demo.asset'; kind='asset'; bundleFile='demo.bundle'; assetPath='assets/demo'
+        properties=@{sha256=$hash; unityVersion='2022.3.62f3'}
+    }
+    @{content=@($asset)} | ConvertTo-Json -Depth 6 | Set-Content "$mod\client.json"
+    @{
+        id='example.demo'; version='1.0.0'; apiVersion='0.8.0'; dependencies=@('example.external')
+        client=@{enabled=$true; runtime='managed'; entry='Example.dll'; contentFiles=@('client.json')}
+        server=@{enabled=$true; runtime='none'; contentFiles=@('server.json')}
+        shared=@{contractFile='contract.json'}
+    } | ConvertTo-Json -Depth 6 | Set-Content "$mod\mod.json"
+    $report = Invoke-PackageTest $Dev @('check',"$mod",'--json') | ConvertFrom-Json
+    if (!$report.ok -or $report.schema -ne 1 -or $report.declaredClientContent -ne 1 -or
+        $report.digests.serverHash.Length -ne 64 -or $report.digests.contractHash.Length -ne 64) {
+        throw 'Incomplete static package report'
+    }
+    Invoke-PackageTest $Dev @('pack',"$mod","$Work\valid-dual.zip")
+    $asset.dependencies = @('example.demo.missing')
+    @{content=@($asset)} | ConvertTo-Json -Depth 6 | Set-Content "$mod\client.json"
+    $bad = Invoke-PackageTest $Dev @('check',"$mod",'--json') 1 | ConvertFrom-Json
+    if ($bad.ok -or $bad.error -notmatch 'example.demo.missing') { throw 'Missing local asset accepted' }
+    $asset.dependencies = @($asset.id)
+    @{content=@($asset)} | ConvertTo-Json -Depth 6 | Set-Content "$mod\client.json"
+    $bad = Invoke-PackageTest $Dev @('check',"$mod",'--json') 1 | ConvertFrom-Json
+    if ($bad.ok -or $bad.error -notmatch 'cycle') { throw 'Asset cycle accepted' }
+    $asset.dependencies = @()
+    @{content=@($asset)} | ConvertTo-Json -Depth 6 | Set-Content "$mod\client.json"
+    Set-Content "$mod\server.json" '{"content":[{"id":"example.other.bad","kind":"item"}]}'
+    $bad = Invoke-PackageTest $Dev @('check',"$mod",'--json') 1 | ConvertFrom-Json
+    if ($bad.ok -or $bad.error -notmatch 'outside mod') { throw 'Invalid server namespace accepted' }
+    Set-Content "$mod\server.json" '{"content":[]}'
+    Set-Content "$mod\demo.bundle" 'changed'
+    $bad = Invoke-PackageTest $Dev @('check',"$mod",'--json') 1 | ConvertFrom-Json
+    if ($bad.ok -or $bad.error -notmatch 'SHA-256 mismatch') { throw 'Changed bundle accepted' }
+    Invoke-PackageTest $Dev @('pack',"$mod","$Work\invalid-dual.zip") 1
+    if (Test-Path "$Work\invalid-dual.zip") { throw 'Published a corrupt bundle' }
+}
 $previousAck = $env:RF4_OFCM_PRIVATE_SERVER_ONLY
 try {
     [IO.Compression.ZipFile]::ExtractToDirectory($archivePath, $root)
@@ -26,6 +72,14 @@ try {
         Invoke-PackageTest "$root\bin\ofcm-dev.exe" @('prepare','--game-dir',$root) 2
         if ((Test-Path "$root\BepInEx") -or !(Test-Path "$root\bin\ofcm-sign.exe")) { throw 'Invalid SDK layout' }
         $dev = "$root\bin\ofcm-dev.exe"
+        Test-AuthorChecks $dev $temp
+        $content = "$temp\declarative\example.shared"
+        Invoke-PackageTest $dev @('new','example.shared',$content,'--template','declarative')
+        $report = Invoke-PackageTest $dev @('check',$content,'--json') | ConvertFrom-Json
+        if (!$report.ok -or $report.id -ne 'example.shared' -or $report.declaredClientContent -ne 1 -or
+            !$report.digests.contractHash -or !$report.digests.serverHash) { throw 'Invalid declarative template' }
+        Invoke-PackageTest $dev @('pack',$content,"$temp\shared.zip")
+        Invoke-PackageTest $dev @('run',"$temp\declarative")
         $project = "$temp\demo"
         $out = "$project\bin\Release\net6.0"
         Invoke-PackageTest $dev @('new','example.demo',$project)

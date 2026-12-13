@@ -229,8 +229,12 @@ internal sealed class ContentRegistry : IContentCatalog
         return false;
     }
 
-    public void ValidateOwnerReferences(string ownerModId)
+    public void ValidateOwnerReferences(string ownerModId, bool standalonePackage = false)
     {
+        // Static inspection cannot resolve assets supplied by other packages.
+        bool Missing(string id) => !_assets.ContainsKey(id) &&
+            (!standalonePackage || id.StartsWith(ownerModId + ".", StringComparison.Ordinal));
+
         lock (_gate)
         {
             var ownedAssets = _assets.Values
@@ -245,7 +249,7 @@ internal sealed class ContentRegistry : IContentCatalog
                     {
                         throw new InvalidDataException($"OFCM asset dependency cycle: asset '{asset.Id}' depends on itself.");
                     }
-                    if (!_assets.ContainsKey(dependency))
+                    if (Missing(dependency))
                     {
                         throw new InvalidDataException(
                             $"OFCM asset dependency missing: '{asset.Id}' requires '{dependency}'.");
@@ -259,7 +263,7 @@ internal sealed class ContentRegistry : IContentCatalog
             {
                 foreach (var assetId in fish.ModelAssetIds)
                 {
-                    if (!_assets.ContainsKey(assetId))
+                    if (Missing(assetId))
                     {
                         throw new InvalidDataException(
                             $"OFCM fish model asset missing: fish '{fish.Id}' requires '{assetId}'.");

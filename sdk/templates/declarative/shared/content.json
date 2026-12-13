@@ -1,0 +1,10 @@
+{
+  "content": [
+    {
+      "id": "community.example.starter.example",
+      "kind": "example",
+      "displayName": "Example entry",
+      "properties": { "color": "blue" }
+    }
+  ]
+}

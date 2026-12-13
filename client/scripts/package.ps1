@@ -72,6 +72,9 @@ function Build-Sdk {
     foreach ($name in 'Starter.csproj','Starter.cs','mod.json') {
         Copy-Item "$repo\sdk\templates\managed\$name" $template
     }
+    $shared = New-PackageDirectory "$dist\templates\declarative\shared"
+    Copy-Item "$repo\sdk\templates\declarative\mod.json" "$dist\templates\declarative"
+    Copy-Item "$repo\sdk\templates\declarative\shared\content.json" $shared
     $include = New-PackageDirectory "$dist\sdk\native\include"
     Copy-Item "$repo\sdk\native\include\ofcm_native_api.h" $include
     $sample = New-PackageDirectory "$dist\samples\native-basic"
@@ -85,19 +88,27 @@ function Build-Sdk {
         'CONTENT_NEGOTIATION','ASSET_RESOURCE_SPEC','NATIVE_MOD_ABI','SIGNING','SECURITY') {
         Copy-Item "$repo\docs\$name.md" $docs
     }
-    Copy-Item "$repo\docs\SDK.md" "$dist\README.md"
+    (Get-Content "$repo\docs\SDK.md" -Raw).Replace('(SIGNING.md)', '(docs/SIGNING.md)') |
+        Set-Content "$dist\README.md" -Encoding utf8NoBOM
 
-    # The signing command only needs the overlay signing module and the Go standard library.
-    $work = New-PackageDirectory "$repo\artifacts\build\$ArtifactName\sign"
+    # Only compile standalone modules. No simulator checkout or game data is needed.
+    $work = New-PackageDirectory "$repo\artifacts\build\$ArtifactName\$([guid]::NewGuid())"
     $overlay = "$repo\server\overlay\files"
-    foreach ($path in 'cmd\ofcm-sign\main.go','internal\ofcmsigning\signing.go') {
-        $folder = New-PackageDirectory (Split-Path "$work\$path")
-        Copy-Item "$overlay\$path" $folder
+    foreach ($module in 'ofcmsigning','ofcmmod','ofcmcontent','ofcmwire') {
+        $folder = New-PackageDirectory "$work\internal\$module"
+        Copy-Item "$overlay\internal\$module\*.go" $folder -Exclude '*_test.go'
     }
+    $sign = New-PackageDirectory "$work\cmd\ofcm-sign"
+    Copy-Item "$overlay\cmd\ofcm-sign\main.go" $sign
+    $check = New-PackageDirectory "$work\cmd\check-server"
+    Copy-Item "$repo\sdk\tools\check-server\*.go" $check
     Push-Location $work
     try {
         'module rf4server', '', 'go 1.27.3' | Set-Content go.mod -Encoding ascii
         Invoke-BuildStep go @('build','-trimpath','-buildvcs=false','-o',"$dist\bin\ofcm-sign.exe",'./cmd/ofcm-sign')
+        Invoke-BuildStep go @('test','-count=1','./cmd/check-server')
+        $helpers = New-PackageDirectory "$dist\bin\internal"
+        Invoke-BuildStep go @('build','-trimpath','-buildvcs=false','-o',"$helpers\check-server.exe",'./cmd/check-server')
     } finally { Pop-Location }
 }
 function Build-Client {

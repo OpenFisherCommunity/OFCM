@@ -53,7 +53,7 @@ dotnet run --project .\client\tools\Rf4.Ofcm.InteropGen\Rf4.Ofcm.InteropGen.cspr
 | 目标 | 维护者构建依赖 | 交付范围 |
 |---|---|---|
 | Client | 匹配的本机 interop、Python 3.11 x64 和 pip | BepInEx、三枚宿主 DLL、玩家 CLI、私有场景运行环境、默认配置。排除游戏与 interop |
-| Sdk | Go 1.27.3，构建独立签名程序 | net6.0 API 引用、模板、Native 示例、作者 CLI、资源工具和文档。无需游戏副本 |
+| Sdk | Go 1.27.3，构建签名程序和静态检查程序 | net6.0 API 引用、模板、Native 示例、作者 CLI、资源工具和文档。无需游戏副本 |
 | Staging | 同 Client | 从本地补充 interop，可选示例。只用于本机，禁止上传 |
 
 ```powershell
@@ -66,7 +66,7 @@ dotnet run --project .\client\tools\Rf4.Ofcm.InteropGen\Rf4.Ofcm.InteropGen.cspr
 
 Client 和 Staging 使用 `-UnityInteropRoot` 指定本机目录，默认读取 `client/.deps/interop-rf4-4.0.25034`。构建时校验 BepInEx 与嵌入式 Python 压缩包哈希，pip 按 `client/tools/native/requirements-win-x64.txt` 安装场景依赖。分发前检查第三方许可。每包包含相对路径和 SHA-256 清单 `ofcm-package.json`，用于核对构建内容，不能替代发行签名。
 
-旧 `package-bepinex.ps1` 转发到 Staging，`-SkipInterop` 只跳过复制。只有本机 Staging 可显式使用 `-IncludeMetadata -MetadataSource <path>`。验证脚本会解压到临时目录并执行工具和模板，仅对自己构建的包使用。
+旧 `package-bepinex.ps1` 转发到 Staging，`-SkipInterop` 只跳过复制。只有本机 Staging 可显式使用 `-IncludeMetadata -MetadataSource <path>`。SDK 构建直接使用 Overlay 中的 ofcmmod、ofcmcontent 和 ofcmwire 源码，不需要完整模拟器。验证脚本会解压到临时目录并执行工具和模板，仅对自己构建的包使用。
 
 ## 服务端 Overlay
 

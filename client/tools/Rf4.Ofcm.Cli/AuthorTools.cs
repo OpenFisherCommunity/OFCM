@@ -1,26 +1,16 @@
 #if !PLAYER
+using System.Diagnostics;
 using System.IO.Compression;
+using System.Text.Json;
 using Rf4.Ofcm.Core;
 
 internal static class AuthorTools
 {
     public static int Execute(string[] args)
     {
-        if (args.Length != 3) throw new ArgumentException("Expected new <id> <directory> or pack <directory> <output.zip>");
-        if (args[0] == "new")
-        {
-            if (!ManifestValidation.IsValidModId(args[1])) throw new ArgumentException("Invalid mod id.");
-            var target = Directory.CreateDirectory(args[2]);
-            if (target.EnumerateFileSystemInfos().Any()) throw new IOException("Choose an empty directory.");
-            var template = Path.Combine(AppContext.BaseDirectory, "..", "templates", "managed");
-            foreach (var file in Directory.GetFiles(template))
-            {
-                File.WriteAllText(Path.Combine(target.FullName, Path.GetFileName(file)),
-                    File.ReadAllText(file).Replace("community.example.starter", args[1]));
-            }
-            Console.WriteLine($"Build {target.FullName} with -p:OfcmSdkRoot=<sdk-directory>.");
-            return 0;
-        }
+        if (args[0] == "check") return Check(args);
+        if (args[0] == "new") return CreateProject(args);
+        if (args.Length != 3) throw new ArgumentException("Expected pack <directory> <output.zip>.");
 
         var root = Path.GetFullPath(args[1]);
         var output = Path.GetFullPath(args[2]);
@@ -29,7 +19,100 @@ internal static class AuthorTools
         {
             throw new ArgumentException("Choose a .zip outside the staged directory.");
         }
+        var package = Inspect(root);
+        foreach (var warning in package.Warnings) Console.Error.WriteLine($"Warning: {warning}");
+        var temporary = output + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            using (var zip = ZipFile.Open(temporary, ZipArchiveMode.Create))
+            {
+                foreach (var file in package.Files.Order(StringComparer.Ordinal))
+                    zip.CreateEntryFromFile(Path.Combine(root, file), file);
+            }
+            File.Move(temporary, output);
+        }
+        finally
+        {
+            File.Delete(temporary);
+        }
+        if (new FileInfo(output).Length > (256L << 20))
+            Console.Error.WriteLine("Warning: ZIP exceeds the server Web Manager limit of 256 MiB. Use directory deployment.");
+        Console.WriteLine($"Packed {package.Mod.Id} {package.Mod.Version}: {package.Files.Count} files -> {output}");
+        return 0;
+    }
+
+    private static int CreateProject(string[] args)
+    {
+        if (args.Length != 3 && !(args.Length == 5 && args[3] == "--template" && args[4] is "managed" or "declarative"))
+        {
+            Console.Error.WriteLine("Usage: new <id> <directory> [--template managed|declarative]");
+            return 2;
+        }
+        if (!ManifestValidation.IsValidModId(args[1])) throw new ArgumentException("Invalid mod id.");
+        var kind = args.Length == 5 ? args[4] : "managed";
+        var template = Path.Combine(AppContext.BaseDirectory, "..", "templates", kind);
+        var files = kind == "managed"
+            ? new[] { "mod.json", "Starter.cs", "Starter.csproj" }
+            : new[] { "mod.json", "shared/content.json" };
+        var inputs = files.ToDictionary(file => file, file => File.ReadAllText(Path.Combine(template, file)));
+        var target = Directory.CreateDirectory(args[2]);
+        if (target.EnumerateFileSystemInfos().Any()) throw new IOException("Choose an empty directory.");
+        foreach (var (file, text) in inputs)
+        {
+            var path = Path.Combine(target.FullName, file);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, text.Replace("community.example.starter", args[1]));
+        }
+        Console.WriteLine(kind == "managed"
+            ? $"Build {target.FullName} with -p:OfcmSdkRoot=<sdk-directory>."
+            : $"Edit shared/content.json and run ofcm-dev check \"{target.FullName}\".");
+        return 0;
+    }
+
+    private sealed record Package(ModManifest Mod, HashSet<string> Files, long Bytes, int DeclaredContent,
+        Dictionary<string, string> Digests, List<string> Warnings);
+
+    private static int Check(string[] args)
+    {
+        if (args.Length is not (2 or 3) || args[1] == "--json" || (args.Length == 3 && args[2] != "--json"))
+        {
+            Console.Error.WriteLine("Usage: check <staged-mod-directory> [--json]");
+            return 2;
+        }
+        var json = args.Length == 3;
+        try
+        {
+            var package = Inspect(Path.GetFullPath(args[1]));
+            var mod = package.Mod;
+            if (json)
+            {
+                Console.WriteLine(JsonSerializer.Serialize(new
+                {
+                    schema = 1, ok = true, id = mod.Id, version = mod.Version, apiVersion = mod.ApiVersion,
+                    gameVersion = mod.GameVersion, fileCount = package.Files.Count, unpackedBytes = package.Bytes,
+                    declaredClientContent = package.DeclaredContent, requiresNativePreparation = mod.Native != null,
+                    digests = package.Digests, warnings = package.Warnings
+                }));
+            }
+            else
+            {
+                Console.WriteLine($"OK {mod.Id} {mod.Version}: {package.Files.Count} files, {package.Bytes} bytes");
+                foreach (var pair in package.Digests) Console.WriteLine($"{pair.Key}: {pair.Value}");
+                foreach (var warning in package.Warnings) Console.Error.WriteLine($"Warning: {warning}");
+            }
+            return 0;
+        }
+        catch (Exception error) when (json)
+        {
+            Console.WriteLine(JsonSerializer.Serialize(new { schema = 1, ok = false, error = error.Message }));
+            return 1;
+        }
+    }
+
+    private static Package Inspect(string root)
+    {
         var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        long bytes = 0;
         var options = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = 0, IgnoreInaccessible = false };
         foreach (var item in new DirectoryInfo(root).EnumerateFileSystemInfos("*", options))
         {
@@ -42,7 +125,11 @@ internal static class AuthorTools
             {
                 throw new InvalidDataException($"Remove from staged mod: {path}");
             }
-            if (item is FileInfo && !files.Add(path)) throw new InvalidDataException($"Duplicate path: {path}");
+            if (item is FileInfo file)
+            {
+                if (!files.Add(path)) throw new InvalidDataException($"Duplicate path: {path}");
+                bytes += file.Length;
+            }
         }
         var mod = ManifestLoader.LoadFromDirectory(root);
         IEnumerable<string?> required = new[] { mod.EntryAssembly, mod.NativeEntry, mod.Server?.Entry, mod.Shared?.ContractFile };
@@ -54,26 +141,46 @@ internal static class AuthorTools
             if (!string.IsNullOrWhiteSpace(file) && !files.Contains(file.Replace('\\', '/')))
                 throw new FileNotFoundException($"Missing manifest input: {file}");
         }
-        if (mod.Server?.ConfigWireDirectory is { Length: > 0 } wire &&
-            !files.Contains(wire.Replace('\\', '/').TrimEnd('/') + "/index.json"))
-            throw new FileNotFoundException($"Missing config wire index: {wire}");
+        var count = DeclaredContentValidator.Validate(mod, mod.GameVersion is "4.0.25034" or "*" ? "2022.3.62f3" : null);
+        var digests = mod.Server is { Enabled: true } || mod.Shared != null
+            ? InspectServer(root) : new Dictionary<string, string>();
+        if (mod.Shared != null &&
+            (!digests.TryGetValue("contractHash", out var serverHash) ||
+             !string.Equals(serverHash, ContractHasher.ComputeContractHash(mod), StringComparison.Ordinal)))
+        {
+            throw new InvalidDataException("Client and server shared contract hashes disagree. Check shared file names and contractVersion.");
+        }
 
-        var temporary = output + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try
+        var warnings = new List<string>();
+        if (files.Count > 8192 || bytes > (512L << 20))
+            warnings.Add("Exceeds the server Web Manager limit (8192 files, 512 MiB unpacked). Use directory deployment.");
+        if (mod.Native?.Files.Any(file => file.Mode == "qdp") == true)
+            warnings.Add("QDP output must be verified against the matching game baseline before launch.");
+        return new(mod, files, bytes, count, digests, warnings);
+    }
+
+    // Invoke only the SDK's own helper, never a program supplied by the Mod.
+    private static Dictionary<string, string> InspectServer(string root)
+    {
+        var helper = Path.Combine(AppContext.BaseDirectory, "internal", "check-server.exe");
+        if (!File.Exists(helper)) throw new FileNotFoundException("Use the complete SDK with bin/internal/check-server.exe.");
+        var start = new ProcessStartInfo(helper)
         {
-            using (var zip = ZipFile.Open(temporary, ZipArchiveMode.Create))
-            {
-                foreach (var file in files.Order(StringComparer.Ordinal))
-                    zip.CreateEntryFromFile(Path.Combine(root, file), file);
-            }
-            File.Move(temporary, output);
-        }
-        finally
-        {
-            File.Delete(temporary);
-        }
-        Console.WriteLine($"Packed {mod.Id} {mod.Version}: {files.Count} files -> {output}");
-        return 0;
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = System.Text.Encoding.UTF8,
+            StandardErrorEncoding = System.Text.Encoding.UTF8,
+            ArgumentList = { root }
+        };
+        using var process = Process.Start(start) ?? throw new IOException("Cannot start the SDK server checker.");
+        var stdout = process.StandardOutput.ReadToEndAsync();
+        var stderr = process.StandardError.ReadToEndAsync();
+        process.WaitForExit();
+        if (process.ExitCode != 0) throw new InvalidDataException(stderr.GetAwaiter().GetResult().Trim());
+        return JsonSerializer.Deserialize<Dictionary<string, string>>(stdout.GetAwaiter().GetResult())
+            ?? throw new InvalidDataException("Missing SDK server report.");
     }
 }
 #endif
