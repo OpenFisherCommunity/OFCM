@@ -17,7 +17,68 @@ function Test-ZipReport([string]$Dev, [string]$Action, [string]$Source, [string]
     if (!$result.ok -or $result.schema -ne 1 -or $result.id -ne $Id -or $result.output -ne $OutputPath -or
         $result.zipBytes -ne (Get-Item -LiteralPath $OutputPath).Length -or
         $result.sha256 -ne (Get-FileHash -LiteralPath $OutputPath).Hash) { throw "Invalid $Action report" }
+    $verified = Invoke-PackageTest $Dev @('check',$OutputPath,'--sha256',$result.sha256.ToUpperInvariant(),'--json') | ConvertFrom-Json
+    foreach ($field in 'id','version','apiVersion','gameVersion','fileCount','zipBytes','sha256',
+        'unpackedBytes','clientRuntime','serverRuntime','declaredClientContent','requiresNativePreparation') {
+        if (!$verified.ok -or $result.$field -cne $verified.$field) { throw "ZIP report mismatch for $field" }
+    }
+    if ($verified.digests.contractHash -ne $result.digests.contractHash -or
+        $verified.digests.serverHash -ne $result.digests.serverHash) { throw 'ZIP changed content hashes' }
     return $result
+}
+function Test-ArchiveChecks([string]$Dev, [string]$Work) {
+    $source = "$Work\valid-dual.zip"
+    $hash = (Get-FileHash $source).Hash
+    $report = Invoke-PackageTest $Dev @('check',$source,'--json') | ConvertFrom-Json
+    if (!$report.ok -or $report.sha256 -ne $hash -or $report.clientRuntime -ne 'managed' -or
+        $report.serverRuntime -ne 'none' -or $report.dependencies[0] -ne 'example.external' -or
+        $report.loadAfter[0] -ne 'example.first') { throw 'Incomplete ZIP metadata' }
+    $bad = Invoke-PackageTest $Dev @('check',$source,'--json','--sha256',('0' * 64)) 1 | ConvertFrom-Json
+    if ($bad.ok -or $bad.error -notmatch 'SHA-256 mismatch') { throw 'Wrong archive hash accepted' }
+    Invoke-PackageTest $Dev @('check',$source,'--sha256','invalid') 2
+    Invoke-PackageTest $Dev @('check',$source,'--json','--json') 2
+    Invoke-PackageTest $Dev @('check',$Work,'--sha256',$hash) 2
+    if ((Get-FileHash $source).Hash -ne $hash) { throw 'Modified archive' }
+
+    # Append files to an otherwise valid Mod, including a stored payload with a damaged byte.
+    $cases = @{
+        'duplicate' = @('MOD.JSON', 'duplicate')
+        'nested' = @('other/mod.json', 'Remove from staged mod')
+        'tool' = @('tools/ofcm-dev.exe', 'Remove from staged mod')
+        'crc' = @('extra.txt', 'CRC')
+    }
+    foreach ($case in $cases.Keys) {
+        $path = "$Work\$case.zip"
+        Copy-Item $source $path
+        $zip = [IO.Compression.ZipFile]::Open($path, [IO.Compression.ZipArchiveMode]::Update)
+        try {
+            $entry = $zip.CreateEntry($cases[$case][0], [IO.Compression.CompressionLevel]::NoCompression)
+            $stream = $entry.Open()
+            try { $stream.Write([Text.Encoding]::ASCII.GetBytes('stored-test-data')) } finally { $stream.Dispose() }
+        } finally { $zip.Dispose() }
+        if ($case -eq 'crc') {
+            $bytes = [IO.File]::ReadAllBytes($path)
+            $index = [Text.Encoding]::ASCII.GetString($bytes).IndexOf('stored-test-data', [StringComparison]::Ordinal)
+            if ($index -lt 0) { throw 'Missing stored fixture data' }
+            $bytes[$index] = 0
+            [IO.File]::WriteAllBytes($path, $bytes)
+        }
+        $raw = @(Invoke-PackageTest $Dev @('check',$path,'--json') 1)
+        $bad = $raw | ConvertFrom-Json
+        if ($raw.Count -ne 1 -or $bad.ok -or $bad.error -notmatch $cases[$case][1]) { throw "Invalid $case result: $raw" }
+    }
+    Set-Content "$Work\broken.zip" 'not a zip'
+    $bad = Invoke-PackageTest $Dev @('check',"$Work\broken.zip",'--json') 1 | ConvertFrom-Json
+    if ($bad.ok -or !$bad.error) { throw 'Broken ZIP accepted' }
+    [IO.Compression.ZipFile]::CreateFromDirectory("$Work\author test","$Work\wrapped.zip",
+        [IO.Compression.CompressionLevel]::Fastest,$true)
+    $bad = Invoke-PackageTest $Dev @('check',"$Work\wrapped.zip",'--json') 1 | ConvertFrom-Json
+    if ($bad.ok -or $bad.error -notmatch 'mod.json at the ZIP root') { throw 'Wrapped ZIP accepted' }
+    $many = [IO.Compression.ZipFile]::Open("$Work\many.zip", [IO.Compression.ZipArchiveMode]::Create)
+    try { for ($i = 0; $i -le 8192; $i++) { $null = $many.CreateEntry("file-$i") } }
+    finally { $many.Dispose() }
+    $bad = Invoke-PackageTest $Dev @('check',"$Work\many.zip",'--json') 1 | ConvertFrom-Json
+    if ($bad.ok -or $bad.error -notmatch '8192') { throw 'Excess entry count accepted' }
 }
 function Test-AuthorChecks([string]$Dev, [string]$Work) {
     $mod = New-Item -Path "$Work\author test" -ItemType Directory
@@ -34,7 +95,7 @@ function Test-AuthorChecks([string]$Dev, [string]$Work) {
     }
     @{content=@($asset)} | ConvertTo-Json -Depth 6 | Set-Content "$mod\client.json"
     @{
-        id='example.demo'; version='1.0.0'; apiVersion='0.8.0'; dependencies=@('example.external')
+        id='example.demo'; version='1.0.0'; apiVersion='0.8.0'; dependencies=@('example.external'); loadAfter=@('example.first')
         client=@{enabled=$true; runtime='managed'; entry='Example.dll'; contentFiles=@('client.json')}
         server=@{enabled=$true; runtime='none'; contentFiles=@('server.json')}
         shared=@{contractFile='contract.json'}
@@ -45,6 +106,7 @@ function Test-AuthorChecks([string]$Dev, [string]$Work) {
         throw 'Incomplete static package report'
     }
     Invoke-PackageTest $Dev @('pack',"$mod","$Work\valid-dual.zip")
+    Test-ArchiveChecks $Dev $Work
     $tools = New-Item -Path "$mod\tools" -ItemType Directory
     foreach ($name in 'ofcm.exe','ofcm-dev.dll','ofcm-sign.exe','check-server.exe') {
         $tool = Join-Path $tools $name
@@ -175,7 +237,7 @@ try {
         $bad = Invoke-PackageTest $dev @('build',$proj,$badZip,'--json') 1 | ConvertFrom-Json
         if ($bad.ok -or $bad.error -notmatch 'dotnet build failed' -or (Test-Path $badZip)) { throw 'Failed build published' }
     } elseif ($info.target -eq 'Client') {
-        if ($info.files.path -match '^(sdk|templates|samples|build|ref|bin|Mods|BepInEx/interop|rf4_x64_Data)/|/(ofcm-dev|ofcm-sign|check-server)\.(exe|dll)$') {
+        if ($info.files.path -match '^(sdk|templates|samples|build|ref|bin|Mods|BepInEx/interop|rf4_x64_Data)/|/(ofcm-dev|ofcm-sign|check-server)\.(exe|dll)$|^tools/ofcm/System\.IO\.Hashing\.dll$') {
             throw 'Unexpected player package entries'
         }
         foreach ($name in 'Api','Core','BepInEx') {

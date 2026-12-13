@@ -437,7 +437,7 @@ static void PrintUsage()
 #endif
 #if !PLAYER
     Console.WriteLine("  new <mod-id> <empty-directory> [--template managed|declarative]");
-    Console.WriteLine("  check <staged-mod-directory> [--json]");
+    Console.WriteLine("  check <staged-mod-directory|mod.zip> [--sha256 <zip-hash>] [--json]");
     Console.WriteLine("  build <project-directory|project.csproj> <output.zip> [--json] (trusted projects only)");
     Console.WriteLine("  pack <staged-mod-directory> <output.zip> [--json]");
     Console.WriteLine("  manifest | run <mods-dir> (executes trusted mod code)");

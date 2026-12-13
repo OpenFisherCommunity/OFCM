@@ -16,6 +16,7 @@
     <DefineConstants>$(DefineConstants);SDK_TOOL</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="System.IO.Hashing" Version="10.0.12" Condition="'$(Distribution)' != 'Player'" />
     <EmbeddedResource Include="runtime-requirements.json" LogicalName="runtime-requirements.json" Condition="'$(Distribution)' != 'Sdk'" />
     <ProjectReference Include="..\..\src\Rf4.Ofcm.Api\Rf4.Ofcm.Api.csproj" />
     <ProjectReference Include="..\..\src\Rf4.Ofcm.Core\Rf4.Ofcm.Core.csproj" />
