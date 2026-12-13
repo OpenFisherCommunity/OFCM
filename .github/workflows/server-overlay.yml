@@ -27,4 +27,5 @@ jobs:
           cp -R server/overlay/files/. /tmp/rf4_server_simulator/
       - name: Run all Go tests
         working-directory: /tmp/rf4_server_simulator
-        run: go test -count=1 ./...
+        # Several suites start temporary SQLite stores at once on shared runners.
+        run: go test -count=1 -p 2 -parallel 2 ./...
