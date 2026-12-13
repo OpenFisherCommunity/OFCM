@@ -37,7 +37,23 @@ if ($LASTEXITCODE) { throw '构建或检查失败' }
 
 需要手动整理文件或签名时，可设置 `$env:OFCM_SDK_ROOT = $sdk`，运行 `dotnet build .\Demo\Starter.csproj -c Release`，从 `Demo\bin\Release\net6.0` 整理出成品目录，再使用 `check`、签名工具和 `pack`。
 
-将成品 ZIP 解压到离线副本的 `Mods/OFCM/community.example.demo/`。自建工程使用模板中的 `Reference` 与 `Private=false`，只引用 SDK 的 `ref/net6.0/Rf4.Ofcm.Api.dll`。不要随 Mod 复制宿主实现。Native 示例位于 `samples/native-basic`，头文件位于 `sdk/native/include`。
+将成品 ZIP 解压到离线副本的 `Mods/OFCM/community.example.demo/`。Native 示例位于 `samples/native-basic`，头文件位于 `sdk/native/include`。
+
+## 将已有 C# 工程迁移到 SDK
+
+使用含 `build/Ofcm.Mod.props` 的完整 SDK。移除指向 OFCM 源码的 `ProjectReference` 或手写的 API 引用，将以下内容放入 `net6.0` 工程的 `<Project>` 内。多个 Mod 共用构建配置时，也可以在专用于这些 Mod 的 `Directory.Build.props` 中导入一次。
+
+```xml
+<PropertyGroup>
+  <OfcmSdkRoot Condition="'$(OfcmSdkRoot)' == ''">$(OFCM_SDK_ROOT)</OfcmSdkRoot>
+  <OfcmRequiredApiVersion>0.8.0</OfcmRequiredApiVersion>
+</PropertyGroup>
+<Import Project="$(OfcmSdkRoot)\build\Ofcm.Mod.props" />
+```
+
+`OfcmRequiredApiVersion` 可选。填写后，构建会检查 SDK 的 API 版本是否与指定值一致。请同步维护 `mod.json` 中的 `apiVersion`。`Ofcm.Mod.props` 只引用同一个 SDK 的 `ref/net6.0/Rf4.Ofcm.Api.dll`，设置 `Private=false`，由玩家端宿主提供运行时程序集。
+
+独立使用 `dotnet build` 时设置 `OFCM_SDK_ROOT`，或传入 `"-p:OfcmSdkRoot=$sdk"`。若一个工程生成供多个 Mod 使用的 DLL，可编译一次，再为每个 Mod 单独整理入口 DLL、清单和所需资源，逐个执行 `pack`。不要把整个编译目录或 SDK 复制到玩家目录。
 
 ## 发布前检查
 

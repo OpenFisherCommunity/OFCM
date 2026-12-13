@@ -96,6 +96,8 @@ try {
         }
         $references = @($info.files.path -match '^ref/.*\.dll$')
         if ($references.Count -ne 1 -or $references[0] -cne 'ref/net6.0/Rf4.Ofcm.Api.dll') { throw 'Unexpected SDK references' }
+        $props = [xml](Get-Content "$root\build\Ofcm.Mod.props" -Raw)
+        if ($props.Project.PropertyGroup.OfcmApiVersion -cne $info.apiVersion) { throw 'SDK API version mismatch' }
     } else {
         $fw = $info.framework
         if ($fw.schema -ne 1 -or !$fw.bepInExVersion -or !$fw.unityVersion -or
@@ -143,7 +145,18 @@ try {
         $checked = Invoke-PackageTest $dev @('check',$dest,'--json') | ConvertFrom-Json
         if (!$checked.ok -or $checked.fileCount -ne $built.fileCount -or (Test-Path "$dest\stale.txt") -or
             !(Test-Path "$dest\Starter.dll")) { throw 'Incorrect managed ZIP contents' }
-        Invoke-PackageTest $dotnet @('build',"$project\Starter.csproj",'-c','Release',"-p:OfcmSdkRoot=$root")
+        Invoke-PackageTest $dotnet @('build',"$project\Starter.csproj",'-c','Release',"-p:OfcmSdkRoot=$root",
+            "-p:OfcmRequiredApiVersion=$($info.apiVersion)")
+        if (Test-Path "$out\Rf4.Ofcm.Api.dll") { throw 'API reference copied into project output' }
+        $mismatch = Invoke-PackageTest $dotnet @('build',"$project\Starter.csproj",'-c','Release',
+            "-p:OfcmSdkRoot=$root",'-p:OfcmRequiredApiVersion=0.0.1') 1
+        if (!($mismatch -match 'requires OFCM API 0\.0\.1')) { throw 'Missing SDK mismatch diagnostic' }
+        $partial = "$temp\partial sdk"
+        $null = [IO.Directory]::CreateDirectory("$partial\build")
+        Copy-Item "$root\build\Ofcm.Mod.props" "$partial\build"
+        $missing = Invoke-PackageTest $dotnet @('build',"$project\Starter.csproj",'-c','Release',
+            "-p:OfcmSdkRoot=$partial") 1
+        if (!($missing -match 'OFCM SDK reference is missing')) { throw 'Missing SDK reference did not block build' }
         Invoke-PackageTest $dev @('pack',$out,"$temp\manual.zip")
         Invoke-PackageTest $dev @('validate',"$temp\mods")
         Invoke-PackageTest $dev @('run',"$temp\mods")
@@ -155,14 +168,14 @@ try {
         $bad = Invoke-PackageTest $dev @('build',$project,$badZip,'--json') 1 | ConvertFrom-Json
         if ($bad.ok -or $bad.error -notmatch 'one .csproj') { throw 'Ambiguous project accepted' }
         $proj = "$project\Starter.csproj"
-        (Get-Content $proj -Raw).Replace('<Private>false', '<Private>true') | Set-Content $proj
+        (Get-Content $proj -Raw).Replace('</Project>', '<ItemGroup><Reference Update="Rf4.Ofcm.Api" Private="true" /></ItemGroup></Project>') | Set-Content $proj
         $bad = Invoke-PackageTest $dev @('build',$proj,$badZip,'--json') 1 | ConvertFrom-Json
         if ($bad.ok -or $bad.error -notmatch 'Rf4.Ofcm.Api.dll' -or (Test-Path $badZip)) { throw 'Host assembly published' }
         Set-Content "$project\Starter.cs" '#error expected compiler failure'
         $bad = Invoke-PackageTest $dev @('build',$proj,$badZip,'--json') 1 | ConvertFrom-Json
         if ($bad.ok -or $bad.error -notmatch 'dotnet build failed' -or (Test-Path $badZip)) { throw 'Failed build published' }
     } elseif ($info.target -eq 'Client') {
-        if ($info.files.path -match '^(sdk|templates|samples|ref|bin|Mods|BepInEx/interop|rf4_x64_Data)/|/(ofcm-dev|ofcm-sign|check-server)\.(exe|dll)$') {
+        if ($info.files.path -match '^(sdk|templates|samples|build|ref|bin|Mods|BepInEx/interop|rf4_x64_Data)/|/(ofcm-dev|ofcm-sign|check-server)\.(exe|dll)$') {
             throw 'Unexpected player package entries'
         }
         foreach ($name in 'Api','Core','BepInEx') {

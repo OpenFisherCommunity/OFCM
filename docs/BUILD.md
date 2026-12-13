@@ -53,7 +53,7 @@ dotnet run --project .\client\tools\Rf4.Ofcm.InteropGen\Rf4.Ofcm.InteropGen.cspr
 | 目标 | 维护者构建依赖 | 交付范围 |
 |---|---|---|
 | Client | 匹配的本机 interop、Python 3.11 x64 和 pip | BepInEx、三枚宿主 DLL、玩家 CLI、私有场景运行环境、默认配置。排除游戏与 interop |
-| Sdk | Go 1.27.3，构建签名程序和静态检查程序 | net6.0 API 引用、模板、Native 示例、作者 CLI、资源工具和文档。无需游戏副本 |
+| Sdk | Go 1.27.3，构建签名程序和静态检查程序 | net6.0 API 引用、`build/Ofcm.Mod.props`、模板、Native 示例、作者 CLI、资源工具和文档。无需游戏副本 |
 | Staging | 同 Client | 从本地补充 interop，可选示例。只用于本机，禁止上传 |
 
 ```powershell
