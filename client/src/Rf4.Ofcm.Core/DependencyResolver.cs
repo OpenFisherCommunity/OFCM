@@ -71,6 +71,15 @@ public sealed class DependencyResolver
             {
                 errors[manifest.Id] =
                     $"Requires game {manifest.GameVersion}, host is {supportedGameVersion}.";
+                continue;
+            }
+
+            // Reject incomplete installations before resolving dependents or planning native changes.
+            if (manifest.Client is { Enabled: true } client)
+            {
+                var missing = client.RequiredFiles.FirstOrDefault(path => !IsInstalledFile(manifest.DirectoryPath, path));
+                if (missing != null)
+                    errors[manifest.Id] = $"Missing, inaccessible or linked client.requiredFiles input: {missing}";
             }
         }
 
@@ -112,6 +121,25 @@ public sealed class DependencyResolver
         }
 
         return new DependencyResolution(ordered, issues);
+    }
+
+    private static bool IsInstalledFile(string root, string path)
+    {
+        try
+        {
+            var current = root;
+            foreach (var part in path.Split('/'))
+            {
+                current = Path.Combine(current, part);
+                if (File.GetAttributes(current).HasFlag(FileAttributes.ReparsePoint))
+                    return false;
+            }
+            return File.Exists(current);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 
     private static void PropagateDependencyErrors(

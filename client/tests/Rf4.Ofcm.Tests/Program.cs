@@ -6,6 +6,7 @@ using Rf4.Ofcm.Core;
 var tests = new (string Name, Action Run)[]
 {
     ("manifest parses", ManifestParses),
+    ("required client files gate dependencies", RequiredClientFiles),
     ("dependency order", DependencyOrder),
     ("missing dependency is isolated", MissingDependencyIsIsolated),
     ("cycle is rejected", CycleIsRejected),
@@ -126,6 +127,40 @@ static void ManifestParses()
         AssertSequence(new[] { "lib", "plugins/managed" }, manifest.LibraryPaths);
         AssertSequence(new[] { "native" }, manifest.NativeLibraryPaths);
         AssertSequence(new[] { "state.read", "state.write", "ui.native-panels" }, manifest.Capabilities);
+    });
+}
+
+static void RequiredClientFiles()
+{
+    WithTempRoot(root =>
+    {
+        ModManifest Read(string files)
+        {
+            WriteManifest(root, $$$"""
+            {"id":"example.base","version":"1.0.0","client":{"requiredFiles":{{{files}}}}}
+            """);
+            return ManifestLoader.LoadFromDirectory(root);
+        }
+        foreach (var invalid in new[] { "null", "[1]", "[\"\"]", "[\"../x\"]", "[\"C:/x\"]",
+                     "[\"/x\"]", "[\"a/./b\"]", "[\"a/b\",\"A\\\\B\"]" })
+        {
+            try { Read(invalid); }
+            catch (ManifestException e) when (e.Message.Contains("client.requiredFiles")) { continue; }
+            throw new Exception($"Accepted invalid requiredFiles: {invalid}");
+        }
+
+        var mod = Read("[\"tools\\\\data.txt\"]");
+        var resolver = new DependencyResolver();
+        var mods = new[] { mod, Manifest("example.child", dependencies: new[] { mod.Id }), Manifest("example.other") };
+        DependencyResolution Resolve() => resolver.Resolve(mods, "4.0.25034", OfcmApi.ParsedVersion);
+        var missing = Resolve();
+        AssertSequence(new[] { "example.other" }, missing.Ordered.Select(m => m.Id));
+        AssertEqual(2, missing.Issues.Count);
+        AssertEqual(true, missing.Issues.Any(issue => issue.Message.Contains("tools/data.txt")));
+        AssertEqual(0, resolver.Resolve(new[] { mod.WithEnabled(false) }, "*", OfcmApi.ParsedVersion).Issues.Count);
+        var tools = Directory.CreateDirectory(Path.Combine(root, "tools"));
+        File.WriteAllText(Path.Combine(tools.FullName, "data.txt"), "fixture");
+        AssertEqual(3, Resolve().Ordered.Count);
     });
 }
 

@@ -74,6 +74,8 @@ if ($LASTEXITCODE) { throw '构建或检查失败' }
 
 ### 复验最终 ZIP
 
+如果客户端需要自带的程序、脚本或数据，在 [mod.json](MOD_MANIFEST.md) 的 `client.requiredFiles` 中列出路径。`check`、`pack` 和 `build` 都会检查成品目录内的文件并在 JSON 报告的 `requiredClientFiles` 中列出声明。托管项目需要自行将文件复制到构建输出目录。
+
 发布前运行 `& $dev check .\Demo.zip`。交付后可用发布者提供的 64 位十六进制 SHA-256 比对收到的文件。摘要可以核对文件是否一致，不能证明发布者身份。
 
 ZIP 根目录必须直接包含 `mod.json`。检查器拒绝重复路径、链接和目录层级错误，按文件校验解压长度与 CRC，在独立临时目录里复用内容、清单和双端契约检查，完成后清理，不修改输入包。ZIP 复验采用 Web Manager 的上限，最多 8192 个条目、解压后 512 MiB、ZIP 256 MiB。超限时请使用 `check <directory>` 检查目录并安排目录部署。目录检查和打包仍会对超限发出警告。
