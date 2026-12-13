@@ -27,8 +27,21 @@ The SDK emits `properties.bundleName` from the Unity index (falling back to
 These apply to assets and streamed maps. Within each type of identity, matching
 is case-insensitive. Reuse requires matching SHA-256 and Unity version, even
 across different Mod directories. Re-export distinct bundles with unique names.
-The preflight uses declared identities. It cannot infer missing names from a
-legacy package or detect a false name. The SDK records Unity's dependency names
+For declarative assets and maps, preflight reads the UnityFS directory directly
+from the file once per path per content pass. Legacy packages inherit discovered
+names. When a declared name disagrees with a readable identity, the package
+fails validation before conflict resolution. This leaves the other owners usable.
+
+The reader recognizes UnityFS 7/8 directories with plain or LZ4 compression.
+For one serialized member it can also read the AssetBundle index in little-endian
+v22 files targeting Unity 2022.3. It skips companion resource streams. Plain blocks
+use unsigned sizes and only the ranges needed for metadata are read. Directory,
+compressed block and metadata buffers are limited to 16 MiB each. Unsupported
+layouts fall back to the identities available from the directory or declarations.
+Managed registrations without file inspection use declared names. A successful
+name check does not establish file integrity or guarantee rendering.
+
+The SDK records Unity's dependency names
 in `properties.bundleDependencies` for inspection. Only top-level `dependencies`
 establish OFCM load order. Declare provider Mods in the manifest dependencies.
 
@@ -46,7 +59,7 @@ cycles are rejected, and item `assetIds`, fish `modelAssetIds`, map
 A single-package check defers external references. The enabled-set check follows
 Mod activation order and defers earlier managed providers to the live registry.
 The `bundles` array in `validate --json` groups declarations by owner, file,
-digest and Unity version. Empty name lists mean no identity was declared. A failed
+digest and Unity version. Empty name lists mean the identity could not be determined. A failed
 graph removes all content owned by that Mod from the live registry.
 
 ## Asset Overrides

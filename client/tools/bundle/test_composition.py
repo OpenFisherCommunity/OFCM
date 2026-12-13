@@ -20,7 +20,7 @@ if __name__ == "__main__":
 from ofcm_rebase import Bundle, check_only, compose, rebase, varint, write_bundle
 
 
-def sample(path, *keys, resource=b"stream"):
+def sample(path, *keys, resource=b"stream", bundle_name="sample", cab_name=b"CAB-sample"):
     version = "2022.3.62f3"
     node = Tpk.get_typetree_node(142, UnityVersion.from_str(version))
     pointers = [dict(m_FileID=0, m_PathID=key) for key in keys]
@@ -28,7 +28,7 @@ def sample(path, *keys, resource=b"stream"):
                for i, (key, pointer) in enumerate(zip(keys, pointers))]
     index = dict(m_Name="sample", m_PreloadTable=pointers, m_Container=entries,
                  m_MainAsset=dict(preloadIndex=0, preloadSize=0, asset=dict(m_FileID=0, m_PathID=0)),
-                 m_RuntimeCompatibility=0, m_AssetBundleName="sample", m_Dependencies=[],
+                 m_RuntimeCompatibility=0, m_AssetBundleName=bundle_name, m_Dependencies=[],
                  m_IsStreamedSceneAssetBundle=False, m_ExplicitDataLayout=0, m_PathFlags=0, m_SceneHashes=[])
     writer = EndianBinaryWriter(endian="<")
     TypeTreeHelper.write_typetree(index, node, writer)
@@ -45,8 +45,8 @@ def sample(path, *keys, resource=b"stream"):
     header = struct.pack(">8xI8xIQQ8x", 22, len(metadata), offset + len(data), offset)
     cab = (header + metadata).ljust(offset, b"\0") + data
     bundle = SimpleNamespace(prefix=b"UnityFS\0\0\0\0\x085.x.x\0" + version.encode() + b"\0",
-                             members=[(0, len(cab), 4, b"CAB-sample"),
-                                      (len(cab), len(resource), 0, b"CAB-sample.resS")])
+                             members=[(0, len(cab), 4, cab_name),
+                                      (len(cab), len(resource), 0, cab_name + b".resS")])
     with path.open("wb") as stream:
         write_bundle(bundle, [cab, resource], stream)
     return sha256(path.read_bytes()).hexdigest()
@@ -84,10 +84,47 @@ class CompositionTests(unittest.TestCase):
                 self.assertEqual(sha256(base.read_bytes()).hexdigest(), original)
 
 
+def identity_smoke(player, root):
+    mods = root / "legacy"
+    def declare(owner, bundle, cab, **claims):
+        folder = mods / owner
+        folder.mkdir(parents=True, exist_ok=True)
+        digest = sample(folder / "models.bundle", 2, bundle_name=bundle, cab_name=cab)
+        props = dict(sha256=digest, unityVersion="2022.3.62f3", **claims)
+        row = dict(id=owner + ".model", kind="asset", bundleFile="models.bundle",
+                   assetPath="assets/2", properties=props)
+        (folder / "models.json").write_text(json.dumps(dict(content=[row])))
+        manifest = dict(id=owner, version="1.0.0", contentFiles=["models.json"])
+        (folder / "mod.json").write_text(json.dumps(manifest))
+
+    def validate(code):
+        proc = subprocess.run([player, "validate", mods, "--json"], capture_output=True)
+        assert proc.returncode == code, (proc.stdout, proc.stderr)
+        return json.loads(proc.stdout)
+
+    declare("alpha.mod", "models", b"CAB-1")
+    declare("beta.mod", "", b"CAB-2")
+    plan = validate(0)
+    assert [b["bundleNames"] for b in plan["bundles"]] == [["models"], ["sample"]]
+    assert [b["cabNames"] for b in plan["bundles"]] == [["CAB-1"], ["CAB-2"]]
+    for name, cab, expected in [("MODELS", b"CAB-2", "Bundle name"), ("other", b"CAB-1", "CAB")]:
+        declare("beta.mod", name, cab)
+        plan = validate(1)
+        assert not plan["order"] and len(plan["issues"]) == 2
+        assert all(expected in issue["message"] for issue in plan["issues"])
+    for wrong in [dict(bundleName="incorrect"), dict(cabNames="CAB-wrong")]:
+        declare("beta.mod", "other", b"CAB-2", **wrong)
+        plan = validate(1)
+        assert plan["order"] == ["alpha.mod"] and "mismatch" in plan["issues"][0]["message"]
+    declare("beta.mod", "models", b"CAB-1")
+    assert len(validate(0)["order"]) == 2
+
+
 def smoke(player):
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         mods = root / "Mods"
+        identity_smoke(player, root)
         target = root / "example.unityfs"
         base = sample(target, 2)
         for owner, key in (("example.right", 4), ("example.left", 3)):

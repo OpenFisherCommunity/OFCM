@@ -7,14 +7,26 @@ public sealed record PlannedBundle(string ModId, string ContentId, string File, 
     string UnityVersion, string? BundleName, IReadOnlyList<string> CabNames)
 {
     internal static PlannedBundle From(string owner, string id, string file, AssetBundleMetadata metadata,
-        IReadOnlyDictionary<string, string> properties)
+        IReadOnlyDictionary<string, string> properties, UnityBundleIdentity? identity)
     {
         properties.TryGetValue("bundleName", out var name);
         properties.TryGetValue("cabNames", out var cabs);
-        return new(owner, id, file.Replace('\\', '/'), metadata.Sha256!, metadata.UnityVersion!,
-            string.IsNullOrWhiteSpace(name) ? null : name.Trim(),
-            (cabs ?? "").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
-                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
+        var declared = (cabs ?? "").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        name = string.IsNullOrWhiteSpace(name) ? null : name.Trim();
+        if (!string.IsNullOrWhiteSpace(identity?.Name))
+        {
+            if (name != null && !name.Equals(identity.Name, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException($"Bundle name mismatch for '{id}' ({file}): declared '{name}', found '{identity.Name}'.");
+            name = identity.Name;
+        }
+        if (identity != null)
+        {
+            if (declared.Length > 0 && !new HashSet<string>(declared, StringComparer.OrdinalIgnoreCase).SetEquals(identity.Cabs))
+                throw new InvalidDataException($"CAB name mismatch for '{id}' ({file}): declared '{cabs}', found '{string.Join(",", identity.Cabs)}'.");
+            declared = identity.Cabs;
+        }
+        return new(owner, id, file.Replace('\\', '/'), metadata.Sha256!, metadata.UnityVersion!, name, declared);
     }
 
     internal static IEnumerable<(string Message, string[] Owners)> Conflicts(IEnumerable<PlannedBundle> bundles)
