@@ -238,6 +238,7 @@ internal static class AuthorTools
         IEnumerable<string?> required = new[] { mod.EntryAssembly, mod.NativeEntry, mod.Server?.Entry, mod.Shared?.ContractFile };
         required = required.Concat(mod.Client?.RequiredFiles ?? []).Concat(mod.ContentFiles).Concat(mod.Server?.ContentFiles ?? [])
             .Concat(mod.Shared?.Files ?? []).Concat(mod.Native?.Files.Where(f => f.Required).Select(f => f.Source) ?? [])
+            .Concat(mod.Native?.Files.Where(f => f.Required).SelectMany(f => f.Variants.Select(v => v.Source)) ?? [])
             .Concat(mod.Native?.ManagedScenes.Select(f => f.Source) ?? []);
         foreach (var file in required)
         {

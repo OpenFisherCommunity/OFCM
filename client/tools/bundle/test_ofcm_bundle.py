@@ -8,6 +8,14 @@ from pathlib import Path
 import ofcm_bundle
 
 
+class NameTests(unittest.TestCase):
+    def test_scoped_name_matches_client_and_server(self):
+        self.assertEqual(ofcm_bundle.scoped_name("example.alpha", "float"), "ofcm_63321a3533541def_float")
+        self.assertNotEqual(ofcm_bundle.scoped_name("example.beta", "float"), "ofcm_63321a3533541def_float")
+        with self.assertRaises(ValueError):
+            ofcm_bundle.scoped_name("example.alpha", "bad/path")
+
+
 def base_report() -> dict:
     return {
         "sha256": "a" * 64,

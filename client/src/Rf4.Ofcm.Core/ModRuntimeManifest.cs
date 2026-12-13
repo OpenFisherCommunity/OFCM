@@ -25,6 +25,8 @@ public sealed class HookDescriptor
     public string Mode { get; init; } = "inline";
 }
 
+public sealed record NativePatchVariant(string Source, string BaseSha256, string TargetSha256);
+
 public sealed class NativeClientFile
 {
     public string Id { get; init; } = string.Empty;
@@ -32,6 +34,7 @@ public sealed class NativeClientFile
     public string Source { get; init; } = string.Empty;
     public string Mode { get; init; } = "copy";
     public string? BaseSha256 { get; init; }
+    public IReadOnlyList<NativePatchVariant> Variants { get; init; } = Array.Empty<NativePatchVariant>();
     public string TargetSha256 { get; init; } = string.Empty;
     public bool Backup { get; init; } = true;
     public bool Required { get; init; } = true;

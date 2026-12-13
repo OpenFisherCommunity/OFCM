@@ -19,7 +19,6 @@ internal sealed class BepInExContentRuntime : IDisposable
 
     private readonly OfcmHost _host;
     private readonly ManualLogSource _log;
-    private readonly Dictionary<string, string> _modDirectories;
     private readonly BepInExAssetService _assetService;
     private object? _catalogDictionary;
     private int _catalogVersion = -1;
@@ -50,7 +49,6 @@ internal sealed class BepInExContentRuntime : IDisposable
         _host = host;
         _log = log;
         _assetService = assetService;
-        _modDirectories = new Dictionary<string, string>(host.ModDirectories, StringComparer.Ordinal);
     }
 
     public void Tick()
@@ -573,11 +571,8 @@ internal sealed class BepInExContentRuntime : IDisposable
 
     private string? ResolveModFile(string contentId, string relativePath)
     {
-        var owner = _modDirectories.Keys
-            .Where(id => contentId.StartsWith(id + ".", StringComparison.Ordinal))
-            .OrderByDescending(id => id.Length)
-            .FirstOrDefault();
-        if (owner is null || !_modDirectories.TryGetValue(owner, out var modDirectory))
+        var modDirectory = _host.GetContentDirectory(contentId);
+        if (modDirectory is null)
         {
             _log.LogWarning($"Unable to resolve owning mod directory for content '{contentId}'.");
             return null;

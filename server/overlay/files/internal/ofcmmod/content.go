@@ -1,6 +1,7 @@
 package ofcmmod
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -121,6 +122,19 @@ func LoadContent(manifest *Manifest) (PackageContent, error) {
 	return PackageContent{Definitions: normalizedDefinitions, Items: normalizedItems}, nil
 }
 
+func resolveSystemID(owner, value string) (string, error) {
+	value = strings.TrimSpace(value)
+	if !strings.HasPrefix(value, "@") {
+		return value, nil
+	}
+	local := value[1:]
+	if len(local) < 1 || len(local) > 74 || strings.Trim(local, "abcdefghijklmnopqrstuvwxyz0123456789_") != "" {
+		return "", fmt.Errorf("invalid local item systemId %q", value)
+	}
+	hash := sha256.Sum256([]byte(owner))
+	return fmt.Sprintf("ofcm_%x_%s", hash[:8], local), nil
+}
+
 func parseItem(owner string, entry rawContentEntry) (ofcmcontent.ItemDefinition, error) {
 	if entry.CategoryID <= 0 || entry.CategoryID > 256 {
 		return ofcmcontent.ItemDefinition{}, fmt.Errorf("item %s has invalid categoryId", entry.ID)
@@ -139,11 +153,20 @@ func parseItem(owner string, entry rawContentEntry) (ofcmcontent.ItemDefinition,
 			assets = append(assets, asset)
 		}
 	}
+	systemID, err := resolveSystemID(owner, entry.SystemID)
+	if err != nil {
+		return ofcmcontent.ItemDefinition{}, err
+	}
+	template, err := resolveSystemID(owner, entry.TemplateSystemID)
+	if err != nil {
+		return ofcmcontent.ItemDefinition{}, err
+	}
 	return ofcmcontent.ItemDefinition{
-		ID: entry.ID, SystemID: strings.TrimSpace(entry.SystemID), DisplayName: entry.DisplayName,
-		Kind: entry.Kind, CategoryID: entry.CategoryID, NumericID: entry.NumericID,
+		ID: entry.ID, SystemID: systemID, DisplayName: entry.DisplayName,
+		// Package IDs are hints from legacy tools. Only the live catalog can bind numbers.
+		Kind: entry.Kind, CategoryID: entry.CategoryID, NumericID: 0,
 		ConfigType: entry.ConfigType, ConfigFields: normalizedStringMap(entry.ConfigFields),
-		ServerAttributes: attrs, AssetIDs: assets, TemplateSystemID: entry.TemplateSystemID,
+		ServerAttributes: attrs, AssetIDs: assets, TemplateSystemID: template,
 	}, nil
 }
 

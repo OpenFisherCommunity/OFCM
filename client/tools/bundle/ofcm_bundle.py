@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import sys
 from collections import Counter
 from pathlib import Path
@@ -15,6 +16,12 @@ try:
 except ImportError:
     print("UnityPy is required. Install tools/bundle/requirements.txt.", file=sys.stderr)
     raise
+
+
+def scoped_name(owner: str, local: str) -> str:
+    if not re.fullmatch(r"[a-z0-9._-]{3,128}", owner) or not re.fullmatch(r"[a-z0-9_]{1,74}", local):
+        raise ValueError("Expected a Mod ID and 1-74 lowercase letters, digits or underscores")
+    return f"ofcm_{hashlib.sha256(owner.encode()).hexdigest()[:16]}_{local}"
 
 
 def sha256_file(path: Path) -> str:
@@ -380,6 +387,9 @@ def print_human(report: dict[str, Any], errors: list[str] | None = None) -> None
 def main() -> int:
     parser = argparse.ArgumentParser(prog="ofcm-bundle", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
+    names = sub.add_parser("name", help="compute a Mod-scoped item or bundle name before export")
+    names.add_argument("mod_id")
+    names.add_argument("local")
 
     inspect_parser = sub.add_parser("inspect", help="inspect bundle objects and metadata")
     inspect_parser.add_argument("bundle")
@@ -398,6 +408,9 @@ def main() -> int:
 
     args = parser.parse_args()
     try:
+        if args.command == "name":
+            print(scoped_name(args.mod_id, args.local))
+            return 0
         report = inspect_bundle(Path(args.bundle))
         if args.command == "inspect":
             if args.json:

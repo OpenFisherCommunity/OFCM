@@ -22,7 +22,12 @@ Every file-backed asset and map scene declares:
 - `unityVersion`: Unity version used to build the bundle;
 - `bundleDependencies`: explicit OFCM content IDs for required bundles.
 
-The same `bundleFile + assetPath` pair may be registered by only one mod. If two mods need the same resource, one mod must export it and the other must declare a dependency instead of registering a duplicate resource.
+Each Mod owns its private files. Different authors can use the same `bundleFile` and
+`assetPath`. Resolution uses the registered owner even when one Mod ID prefixes another.
+Dependencies and file integrity are checked before sharing an already loaded bundle by
+SHA-256. Distinct Unity bundles still need distinct internal identities. Before export, use
+`python tools/bundle/ofcm_bundle.py name example.alpha models` to derive a stable name
+and set it in the build pipeline. Renaming a file after export leaves its internal names unchanged.
 
 The client validates the resource graph before invoking a Mod entrypoint: the declared bundle
 file must exist inside the owning Mod, every asset `dependencies` ID must already resolve,
@@ -54,13 +59,23 @@ Two maps owned by different mods may not share any of these values. An OFCM map 
 The following keys are global:
 
 - fish: `fishKey`
-- item: `systemId`
+- item: the resolved `systemId`
+
+For new items, `systemId: "@float"` scopes the name to its owner. Client and server
+resolve it to `ofcm_<first 16 lowercase hex digits of SHA-256 of the UTF-8 Mod ID>_float`.
+Use 1–74 lowercase ASCII letters, digits or underscores after the @. The same rule
+applies to `templateSystemId`. For example, `example.alpha` gets `ofcm_63321a3533541def_float`.
+Use that resolved value in exported game resources and any other fields requiring a
+literal system ID. Existing literal IDs retain their meaning. Changing a released ID
+requires a save migration. Use a matching Client and Server Overlay for local names.
 
 Numeric item IDs are not mod-owned identities. OFCM allocates them on the client against
 the live catalog, sorts items by stable content ID, persists the result under
 `<mods>/.ofcm/content/item-bindings.json`, and submits the effective `systemId -> numericId`
 map to the server. Mod content files should omit `numericId`; explicit legacy values are
-ignored by the injector and never establish ownership.
+ignored by the injector and never establish ownership. Inactive numeric bindings stay
+reserved. Only the same content ID can reclaim its saved number. A duplicate global name
+fails registration, including names introduced by embedded gear items.
 
 ## Conflict Behavior
 
