@@ -63,9 +63,32 @@ try {
     if ($info.schema -ne 1 -or !$info.files.Count) { throw 'Missing package inventory' }
     $actual = @(Get-ChildItem $root -Recurse -Force -File)
     if ($actual.Count -ne 1 + $info.files.Count) { throw 'Unexpected file count' }
+    $inventory = @{}
     foreach ($file in $info.files) {
-        if ((Get-FileHash -LiteralPath (Join-Path $root $file.path)).Hash -ne $file.sha256) {
+        $inventory.Add($file.path, $file.component)
+        $path = Join-Path $root $file.path
+        if ((Get-Item -Force -LiteralPath $path).Length -ne $file.bytes -or
+            (Get-FileHash -LiteralPath $path).Hash -ne $file.sha256) {
             throw "Inventory mismatch: $($file.path)"
+        }
+    }
+    if ($info.target -eq 'Sdk') {
+        if ($info.framework -or ($info.files.component -cne 'sdk')) { throw 'Unexpected SDK component' }
+    } else {
+        $fw = $info.framework
+        if ($fw.schema -ne 1 -or !$fw.bepInExVersion -or !$fw.unityVersion -or
+            $fw.interop -cnotin 'local','bundled') { throw 'Invalid framework contract' }
+        foreach ($path in 'winhttp.dll','doorstop_config.ini','dotnet/coreclr.dll','BepInEx/core/BepInEx.Unity.IL2CPP.dll',
+            'BepInEx/plugins/OFCM/Rf4.Ofcm.Api.dll','BepInEx/plugins/OFCM/Rf4.Ofcm.Core.dll','BepInEx/plugins/OFCM/Rf4.Ofcm.BepInEx.dll') {
+            if ($inventory[$path] -cne 'framework') { throw "Missing framework entry: $path" }
+        }
+        if ($inventory['tools/ofcm/ofcm.exe'] -cne 'playerTools' -or
+            $inventory['BepInEx/config/community.ofcm.loader.cfg'] -cne 'configuration') { throw 'Invalid player components' }
+        if ($fw.interop -eq 'bundled') {
+            if ($info.target -ne 'Staging' -or $inventory['BepInEx/interop/UnityEngine.CoreModule.dll'] -cne 'interop' -or
+                $inventory['BepInEx/interop/Assembly-CSharp.dll'] -cne 'interop') { throw 'Incomplete interop' }
+        } elseif ($info.files.component -contains 'interop' -or $info.files.path -match '^BepInEx/(interop|unity-libs)/') {
+            throw 'Local interop unexpectedly included'
         }
     }
     if ($info.target -eq 'Sdk') {

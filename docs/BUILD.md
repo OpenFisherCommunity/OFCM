@@ -68,6 +68,27 @@ Client 和 Staging 使用 `-UnityInteropRoot` 指定本机目录，默认读取 
 
 旧 `package-bepinex.ps1` 转发到 Staging，`-SkipInterop` 只跳过复制。只有本机 Staging 可显式使用 `-IncludeMetadata -MetadataSource <path>`。SDK 构建直接使用 Overlay 中的 ofcmmod、ofcmcontent 和 ofcmwire 源码，不需要完整模拟器。验证脚本会解压到临时目录并执行工具和模板，仅对自己构建的包使用。
 
+### 环境管理工具如何读取分发包
+
+根目录的 `ofcm-package.json` 保持 `schema: 1`。先按 `target` 选择用途，再核对 `platform`、`gameVersion` 和 `apiVersion`。不要用 ZIP 名称或是否含 API DLL 来判断包类型。
+
+- `Sdk` 仅供开发者使用，所有文件的 `component` 均为 `sdk`，没有 `framework` 对象。
+- `Client` 和 `Staging` 提供 `framework` 对象。`schema` 为 1，`bepInExVersion` 和 `unityVersion` 标明目标环境。`interop: "local"` 表示必须另备与本机游戏对应的互操作组件，适用于 Client 和跳过 interop 的 Staging。`interop: "bundled"` 仅用于包含这些组件的本地 Staging。
+- `files[]` 覆盖清单以外的每个文件。`path` 是以正斜线分隔的相对路径，`bytes` 是未压缩字节数，`sha256` 是文件内容的小写十六进制摘要。`component` 的含义见下表。
+
+| component | 内容 |
+|---|---|
+| `framework` | Doorstop 引导文件、BepInEx/core、dotnet、OFCM 三个宿主程序集 |
+| `interop` | BepInEx/interop 和可选的 BepInEx/unity-libs |
+| `configuration` | BepInEx/config 默认配置 |
+| `playerTools` | tools/ofcm 下的玩家 CLI 和场景处理环境 |
+| `mods`、`metadata` | 本地 Staging 可选内容，须单独处理 |
+| `documentation` | 客户端说明、许可和变更记录 |
+
+只收录框架时，使用管理器自身的路径白名单，按清单核对所选文件的分类、大小和摘要。拒绝重复路径、越界路径、未声明的框架文件和缺失项。仅在 `local` 模式下单独验证本地补充的互操作组件。清单不授予复制或执行权限，也无法证明本地文件与游戏匹配。
+
+早期包仅提供路径和摘要，没有 `framework`、`component` 和 `bytes`。兼容旧包时可按已知目录识别组件并继续核对摘要。遇到无法识别的新版本或损坏的清单时，应停止导入并明确提示。
+
 ## 服务端 Overlay
 
 ```powershell

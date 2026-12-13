@@ -19,6 +19,8 @@ $repo = Split-Path $client
 $api = [regex]::Match((Get-Content "$client\src\Rf4.Ofcm.Api\OfcmApi.cs" -Raw), 'CurrentVersion = "([^"]+)"').Groups[1].Value
 if (!$api) { throw 'Cannot determine API version' }
 $game = '4.0.25034'
+$Target = 'Client','Sdk','Staging' | Where-Object { $_ -eq $Target }
+$loaderVersion = '6.0.0-be.793+dbc82f0'
 if (!$ArtifactName) { $ArtifactName = "OFCM-$Target-win-x64-$api" }
 if ($ArtifactName -notmatch '^[a-z0-9][a-z0-9._-]+$') { throw 'Invalid artifact name' }
 if ($Target -ne 'Staging' -and ($IncludeSampleMod -or $SkipInterop -or $IncludeMetadata -or $MetadataSource)) {
@@ -114,7 +116,7 @@ function Build-Sdk {
 function Build-Client {
     $bep = "$client\.deps\bepinex-be793"
     & "$PSScriptRoot\fetch-bepinex.ps1" -Destination $bep
-    $archive = "$bep\BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.793+dbc82f0.zip"
+    $archive = "$bep\BepInEx-Unity.IL2CPP-win-x64-$loaderVersion.zip"
     if ((Get-FileHash $archive).Hash -ne '5B63D7D0E92A2448CCD13B738FF95FF1CC1026C6D718555D4DF8E6C824953AC4') {
         throw 'BepInEx checksum mismatch'
     }
@@ -134,7 +136,9 @@ function Build-Client {
     Copy-Item "$repo\docs\INSTALL.md" "$dist\README.md"
 
     if ($Target -eq 'Staging' -and !$SkipInterop) {
-        if (!(Test-Path "$UnityInteropRoot\Assembly-CSharp.dll")) { throw 'Missing local interop' }
+        foreach ($required in 'Assembly-CSharp.dll','UnityEngine.CoreModule.dll') {
+            if (!(Test-Path "$UnityInteropRoot\$required" -PathType Leaf)) { throw "Missing local interop: $required" }
+        }
         $interop = New-PackageDirectory "$dist\BepInEx\interop"
         Copy-Item "$UnityInteropRoot\*.dll" $interop
         $libs = "$client\.deps\unity-libs-2022.3.62"
@@ -158,6 +162,22 @@ function Build-Client {
     }
 }
 
+function Get-PackageComponent([string]$Path) {
+    if ($Target -eq 'Sdk') { return 'sdk' }
+    switch -Regex ($Path) {
+        '^(winhttp\.dll|doorstop_config\.ini|\.doorstop_version)$' { return 'framework' }
+        '^(dotnet|BepInEx/core)/' { return 'framework' }
+        '^BepInEx/plugins/OFCM/Rf4\.Ofcm\.(Api|Core|BepInEx)\.dll$' { return 'framework' }
+        '^BepInEx/(interop|unity-libs)/' { return 'interop' }
+        '^BepInEx/config/' { return 'configuration' }
+        '^tools/ofcm/' { return 'playerTools' }
+        '^Mods/OFCM/' { return 'mods' }
+        '^rf4_x64_Data/' { return 'metadata' }
+        '^(LICENSE|README\.md|changelog\.txt)$' { return 'documentation' }
+        default { throw "Unclassified package file: $Path" }
+    }
+}
+
 $null = New-PackageDirectory $dist
 if ($Target -eq 'Sdk') { Build-Sdk } else { Build-Client }
 Copy-Item "$repo\LICENSE" $dist
@@ -167,9 +187,19 @@ $files = foreach ($file in Get-ChildItem $dist -File -Recurse -Force | Sort-Obje
         ($Target -ne 'Staging' -and $path -match '^(BepInEx/interop/|BepInEx/unity-libs/|rf4_x64_Data/)|global-metadata.*\.dat$')) {
         throw "Unexpected package file: $path"
     }
-    [ordered]@{ path=$path; sha256=(Get-FileHash -LiteralPath $file.FullName).Hash.ToLowerInvariant() }
+    [ordered]@{
+        path=$path; component=Get-PackageComponent $path; bytes=$file.Length
+        sha256=(Get-FileHash -LiteralPath $file.FullName).Hash.ToLowerInvariant()
+    }
 }
-[ordered]@{ schema=1; target=$Target; apiVersion=$api; nativeAbi=1; gameVersion=$game; platform='win-x64'; files=$files } |
-    ConvertTo-Json -Depth 5 | Set-Content "$dist\ofcm-package.json" -Encoding utf8NoBOM
+$manifest = [ordered]@{ schema=1; target=$Target; apiVersion=$api; nativeAbi=1; gameVersion=$game; platform='win-x64' }
+if ($Target -ne 'Sdk') {
+    $manifest.framework = [ordered]@{
+        schema=1; bepInExVersion=$loaderVersion; unityVersion='2022.3.62f3'
+        interop=if ($files.component -contains 'interop') { 'bundled' } else { 'local' }
+    }
+}
+$manifest.files = $files
+$manifest | ConvertTo-Json -Depth 5 | Set-Content "$dist\ofcm-package.json" -Encoding utf8NoBOM
 [IO.Compression.ZipFile]::CreateFromDirectory($dist, "$dist.zip")
 Write-Host "Created $dist.zip"
