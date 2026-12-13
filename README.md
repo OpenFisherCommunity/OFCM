@@ -47,6 +47,8 @@ scripts/                仓库级验证脚本
 
 ## 按角色开始
 
+从 [GitHub Releases](https://github.com/OpenFisherCommunity/OFCM/releases) 下载已构建的文件。玩家选 `OFCM-Client-win-x64.zip`，作者选 `OFCM-Sdk-win-x64.zip`，服主选 `OFCM-ServerOverlay.zip`。标记为 Pre-release 的版本用于离线测试，仅保留最近一版。下载后可用同页的 `SHA256SUMS.txt` 校验。GitHub 自动生成的 Source code 为源码快照。
+
 | 我想做什么 | 当前入口 | 日常操作范围 |
 |---|---|---|
 | 在客户端加载 Mod | [安装与运行](docs/INSTALL.md) | 将成品解压到 `Mods/OFCM/<id>/`，确保该目录直接包含 `mod.json`。按需应用启动前补丁，查看 `BepInEx/LogOutput.log` |
