@@ -150,6 +150,7 @@ internal sealed class ContentRegistry : IContentCatalog
         }
         _ = MapRoutes.UsesServerTravel(map);
         _ = MapSceneObject.ForMap(map);
+        _ = MapViews.ForMap(map);
         if (string.IsNullOrWhiteSpace(map.MapKey) || string.IsNullOrWhiteSpace(map.SceneName))
         {
             throw new ArgumentException("Map key and scene name are required.", nameof(map));
@@ -302,6 +303,8 @@ internal sealed class ContentRegistry : IContentCatalog
                     Require(map.Id, "thumbnailAssetId", map.ThumbnailAssetId);
                 foreach (var id in map.Dependencies)
                     Require(map.Id, "dependencies", id);
+                foreach (var id in MapViews.ForMap(map).TextureIds())
+                    Require(map.Id, "mapViews", id);
                 foreach (var obj in MapSceneObject.ForMap(map))
                 {
                     Require(map.Id, $"sceneObjects[{obj.Id}].assetId", obj.AssetId);

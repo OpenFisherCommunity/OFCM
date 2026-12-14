@@ -136,6 +136,27 @@ OFCM 在真实游戏物品目录中按稳定顺序为所有已启用 Mod 分配�
   玩家范围的地点需要有效绑定。重登时若服务端仍有该地点记录且绑定尚未就绪，
   本次先返回出生地图，保留原存档位置。绑定恢复后再次请求登录定位即可恢复。
 
+### 地图预览与小地图
+
+在地图顶层用 `thumbnailAssetId` 指定列表缩略图。在 `data` 中添加可选的 `mapViews`。
+贴图引用已注册的 Texture2D 资源 ID，沿用资源依赖和完整性检查。
+
+```json
+{
+  "mapViews": {
+    "previewAssetId": "community.harbor.asset.preview",
+    "minimapAssetId": "community.harbor.asset.minimap",
+    "maskAssetId": "community.harbor.asset.mask"
+  }
+}
+```
+
+- `previewAssetId` 让列表按钮先打开等比大图，再选择旅行。省略或运行时读取失败时沿用直接选择。
+- `minimapAssetId` 仅用于独立场景。客户端创建本图专用的 MapAsset，省略 `maskAssetId` 时
+  只读引用原版 `level_001_lake` 的遮罩。组件或贴图不可用时交回原有加载器。
+- 纸质地图仍可独立使用 `maps` 覆盖。声明的资源 ID 找不到时预检会列出缺失项，
+  避免误用另一张地图的资源。
+
 ### 给独立地图挂载预制体
 
 在独立地图的 `data` 中添加 `sceneObjects`。例如，把灯具挂在场景已有的码头灯柱上。

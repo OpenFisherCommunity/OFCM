@@ -30,6 +30,7 @@ var tests = new (string Name, Action Run)[]
     ("map travel requires a matching server destination", MapTravelConfirmation),
     ("map spots bind explicit POIs and confirmed numbers", MapSpotBindings),
     ("map objects resolve unique anchors and scoped prefabs", SceneObjectBindings),
+    ("map previews and minimaps use scoped texture assets", IndependentMapViews),
     ("map arrivals load once and cancel stale placement", MapArrivalSteps),
     ("stripped interop reads streamed scene indexes", StreamedMapIndex),
     ("map aliases are shared across lookup and preflight", MapAliasClaims),
@@ -431,6 +432,30 @@ static MapContentDefinition ArrivalMap(string? data = null) =>
            {"id":"camp","kind":"spawn","position":[5,1,9]},
            {"id":"pier","kind":"spawn","position":[1,2,3],"rotation":[0,1,0,1]}]}
         """);
+
+static void IndependentMapViews()
+{
+    const string data = """{"mapViews":{"previewAssetId":"lib.view","minimapAssetId":"lib.mini","maskAssetId":"lib.mask"}}""";
+    var map = ArrivalMap(data);
+    var views = MapViews.ForMap(map);
+    AssertSequence(new[] { "lib.view", "lib.mini", "lib.mask" }, views.TextureIds());
+    AssertEqual(0, MapViews.ForMap(ArrivalMap()).TextureIds().Count());
+    foreach (var invalid in new[] { """{"mapViews":{"maskAssetId":"mask"}}""",
+        data.Replace("lib.mini", " "), data.Replace("previewAssetId", "typo"), """{"mapViews":null}""" })
+    {
+        try { MapViews.ForMap(ArrivalMap(invalid)); }
+        catch (InvalidDataException e) when (e.Message.Contains(map.Id)) { continue; }
+        throw new Exception("Invalid map view accepted");
+    }
+    var registry = new ContentRegistry();
+    registry.RegisterMap("author", new MapContentDefinition(map.Id, map.MapKey, map.DisplayName, map.SceneName,
+        map.AssetBundleFile, properties: new Dictionary<string,string> {
+            ["sha256"] = new string('a',64), ["unityVersion"] = "2022.3.62f3" }, dataJson: data));
+    registry.ValidateOwnerReferences("author", views.TextureIds().Contains);
+    try { registry.ValidateOwnerReferences("author", id => id != "lib.mask"); }
+    catch (InvalidDataException e) when (e.Message.Contains("lib.mask")) { return; }
+    throw new Exception("Unresolved mask accepted");
+}
 
 static void SceneObjectBindings()
 {

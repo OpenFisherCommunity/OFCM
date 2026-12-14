@@ -2,6 +2,7 @@ using Il2CppInterop.Runtime.InteropTypes;
 using Rf4.Ofcm.Api;
 using Rf4.Ofcm.Core;
 using UnityEngine;
+using UnityEngine.UI;
 using Object = UnityEngine.Object;
 
 namespace Rf4.Ofcm.BepInEx;
@@ -13,7 +14,7 @@ public sealed partial class OfcmOverlayUi
     private readonly List<GameObject> _mapButtons = new();
 
     internal bool ShowMaps(IReadOnlyList<MapContentDefinition> maps, Action<MapContentDefinition> select,
-        Func<MapContentDefinition, Object?> thumbnail)
+        Func<MapContentDefinition, Object?> thumbnail, Func<MapContentDefinition, Texture2D?> preview)
     {
         if (_uiFailed || _confirm != null || maps.Count == 0) return false;
         ClosePanel();
@@ -46,8 +47,13 @@ public sealed partial class OfcmOverlayUi
                         new Vector2(20f, 380f - (i - start) * 58f), new Vector2(680f, 48f),
                         () =>
                         {
-                            ClosePanel();
-                            select(map);
+                            if (preview(map) is { } texture)
+                                ShowPreview(map, texture, () => ShowPage(page), () => select(map));
+                            else
+                            {
+                                ClosePanel();
+                                select(map);
+                            }
                         }, thumbnail(map)));
                 }
                 if (page > 0)
@@ -64,6 +70,39 @@ public sealed partial class OfcmOverlayUi
                 Debug.LogWarning($"OFCM map menu unavailable: {ex.GetBaseException().Message}");
                 return false;
             }
+        }
+    }
+
+    private void ShowPreview(MapContentDefinition map, Texture2D texture, Action back, Action select)
+    {
+        ClearMapMenu();
+        _mapHeading = Truncate(map.DisplayName.Replace('<', '‹').Replace('\n', ' ').Replace('\r', ' '), 28);
+        _panelExpiresAt = Time.realtimeSinceStartup + 60f;
+        try
+        {
+            Refresh();
+            if (_uiFailed || _panelRoot == null) { ClosePanel(); return; }
+            var picture = new GameObject("MapPreview");
+            _mapButtons.Add(picture);
+            var rect = picture.AddComponent<RectTransform>();
+            rect.SetParent(_panelRoot.transform, false);
+            rect.anchorMin = rect.anchorMax = new Vector2(0.5f, 0.5f);
+            rect.anchoredPosition = new Vector2(0f, 5f);
+            var ratio = Math.Min(670f / Math.Max(1, texture.width), 365f / Math.Max(1, texture.height));
+            rect.sizeDelta = new Vector2(texture.width * ratio, texture.height * ratio);
+            picture.AddComponent<CanvasRenderer>();
+            var image = picture.AddComponent<RawImage>();
+            image.raycastTarget = false;
+            image.texture = texture;
+            _mapButtons.Add(CreateActionButton(_panelRoot, "Back", new Vector2(20, 16), new Vector2(130, 34), back));
+            _mapButtons.Add(CreateActionButton(_panelRoot, MapRoutes.UsesServerTravel(map) ? "Travel" : "Load scene",
+                new Vector2(164, 16), new Vector2(160, 34), () => { ClosePanel(); select(); }));
+        }
+        catch (Exception ex)
+        {
+            ClosePanel();
+            Debug.LogWarning($"OFCM preview unavailable: {ex.GetBaseException().Message}");
+            ShowNotification($"Preview unavailable. Use !map {map.MapKey}", 6);
         }
     }
 
