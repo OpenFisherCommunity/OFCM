@@ -34,6 +34,7 @@ namespace UnityEngine.UI
         public TextAnchor alignment { get; set; }
         public Font font { get; set; }
         public int fontSize { get; set; }
+        public bool supportRichText { get; set; }
         public string text { get; set; }
         public HorizontalWrapMode horizontalOverflow { get; set; }
         public VerticalWrapMode verticalOverflow { get; set; }
