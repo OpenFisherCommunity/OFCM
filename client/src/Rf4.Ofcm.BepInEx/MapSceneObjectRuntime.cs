@@ -25,12 +25,7 @@ internal sealed partial class BepInExContentRuntime
             ClearSceneObjects();
             _objectSceneHandle = scene.handle;
             if (scene.buildIndex >= 0) return;
-            var maps = _host.Content.Maps;
-            // Prefer the complete scene path. Some versions expose only a short name.
-            var map = maps.SingleOrDefault(m => !string.IsNullOrWhiteSpace(m.SceneAssetPath) &&
-                SceneManager.GetSceneByName(MapRoutes.Normalize(m.SceneAssetPath)) is var target &&
-                target.IsValid() && target.handle == scene.handle);
-            map ??= MapRoutes.ForScene(maps, new SceneSnapshot(scene.name, "", scene.buildIndex));
+            var map = CurrentMap(scene);
             if (map == null || MapSceneObject.ForMap(map).Count == 0) return;
             MountSceneObjects(scene, map);
         }
@@ -39,6 +34,18 @@ internal sealed partial class BepInExContentRuntime
             ClearSceneObjects();
             _log.LogWarning($"OFCM scene objects unavailable: {ex.GetBaseException().Message}");
         }
+    }
+
+    private MapContentDefinition? CurrentMap(Scene scene)
+    {
+        if (!scene.IsValid() || !scene.isLoaded || scene.buildIndex >= 0) return null;
+        var maps = _host.Content.Maps;
+        // Prefer the complete scene path. Some versions expose only a short name.
+        var map = maps.SingleOrDefault(m => !string.IsNullOrWhiteSpace(m.SceneAssetPath) &&
+            SceneManager.GetSceneByName(MapRoutes.Normalize(m.SceneAssetPath)) is var target &&
+            target.IsValid() && target.handle == scene.handle);
+        map ??= MapRoutes.ForScene(maps, new SceneSnapshot(scene.name, "", scene.buildIndex));
+        return map;
     }
 
     private void MountSceneObjects(Scene scene, MapContentDefinition map)

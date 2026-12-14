@@ -45,6 +45,8 @@ internal sealed record ModValidation(int Manifests, int Disabled, IReadOnlyList<
                         minimapAssetId = MapViews.ForMap(row.Map).MinimapAssetId, maskAssetId = MapViews.ForMap(row.Map).MaskAssetId },
                     sceneObjects = MapSceneObject.ForMap(row.Map).Select(obj =>
                         new { id = obj.Id, assetId = obj.AssetId, anchorPath = obj.AnchorPath }),
+                    places = MapPlace.List(row.Map).Select(p =>
+                        new { poiId = p.Id, kind = p.Kind, title = p.Title, spot = p.Spot }),
                     spotSpawns = MapRoutes.SpotSpawns(row.Map).OrderBy(pair => pair.Key)
                         .Select(pair => new { spot = pair.Key, poiId = pair.Value.PoiId }),
                     thumbnailAssetId = row.Map.ThumbnailAssetId, dependencies = row.Map.Dependencies,

@@ -181,6 +181,11 @@ internal sealed class BepInExRpcEventBridge : IDisposable
             _contentRuntime.ShowTravelMessage($"Server did not confirm travel to {map.DisplayName}.");
             return;
         }
+        if (!_contentRuntime.AcceptsMapSpot(map, spot))
+        {
+            _log.LogWarning($"OFCM ignored a different spot while awaiting travel to {map.Id}.");
+            return;
+        }
         _contentRuntime.FinishMapRequest(map);
         if (!travel || string.IsNullOrWhiteSpace(map.AssetBundleFile)) _contentRuntime.CancelArrival();
         if (string.IsNullOrWhiteSpace(map.AssetBundleFile))
@@ -224,7 +229,9 @@ internal sealed class BepInExRpcEventBridge : IDisposable
             _log.LogWarning(
                 $"OFCM native shop fallback: {shopId}: {nativeResult?.Error ?? "native panel unavailable"}");
         }
-        _ui?.ShowShop(value);
+        if (_ui != null) _ui.ShowShop(value);
+        else if (OfcmUiPresentationParser.ParseShop(value.PayloadJson) is { } shop)
+            _contentRuntime.ShowTravelMessage(shop.ChatText);
         _log.LogInfo($"OFCM shop open requested: {shopId}.");
     }
 
@@ -246,7 +253,9 @@ internal sealed class BepInExRpcEventBridge : IDisposable
                 $"OFCM native POI fallback: {mapId}/{poiId}: " +
                 $"{nativeResult?.Error ?? "native panel unavailable"}");
         }
-        _ui?.ShowInteractionPrompt(value);
+        if (_ui != null) _ui.ShowInteractionPrompt(value);
+        else if (OfcmUiPresentationParser.ParseInteraction(value.PayloadJson) is { } prompt)
+            _contentRuntime.ShowTravelMessage($"{prompt.Title}: {prompt.Detail}");
         _log.LogInfo($"OFCM interaction prompt requested: {mapId}/{poiId}.");
     }
 

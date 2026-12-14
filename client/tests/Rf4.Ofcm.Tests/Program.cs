@@ -30,6 +30,7 @@ var tests = new (string Name, Action Run)[]
     ("map travel requires a matching server destination", MapTravelConfirmation),
     ("map spots bind explicit POIs and confirmed numbers", MapSpotBindings),
     ("map objects resolve unique anchors and scoped prefabs", SceneObjectBindings),
+    ("map places select exact spots and page server shops", MapPlacesAndShops),
     ("map previews and minimaps use scoped texture assets", IndependentMapViews),
     ("map arrivals load once and cancel stale placement", MapArrivalSteps),
     ("stripped interop reads streamed scene indexes", StreamedMapIndex),
@@ -425,6 +426,7 @@ static void MapTravelConfirmation()
 
 static MapContentDefinition ArrivalMap(string? data = null) =>
     new("author.lake", "lake", "Lake", "lake_scene", "scene.bundle", "Assets/lake_scene.unity",
+        properties: new Dictionary<string, string> { ["sha256"] = new string('a', 64), ["unityVersion"] = "2021.3.0f1" },
         dataJson: data ?? """
         {"travel":{"templateLevelKey":"start","defaultSpot":0},
          "spotSpawns":[{"spot":0,"poiId":"pier"},{"spot":7,"poiId":"camp"}],
@@ -432,6 +434,44 @@ static MapContentDefinition ArrivalMap(string? data = null) =>
            {"id":"camp","kind":"spawn","position":[5,1,9]},
            {"id":"pier","kind":"spawn","position":[1,2,3],"rotation":[0,1,0,1]}]}
         """);
+
+static void MapPlacesAndShops()
+{
+    var map = ArrivalMap();
+    var registry = new ContentRegistry();
+    registry.RegisterMap("author", map);
+    var places = MapPlace.List(map);
+    AssertEqual("pier", places[0].Id);
+    AssertEqual((uint?)7, places[1].Spot);
+    var menu = MapPlace.List(ArrivalMap("""
+        {"pointsOfInterest":[{"id":"dock","kind":"shop","properties":{"shopId":"gear","displayName":"Dock"}},
+        {"id":"guide","kind":"npc"},{"id":"rock","kind":"decoration"}]}
+        """));
+    AssertEqual(2, menu.Count);
+    AssertEqual("Dock", menu[0].Title);
+    AssertEqual("guide", menu[1].Id);
+    var logger = new CollectingOfcmLogger();
+    using var transport = new FakeStateTransport();
+    using var service = new MapRuntimeService(registry, new GameEventBus(logger), logger, transport);
+    transport.TeleportResult = new ModRpcResult(true, """{"level":"lake","scene":"lake_scene","spot":0}""");
+    AssertTrue(!service.TeleportToSpotAsync("lake", 1).GetAwaiter().GetResult().Ok);
+    AssertEqual("", transport.LastTeleportPayload);
+    AssertTrue(service.TeleportToSpotAsync("lake", 0).GetAwaiter().GetResult().Ok);
+    AssertTrue(transport.LastTeleportPayload.Contains("\"spot\":0"));
+    AssertTrue(!service.TeleportToSpotAsync("lake", 7).GetAwaiter().GetResult().Ok);
+    AssertTrue(transport.LastTeleportPayload.Contains("\"spot\":7"));
+    var shop = OfcmUiPresentationParser.ParseShop("""
+        {"shopId":"gear","mapId":"lake","poiId":"dock","page":1,"pages":2,
+        "data":{"items":[{"itemId":"rod","price":5,"silver":10},{"systemId":"net","gold":2,"currency":"gold"}]}}
+        """)!;
+    AssertEqual("dock", shop.PoiId);
+    AssertEqual(1, shop.Page);
+    AssertTrue(shop.ChatText.Contains("2 / 2") && shop.ChatText.Contains("10 silver") && shop.ChatText.Contains("2 gold"));
+    AssertEqual("net", shop.Items[1].Id);
+    AssertEqual(1, OfcmUiPresentationParser.ParseShop("""
+        {"shopId":"gear","mapId":"lake","poiId":"dock","page":2,"pages":2}
+        """)!.Pages);
+}
 
 static void IndependentMapViews()
 {
@@ -3819,6 +3859,7 @@ internal sealed class FakeStateTransport : IModRpcTransport, IDisposable
 {
     private readonly List<(string EventName, Action<ModRpcEvent> Handler)> _subscriptions = new();
     public ModRpcResult? TeleportResult { get; set; }
+    public string LastTeleportPayload { get; private set; } = string.Empty;
     public string LastStateSetPayload { get; private set; } = string.Empty;
 
     public Task<ModRpcResult> CallAsync(
@@ -3827,7 +3868,11 @@ internal sealed class FakeStateTransport : IModRpcTransport, IDisposable
         string payloadJson,
         CancellationToken cancellationToken)
     {
-        if (method == "ofcm.map.teleport" && TeleportResult != null) return Task.FromResult(TeleportResult);
+        if (method == "ofcm.map.teleport" && TeleportResult != null)
+        {
+            LastTeleportPayload = payloadJson;
+            return Task.FromResult(TeleportResult);
+        }
         if (string.Equals(method, "ofcm.state.get", StringComparison.Ordinal))
         {
             return Task.FromResult(new ModRpcResult(

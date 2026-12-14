@@ -782,4 +782,51 @@ func TestMapTeleportRPCForwardsSpotAndEchoesWithout(t *testing.T) {
 	if independent.StatusCode != http.StatusOK || forwardCalls != 2 || !strings.Contains(forwardedPayload, `"spot":8`) {
 		t.Fatalf("default travel status=%d calls=%d payload=%s", independent.StatusCode, forwardCalls, forwardedPayload)
 	}
+
+	ctx := context.Background()
+	if _, err := db.SQL.Exec(`
+        INSERT INTO ofcm_map_poi(content_hash,map_content_id,poi_id,kind,properties_json)
+          VALUES ('tp-pack','community.example.lake','dock','shop','{"shopId":"store"}'),
+                 ('tp-pack','community.example.lake','guide','npc','{"onMap":true,"prompt":"Welcome"}');
+        INSERT INTO ofcm_content_definition(content_hash,content_id,mod_id,kind,display_name,properties_json,data_json,updated_at)
+          VALUES('tp-pack','store','community.example','shop','Store','{}','{}',1);
+        INSERT INTO ofcm_shop(content_hash,shop_id,mod_id,display_name,data_json,updated_at)
+          VALUES('tp-pack','store','community.example','Store','{"items":[{"id":"a"},{"id":"b"},{"id":"c"},{"id":"d"},{"id":"e"}]}',1);`); err != nil {
+		t.Fatal(err)
+	}
+	service := newRPCService(config.OFCM{}, persistence, fakeTokenStore{}, logging.Discard())
+	var event ofcmcontent.RPCEvent
+	call := func(poi string, page int, capabilities ...string) error {
+		event = ofcmcontent.RPCEvent{}
+		input, _ := json.Marshal(map[string]any{"mapId": "community.example.lake", "poiId": poi, "page": page, "shopId": "untrusted"})
+		_, err := service.methods["ofcm.map.poi.interact"].handler(ctx, RPCContext{
+			UserID: 1000001, Binding: ofcmcontent.Binding{Capabilities: capabilities},
+			Publish: func(e ofcmcontent.RPCEvent) { event = e },
+		}, input)
+		return err
+	}
+	if err := db.SetPlayerLocation(ctx, 1000001, "other", "other", 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := call("guide", 0); err == nil || err.Error() != "poi_wrong_location" {
+		t.Fatalf("wrong map: %v", err)
+	}
+	if err := db.SetPlayerLocation(ctx, 1000001, "new_lake", "new_scene", 8); err != nil {
+		t.Fatal(err)
+	}
+	if err := call("guide", 0); err != nil || !bytes.Contains(event.Payload, []byte("Welcome")) {
+		t.Fatalf("guide: %v %s", err, event.Payload)
+	}
+	if err := call("dock", 0); err == nil {
+		t.Fatal("missing capability")
+	}
+	if err := call("dock", 1, "content.items"); err != nil || event.Event != "ofcm.shop.open" || event.ModID != "community.example" ||
+		!bytes.Contains(event.Payload, []byte(`"items":[{"id":"e"}]`)) || !bytes.Contains(event.Payload, []byte(`"pages":2`)) {
+		t.Fatalf("shop: %v %s", err, event.Payload)
+	}
+	for _, page := range []int{-1, 2} {
+		if err := call("dock", page, "content.items"); err == nil || event.Event != "" {
+			t.Fatalf("unexpected page: %d", page)
+		}
+	}
 }

@@ -14,6 +14,13 @@ public sealed class OfcmShopPresentation
     public string Id { get; }
     public string Title { get; }
     public IReadOnlyList<OfcmShopItemPresentation> Items { get; }
+    public string MapId { get; init; } = "";
+    public string PoiId { get; init; } = "";
+    public int Page { get; init; }
+    public int Pages { get; init; } = 1;
+    public string Heading => Pages > 1 ? $"{Title}   {Page + 1} / {Pages}" : Title;
+    public string ChatText => $"{Heading} ({Id}) " + string.Join("; ",
+        Items.Take(4).Select(item => $"{item.Title} [{item.Id}] {item.Detail.Split('\n')[0]}"));
 }
 
 public sealed class OfcmShopItemPresentation
@@ -94,6 +101,8 @@ public static class OfcmUiPresentationParser
                     continue;
                 }
                 var itemId = ReadString(item, "id");
+                if (itemId.Length == 0) itemId = ReadString(item, "itemId");
+                if (itemId.Length == 0) itemId = ReadString(item, "systemId");
                 var itemName = ReadString(item, "displayName");
                 if (string.IsNullOrWhiteSpace(itemName))
                 {
@@ -101,7 +110,10 @@ public static class OfcmUiPresentationParser
                 }
                 var description = ReadString(item, "description");
                 var price = ReadScalar(item, "price");
-                var currency = ReadString(item, "currency");
+                var currency = ReadString(item, "currency").ToLowerInvariant();
+                if (currency.Length == 0) currency = "silver";
+                if (currency is "silver" or "gold" && ReadDouble(item, currency, 0) > 0)
+                    price = ReadScalar(item, currency);
                 var detail = string.IsNullOrWhiteSpace(price)
                     ? description
                     : string.IsNullOrWhiteSpace(currency) ? $"Price: {price}" : $"Price: {price} {currency}";
@@ -120,6 +132,15 @@ public static class OfcmUiPresentationParser
                     { IconItemId = iconItemId });
             }
         }
+        var map = ReadString(root, "mapId");
+        var poi = ReadString(root, "poiId");
+        if (map.Length > 0 && poi.Length > 0 &&
+            root.TryGetProperty("page", out var page) && page.ValueKind == JsonValueKind.Number &&
+            page.TryGetInt32(out var index) && index >= 0 &&
+            root.TryGetProperty("pages", out var pages) && pages.ValueKind == JsonValueKind.Number &&
+            pages.TryGetInt32(out var count) && count > index)
+            return new OfcmShopPresentation(id, title, items)
+                { MapId = map, PoiId = poi, Page = index, Pages = count };
         return new OfcmShopPresentation(id, title, items);
     }
 

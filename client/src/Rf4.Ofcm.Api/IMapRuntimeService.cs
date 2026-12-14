@@ -186,6 +186,8 @@ public interface IMapRuntimeService
     IReadOnlyList<MapPointOfInterestDefinition> GetPointsOfInterest(string mapIdOrKey);
     IDisposable RegisterSceneReadyHandler(string? mapIdOrKey, Action<MapSceneReadyContext> handler);
     Task<ModRpcResult> TeleportAsync(string mapIdOrKey, CancellationToken cancellationToken = default);
+    Task<ModRpcResult> TeleportToSpotAsync(string mapIdOrKey, uint spot, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new ModRpcResult(false, "{}", "Spot travel unavailable."));
     Task<ModRpcResult> InteractAsync(
         string mapIdOrKey,
         string pointOfInterestId,

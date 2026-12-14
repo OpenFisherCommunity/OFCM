@@ -51,6 +51,9 @@ internal sealed class MapRuntimeService : IMapRuntimeService, IDisposable
     public Task<ModRpcResult> TeleportAsync(string mapIdOrKey, CancellationToken cancellationToken = default) =>
         TeleportAsAsync(string.Empty, mapIdOrKey, cancellationToken);
 
+    public Task<ModRpcResult> TeleportToSpotAsync(string mapIdOrKey, uint spot, CancellationToken cancellationToken = default) =>
+        TeleportAsAsync(string.Empty, mapIdOrKey, cancellationToken, spot);
+
     public Task<ModRpcResult> InteractAsync(
         string mapIdOrKey,
         string pointOfInterestId,
@@ -60,18 +63,23 @@ internal sealed class MapRuntimeService : IMapRuntimeService, IDisposable
     internal async Task<ModRpcResult> TeleportAsAsync(
         string modId,
         string mapIdOrKey,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        uint? spot = null)
     {
         var map = FindMap(mapIdOrKey);
         if (map is null)
         {
             return new ModRpcResult(false, "{}", $"Map not found: {mapIdOrKey}");
         }
-        var payload = JsonSerializer.Serialize(new { mapId = map.Id });
+        if (spot.HasValue && !MapRoutes.SpotSpawns(map).ContainsKey(spot.Value))
+            return new ModRpcResult(false, "{}", $"No spawn for spot {spot} on '{map.Id}'.");
+        var payload = spot.HasValue ? JsonSerializer.Serialize(new { mapId = map.Id, spot = spot.Value })
+            : JsonSerializer.Serialize(new { mapId = map.Id });
         var result = await _rpcTransport.CallAsync(modId, "ofcm.map.teleport", payload, cancellationToken)
             .ConfigureAwait(false);
         if (result.Ok && MapRoutes.UsesServerTravel(map) &&
-            !MapRoutes.MatchesTravelResult(map, result.ResultJson, eventPayload: false))
+            (!MapRoutes.TryReadTravelResult(map, result.ResultJson, false, out var confirmed) ||
+             (spot.HasValue && confirmed != spot)))
             return new ModRpcResult(false, result.ResultJson,
                 $"Server did not confirm map '{map.Id}'. Check the server package and Overlay.",
                 result.HttpStatusCode, result.RetryAfter);
@@ -212,6 +220,9 @@ internal sealed class ScopedMapRuntimeService : IMapRuntimeService, IDisposable
 
     public Task<ModRpcResult> TeleportAsync(string mapIdOrKey, CancellationToken cancellationToken = default) =>
         _inner.TeleportAsAsync(_ownerModId, mapIdOrKey, cancellationToken);
+
+    public Task<ModRpcResult> TeleportToSpotAsync(string mapIdOrKey, uint spot, CancellationToken cancellationToken = default) =>
+        _inner.TeleportAsAsync(_ownerModId, mapIdOrKey, cancellationToken, spot);
 
     public Task<ModRpcResult> InteractAsync(
         string mapIdOrKey,

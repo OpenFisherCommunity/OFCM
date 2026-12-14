@@ -36,10 +36,7 @@ internal sealed class BepInExOfcmUiAdapter : IDisposable
         {
             return;
         }
-        var items = string.Join("; ", presentation.Items.Take(3).Select(item => $"{item.Title} ({item.Detail})"));
-        _fallback?.Invoke(string.IsNullOrWhiteSpace(items)
-            ? $"OFCM shop: {presentation.Title}"
-            : $"OFCM shop: {presentation.Title}. {items}");
+        _fallback?.Invoke(presentation.ChatText);
     }
 
     public void ShowInteractionPrompt(ModRpcEvent value)
