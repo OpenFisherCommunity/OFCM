@@ -54,6 +54,7 @@ internal sealed partial class BepInExContentRuntime : IDisposable
         _host = host;
         _log = log;
         _assetService = assetService;
+        _hasSceneObjects = host.Content.Maps.Any(map => MapSceneObject.ForMap(map).Count != 0);
     }
 
     public void Tick()
@@ -250,6 +251,7 @@ internal sealed partial class BepInExContentRuntime : IDisposable
     internal void TickMapTravel()
     {
         TickArrival();
+        TickSceneObjects();
         if (_pendingMap is not { } map) return;
         if (_travelRequest is { } request)
         {
@@ -281,6 +283,7 @@ internal sealed partial class BepInExContentRuntime : IDisposable
     public void Dispose()
     {
         CancelArrival();
+        ClearSceneObjects();
         // Unity asset bundles live for the process lifetime unless explicitly unloaded.
     }
 

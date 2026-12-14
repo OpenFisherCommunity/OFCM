@@ -29,6 +29,7 @@ var tests = new (string Name, Action Run)[]
     ("independent maps resolve one streamed scene", MapSceneSelection),
     ("map travel requires a matching server destination", MapTravelConfirmation),
     ("map spots bind explicit POIs and confirmed numbers", MapSpotBindings),
+    ("map objects resolve unique anchors and scoped prefabs", SceneObjectBindings),
     ("map arrivals load once and cancel stale placement", MapArrivalSteps),
     ("stripped interop reads streamed scene indexes", StreamedMapIndex),
     ("map aliases are shared across lookup and preflight", MapAliasClaims),
@@ -430,6 +431,55 @@ static MapContentDefinition ArrivalMap(string? data = null) =>
            {"id":"camp","kind":"spawn","position":[5,1,9]},
            {"id":"pier","kind":"spawn","position":[1,2,3],"rotation":[0,1,0,1]}]}
         """);
+
+static void SceneObjectBindings()
+{
+    const string binding = """{"id":"light","assetId":"vendor.lamp","anchorPath":"Root/Post/Socket"}""";
+    var map = ArrivalMap("""{"sceneObjects":[""" + binding + "]}");
+    var item = MapSceneObject.ForMap(map).Single();
+    AssertEqual("vendor.lamp", item.AssetId);
+    AssertEqual("Socket", item.Resolve(new[] { "Root" }, t => t, t =>
+        t == "Root" ? new[] { "Other", "Post" } : new[] { "Socket" }));
+
+    static void Reject(Action action, string message)
+    {
+        try { action(); }
+        catch (InvalidDataException e) when (e.Message.Contains(message)) { return; }
+        throw new Exception($"Expected mount rejection containing '{message}'");
+    }
+
+    Reject(() => item.Resolve(new[] { "Root", "Root" }, t => t, _ => Array.Empty<string>()), "Root");
+    Reject(() => item.Resolve(new[] { "Root" }, t => t, _ => new[] { "post" }), "Post");
+    Reject(() => item.Resolve(new[] { "Root" }, t => t, _ => new[] { "Post", "Post" }), "Post");
+    foreach (var bad in new[]
+    {
+        binding.Replace("Root/", "/Root/"), binding.Replace("Post", ".."),
+        binding.Replace("vendor.lamp", ""), binding.Replace("assetId", "assetID"),
+        binding + "," + binding.Replace("Socket", "Other"),
+        binding + "," + binding.Replace("light", "second")
+    })
+        Reject(() => MapSceneObject.ForMap(ArrivalMap("""{"sceneObjects":[""" + bad + "]}")), "sceneObjects");
+    Reject(() => MapSceneObject.ForMap(new MapContentDefinition("a.m", "m", "M", "m",
+        dataJson: map.DataJson)), "independent scene");
+
+    var registry = new ContentRegistry();
+    var properties = new Dictionary<string, string>
+    {
+        ["sha256"] = new string('a', 64), ["unityVersion"] = "2022.3.62f3"
+    };
+    registry.RegisterMap("author", new MapContentDefinition("author.lake", "lake", "Lake", "lake",
+        "lake.bundle", properties: properties, dataJson: map.DataJson));
+    Reject(() => registry.ValidateOwnerReferences("author"), "vendor.lamp");
+    var providers = new Dictionary<string, AssetContentDefinition>();
+    providers["vendor.lamp"] = new AssetContentDefinition("vendor.lamp", AssetContentKind.Generic,
+        "lib.bundle", "lamp.png", properties);
+    Reject(() => registry.ValidateOwnerReferences("author", providers.ContainsKey, providers), "prefab");
+    providers["vendor.lamp"] = new AssetContentDefinition("vendor.lamp", AssetContentKind.Generic,
+        "lib.bundle", "lamp.prefab", properties);
+    registry.ValidateOwnerReferences("author", providers.ContainsKey, providers);
+    registry.RegisterAsset("vendor", providers["vendor.lamp"]);
+    registry.ValidateOwnerReferences("author");
+}
 
 static void MapSpotBindings()
 {
