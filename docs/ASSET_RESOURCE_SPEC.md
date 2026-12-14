@@ -43,7 +43,15 @@ name check does not establish file integrity or guarantee rendering.
 
 The SDK records Unity's dependency names
 in `properties.bundleDependencies` for inspection. Only top-level `dependencies`
-establish OFCM load order. Declare provider Mods in the manifest dependencies.
+establish load order between Mod assets. Declare provider Mods in the manifest dependencies.
+
+For external Unity references to the pinned original bait or lure archive,
+set `properties.gameBundle` to `baits` or `lures` on all declarations of that
+file. The file must have an independent bundle name and CAB. Preflight
+reserves both original identities and rejects concurrent native writes to
+a required archive. Runtime verifies the original on disk before first use
+and resolves it before opening the dependent bundle. The field does not
+accept a path, a custom digest or a list of arbitrary dependencies.
 
 Each Mod owns its private files. Different authors can use the same `bundleFile` and
 `assetPath`. Resolution uses the registered owner even when one Mod ID prefixes another.

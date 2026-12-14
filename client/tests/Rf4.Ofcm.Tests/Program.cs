@@ -7,6 +7,7 @@ using Rf4.Ofcm.Core;
 var tests = new (string Name, Action Run)[]
 {
     ("manifest parses", ManifestParses),
+    ("original dependencies allow shared readers but exclude patch writers", OriginalModelDependencies),
     ("gear models follow scoped item identities", StandaloneGear),
     ("gear model claims and invalid bindings are isolated", GearModelConflicts),
     ("gear visual bindings validate part types, branded requests and sockets", GearVisualBindings),
@@ -777,6 +778,58 @@ static void GearVisualBindings()
             ModDiscovery.Discover(root).Manifests, GameBaseline.Version, OfcmApi.ParsedVersion));
         AssertEqual(2, conflict.Issues.Count(i => i.Stage == "content-conflict" && i.Message.Contains("rods_example|")));
         AssertEqual(0, conflict.GearModels.Count);
+    });
+}
+
+static void OriginalModelDependencies()
+{
+    WithTempRoot(root =>
+    {
+        void Add(string owner, string kind, string original)
+        {
+            WriteGearPack(root, owner, kind);
+            var file = Path.Combine(root, owner, "gear.json");
+            var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(file))!;
+            foreach (var asset in json["content"]!.AsArray().Skip(1))
+            {
+                var props = asset!["properties"]!;
+                props["gameBundle"] = original;
+                props["bundleName"] = owner;
+                props["cabNames"] = "CAB-" + owner;
+            }
+            File.WriteAllText(file, json.ToJsonString());
+        }
+        ContentPreflight Inspect() => ContentPreflight.Inspect(new DependencyResolver().Resolve(
+            ModDiscovery.Discover(root).Manifests, GameBaseline.Version, OfcmApi.ParsedVersion));
+        Add("example.a", "lure", "lures");
+        Add("example.b", "spinnerLure", "lures");
+        Add("example.c", "bait", "baits");
+        var clean = Inspect();
+        AssertEqual(0, clean.Issues.Count);
+        AssertEqual(3, clean.GearModels.Count);
+        AssertSequence(new[] { "SpinnerLureAsset", "LureAsset" },
+            clean.GearModels.Single(g => g.GearKind == "spinnerLure").RequestComponents);
+        Add("example.path", "lure", "../lures");
+        Add("example.wrong", "lure", "baits");
+        ResourcePackage(root, "example.reserved", "reserved", "LURES", "CAB-X");
+        var folder = Directory.CreateDirectory(Path.Combine(root, "example.writer")).FullName;
+        var file = new { id = "patch", mode = "qdp", path = GameBaseline.BundlePath("lures"), source = "data.qdp",
+            baseSha256 = "b3e674e81a6b2b8f0eece548889657cd94251b1a9de74db4abe704ac08e1012f",
+            targetSha256 = new string('b', 64), required = true, backup = true };
+        File.WriteAllText(Path.Combine(folder, "data.qdp"), "fixture");
+        WriteManifest(folder, JsonSerializer.Serialize(new { id = "example.writer", version = "1.0.0",
+            client = new { runtime = "none", native = new { files = new[] { file } } } }));
+        var conflict = Inspect();
+        AssertSequence(new[] { "example.c" }, conflict.Ordered.Select(m => m.Id));
+        AssertEqual(3, conflict.Issues.Count(i => i.Stage == "native-conflict" && i.Message.Contains("example.writer")));
+        AssertTrue(conflict.Issues.Any(i => i.Message.Contains("Unknown gameBundle")));
+        AssertTrue(conflict.Issues.Any(i => i.Message.Contains("reserved original")));
+        var original = Path.Combine(root, GameBaseline.BundlePath("baits"));
+        Directory.CreateDirectory(Path.GetDirectoryName(original)!);
+        File.WriteAllText(original, "modified");
+        try { using var stream = GameBaseline.OpenOriginalBundle(root, "baits"); }
+        catch (InvalidDataException) { return; }
+        throw new Exception("Modified original bundle accepted.");
     });
 }
 

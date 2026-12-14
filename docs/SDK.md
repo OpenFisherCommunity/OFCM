@@ -149,6 +149,9 @@ $gear | Set-Content -Encoding utf8 gear.json
 | rodGrip | rods | RodGripAsset |
 | rodRingSet | rod_rings | RodRingSetAsset |
 | reelSpool | reels | ReelSpoolAsset |
+| bait | baits | BaitAsset |
+| lure | lures | LureAsset |
+| spinnerLure | lures | SpinnerLureAsset |
 
 当一个物品继承另一个扩展物品时，`templateSystemId` 填模板的系统标识。引用同一 Mod 的局部名称用 `@名称`，引用其他 Mod 要声明依赖并填写对方展开后的标识。客户端先准备模板再准备派生物品，物品 ID 的字母顺序不影响继承，数字 ID 仍按原规则分配。预检会列出循环引用链。指向游戏原版的模板需要在运行时查询目录，缺失时整批配置会在写入前停止。
 
@@ -174,12 +177,27 @@ $rod | Set-Content -Encoding utf8 gear.json
 
 把 `grip-gear.json` 和 `gear.json` 同时加入客户端的 `contentFiles`。以下设置均可省略。
 
-- **品牌请求**　`properties.brandBundle` 填游戏请求的确切包名，如 `rods_example`。只接受对应基础包的 `rods_` 或 `reels_` 前缀，后缀由小写英文字母、数字或下划线组成。原基础包仍可请求，两条路径都按物品的 `systemId` 检查冲突。磁盘上的 `bundleFile` 无需改名。
+- **品牌请求**　`properties.brandBundle` 填游戏请求的确切包名，如 `rods_example`。只接受对应基础包的 `rods_`、`reels_` 或 `lures_` 前缀，后缀由小写英文字母、数字或下划线组成。原基础包仍可请求，两条路径都按物品的 `systemId` 检查冲突。磁盘上的 `bundleFile` 无需改名。
 - **商店图标**　OFCM 商店从 `data.items[]` 中依次取 `itemId`、`systemId`、`id` 的第一个非空值，用完整物品内容 ID 或展开后的系统标识匹配图标。例子中可写 `{"id":"offer_1","itemId":"example.alpha.item.starter"}`，购买时仍提交 `offer_1`。装备间标识有歧义或图标不可用时继续显示文字。此功能只作用于 OFCM 面板。
 - **材质**　`properties.materialRenderer` 是从预制体根节点到 Renderer 的相对路径，根节点写 `.`。指定此路径时必须提供 `materialAssetId`。从 0 计数的 `properties.materialSlot` 默认是 0。仅声明材质资源不会改动模型。
 - **部件**　每个 `--mount` 生成一条 `componentItemIds` 记录和一项 `properties["mount.<部件物品内容 ID>"]`。路径指向预制体中预留的空挂点。用斜杠分隔节点，不含根对象名称。鱼竿可挂竿坯、握把和导环组，渔轮可挂线杯。部件须在同一 Mod 声明独立模型。每个部件物品和挂点在同一父件上各用一次。挂接保留部件预制体的局部变换，不会删除父件已有的网格。
 
 材质替换和挂接都使用按物品隔离的模型副本。外观挂接不改变装备兼容性、购买或存档规则。预检能发现不兼容的部件类型、路径格式错误和分包冲突。节点是否存在、Renderer 槽位、组件行为及实际装配显示仍需在游戏中确认。
+
+#### 独立鱼饵与拟饵
+
+使用 `gear` 导出单个物品及预制体声明。沿用现有物品的 `id`、`systemId`、模板、配置与服务端属性，客户端不要重复注册同一物品。普通独立预制体无需原版依赖。旋转拟饵选择 `spinnerLure`，可响应具体组件和基类请求。
+
+~~~powershell
+python tools/bundle/ofcm_bundle.py gear example.alpha worm assets/worm.bundle --kind bait --item worm.json --bundle-file assets/worm.bundle --model assets/worm.prefab
+python tools/bundle/ofcm_bundle.py gear example.alpha spoon assets/spoon.bundle --kind lure --item spoon.json --bundle-file assets/spoon.bundle --model assets/spoon.prefab --game-bundle lures
+~~~
+
+第二条命令适用于已由导出器写好原版外部引用的预制体。`--game-bundle` 只生成声明并核对目标 CAB 位于外部引用表中，不会改写对象引用。需要在制作阶段处理对象指针、脚本索引和预加载表。应让包内新增对象仍使用本地引用，让原版对象使用指向原 CAB 的外部引用，保留 Unity 内建引用。不要附带原版对象、游戏文件或同名 CAB。
+
+- `properties.gameBundle` 只接受 `baits` 或 `lures`，与物品种类对应。同一文件内所有声明都要一致。原包路径和 SHA-256 由 OFCM 固定，作者不能覆盖。
+- 在 `validate --json` 的 `gameBundles` 中查看所需原包和各读取方。多个作者可以共享同一原包。启用的补丁若修改该原包，预检会报告冲突，阻止双方加载。切换版本时先按正常流程还原旧增量。
+- 首次加载时核对磁盘原包摘要并复用 Unity 内已加载的同名包，未找到时按原路径加载。若核对或加载失败，控制台将显示缺失的依赖。磁盘校验无法单独证明第三方预载的同名内存对象来自哪个文件。游戏内展示、装配、消耗与存档仍待验证。
 
 #### 旧包识别
 

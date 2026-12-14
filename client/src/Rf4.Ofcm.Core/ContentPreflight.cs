@@ -112,6 +112,23 @@ public sealed class ContentPreflight
             }
         }
 
+        // Multiple readers can share a pristine archive, but even one native writer invalidates its identity.
+        foreach (var group in bundles.Where(b => b.GameBundle != null).GroupBy(b => b.GameBundle!))
+        {
+            var path = GameBaseline.BundlePath(group.Key);
+            var writers = claims.Where(c => c.File != null && c.Key.Equals(path, StringComparison.OrdinalIgnoreCase))
+                .Select(c => c.Mod).Distinct().ToArray();
+            if (writers.Length == 0) continue;
+            var readers = group.Select(b => b.ModId).Distinct().ToArray();
+            var message = $"Original gameBundle '{path}' required by {string.Join(", ", readers)} " +
+                $"would be changed by {string.Join(", ", writers)}. Disable the incompatible patch or model pack.";
+            foreach (var owner in readers.Union(writers))
+            {
+                blocked.Add(owner);
+                issues.Add(new OfcmIssue("native-conflict", message, owner));
+            }
+        }
+
         foreach (var kind in claims.GroupBy(c => c.Kind))
         {
             var comparer = kind.Key == "content ID" ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
