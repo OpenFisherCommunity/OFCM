@@ -118,10 +118,16 @@ python tools/bundle/ofcm_bundle.py manifest assets/rod.bundle --content-id examp
 
 #### 独立装备模型
 
-先按上文导出自己的 Bundle。以下示例用同一份物品配置生成鱼竿及其模型。把单个物品对象保存为 `item.json`。示例仅展示身份与分类，实际使用时保留原物品的配置字段、模板和服务端属性。
+先按上文导出自己的 Bundle。以下示例用同一份物品配置生成鱼竿及其模型。把单个物品对象保存为 `item.json`。示例仅展示身份及分类。新装备应填写指向同类有效模板的 `templateSystemId`，让客户端继承竿长、适配重量等专属参数。可省略 `configType` 由模板推断，显式指定时须与模板类型一致。仅在 `configFields` 中填写需要覆盖的属性。迁移时保留原物品的配置字段、模板和服务端属性。
 
 ~~~json
-{"id":"example.alpha.item.starter","systemId":"@starter","displayName":"Starter","categoryId":3}
+{
+  "id": "example.alpha.item.starter",
+  "systemId": "@starter",
+  "displayName": "Starter",
+  "categoryId": 3,
+  "templateSystemId": "<替换成现有鱼竿的 systemId>"
+}
 ~~~
 
 ~~~powershell
