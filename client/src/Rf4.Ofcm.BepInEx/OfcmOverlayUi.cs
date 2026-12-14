@@ -494,7 +494,7 @@ public sealed class OfcmOverlayUi : MonoBehaviour
                 new Vector2(20f, 16f + index * 38f),
                 new Vector2(260f, 32f),
                 () => PurchaseRequested?.Invoke(item.Id),
-                GearIcon?.Invoke(item.Id));
+                GearIcon?.Invoke(item.IconItemId));
             _purchaseButtons.Add(button);
         }
     }

@@ -9,11 +9,13 @@ internal sealed partial class BepInExAssetService
 {
     private readonly Dictionary<string, GearModelRoute> _gearItems = new(StringComparer.Ordinal);
     private readonly Dictionary<string, GameObject> _preparedGear = new(StringComparer.Ordinal);
+    private IReadOnlyDictionary<string, string>? _shopIcons;
     private GameObject? _gearRoot;
 
     internal void ClearGearVisuals()
     {
         _gearItems.Clear();
+        _shopIcons = null;
         _preparedGear.Clear();
         if (_gearRoot != null) Object.Destroy(_gearRoot);
         _gearRoot = null;
@@ -21,19 +23,19 @@ internal sealed partial class BepInExAssetService
 
     internal Object? LoadGearIcon(string itemId)
     {
-        if (!_gearItems.TryGetValue(itemId, out var gear) || gear.IconAssetId == null) return null;
+        if (_shopIcons == null || !_shopIcons.TryGetValue(itemId, out var iconId)) return null;
         try
         {
-            if (LoadAsset(gear.IconAssetId) is Il2CppObjectBase value)
+            if (LoadAsset(iconId) is Il2CppObjectBase value)
             {
                 if (value.TryCast<Sprite>() is { } sprite) return sprite;
                 if (value.TryCast<Texture2D>() is { } texture) return texture;
             }
-            _log.LogWarning($"OFCM gear '{itemId}' requires a Sprite or Texture2D at '{gear.IconAssetId}'.");
+            _log.LogWarning($"OFCM gear '{itemId}' requires a Sprite or Texture2D at '{iconId}'.");
         }
         catch (Exception ex)
         {
-            _log.LogWarning($"OFCM gear icon '{gear.IconAssetId}' unavailable: {ex.GetBaseException().Message}");
+            _log.LogWarning($"OFCM gear icon '{iconId}' unavailable: {ex.GetBaseException().Message}");
         }
         return null;
     }

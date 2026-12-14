@@ -87,6 +87,7 @@ internal sealed partial class BepInExAssetService : IAssetService
             foreach (var bundle in gear.RequestBundles)
                 _gearModels.Add(OverrideKey(bundle, gear.SystemId), gear);
         }
+        _shopIcons = GearModelRoutes.ShopIcons(_gearItems.Values, host.Content.Items);
         foreach (var route in FishModelRoutes.Build(host.Content.Fish, host.Content.Assets))
         {
             _assetOverrides.Add(OverrideKey("fishes", route.RequestId), route.AssetId);
