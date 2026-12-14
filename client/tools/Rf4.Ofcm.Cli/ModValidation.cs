@@ -50,6 +50,9 @@ internal sealed record ModValidation(int Manifests, int Disabled, IReadOnlyList<
                     environment = DescribeEnvironment(MapEnvironment.ForMap(row.Map)),
                     mapViews = new { previewAssetId = MapViews.ForMap(row.Map).PreviewAssetId,
                         minimapAssetId = MapViews.ForMap(row.Map).MinimapAssetId, maskAssetId = MapViews.ForMap(row.Map).MaskAssetId },
+                    sceneMedia = MapSceneMedia.ForMap(row.Map).Select(m => new {
+                        id = m.Id, assetId = m.AssetId, anchorPath = m.AnchorPath, target = m.Target,
+                        playOnEnter = m.PlayOnEnter, loop = m.Loop }),
                     sceneObjects = MapSceneObject.ForMap(row.Map).Select(obj =>
                         new { id = obj.Id, assetId = obj.AssetId, anchorPath = obj.AnchorPath }),
                     places = MapPlace.List(row.Map).Select(p =>

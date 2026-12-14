@@ -153,6 +153,7 @@ internal sealed class ContentRegistry : IContentCatalog
                 throw new InvalidDataException($"Map '{map.Id}' repeats imported fish '{group.Key}'.");
         _ = MapRoutes.UsesServerTravel(map);
         _ = MapSceneObject.ForMap(map);
+        _ = MapSceneMedia.ForMap(map);
         _ = MapViews.ForMap(map);
         _ = MapPlace.List(map);
         _ = MapEnvironment.ForMap(map);
@@ -331,6 +332,15 @@ internal sealed class ContentRegistry : IContentCatalog
                     Require(map.Id, "dependencies", id);
                 foreach (var id in MapViews.ForMap(map).TextureIds())
                     Require(map.Id, "mapViews", id);
+                foreach (var media in MapSceneMedia.ForMap(map))
+                {
+                    Require(map.Id, $"sceneMedia[{media.Id}].assetId", media.AssetId);
+                    var asset = _assets.TryGetValue(media.AssetId, out var local)
+                        ? local.Definition : providers?.GetValueOrDefault(media.AssetId);
+                    if (asset != null && (asset.Kind != media.AssetKind || asset.IsAssetOverride))
+                        throw new InvalidDataException($"Map '{map.Id}' sceneMedia '{media.Id}' requires an independent " +
+                            $"{media.AssetKind} at '{media.AssetId}'.");
+                }
                 foreach (var obj in MapSceneObject.ForMap(map))
                 {
                     Require(map.Id, $"sceneObjects[{obj.Id}].assetId", obj.AssetId);

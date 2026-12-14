@@ -3,6 +3,10 @@
   "requiredInterop": [
     "UnityEngine.CoreModule.dll",
     "Assembly-CSharp.dll",
-    "Il2Cppmscorlib.dll"
+    "Il2Cppmscorlib.dll",
+    "UnityEngine.AudioModule.dll",
+    "UnityEngine.UI.dll",
+    "UnityEngine.UIModule.dll",
+    "UnityEngine.TextRenderingModule.dll"
   ]
 }
