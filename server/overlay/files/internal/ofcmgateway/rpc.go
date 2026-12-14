@@ -370,100 +370,71 @@ func newRPCService(cfg config.OFCM, db *Persistence, tokens TokenStore, log *slo
 		rpcCtx.Publish(ofcmcontent.RPCEvent{ModID: rpcCtx.Request.ModID, Event: "ofcm.shop.open", Payload: eventPayload})
 		return json.RawMessage(`{"queued":true}`), nil
 	})
-	service.Register("ofcm.interaction.prompt", "content.maps", func(ctx context.Context, rpcCtx RPCContext, value json.RawMessage) (json.RawMessage, error) {
-		if rpcCtx.Publish == nil {
-			return nil, fmt.Errorf("event publisher unavailable")
-		}
-		var payload struct {
-			MapID string `json:"mapId"`
-			POIID string `json:"poiId"`
-		}
-		if err := json.Unmarshal(value, &payload); err != nil || strings.TrimSpace(payload.MapID) == "" || strings.TrimSpace(payload.POIID) == "" {
-			return nil, fmt.Errorf("mapId and poiId are required")
-		}
-		poi, found := service.db.GetPOI(ctx, rpcCtx.UserID, payload.MapID, payload.POIID)
-		if !found {
-			return nil, fmt.Errorf("poi_not_found")
-		}
-		if rpcCtx.Request.ModID != "" && !strings.EqualFold(rpcCtx.Request.ModID, poi.ModID) {
-			return nil, fmt.Errorf("content_mod_mismatch")
-		}
-		eventPayload, err := json.Marshal(struct {
-			MapID       string          `json:"mapId"`
-			POIID       string          `json:"poiId"`
-			Kind        string          `json:"kind,omitempty"`
-			Interaction string          `json:"interaction,omitempty"`
-			Properties  json.RawMessage `json:"properties,omitempty"`
-		}{
-			MapID: poi.MapID, POIID: poi.POIID, Kind: poi.Kind, Interaction: poi.Interaction,
-			Properties: normalizedJSONObject(poi.PropertiesJSON),
-		})
-		if err != nil {
-			return nil, err
-		}
-		rpcCtx.Publish(ofcmcontent.RPCEvent{ModID: rpcCtx.Request.ModID, Event: "ofcm.interaction.prompt", Payload: eventPayload})
-		return json.RawMessage(`{"queued":true}`), nil
-	})
-	service.Register("ofcm.map.poi.interact", "content.maps", func(ctx context.Context, rpcCtx RPCContext, value json.RawMessage) (json.RawMessage, error) {
-		if rpcCtx.Publish == nil {
-			return nil, fmt.Errorf("event publisher unavailable")
-		}
-		var payload struct {
-			MapID string `json:"mapId"`
-			POIID string `json:"poiId"`
-			Page  int    `json:"page"`
-		}
-		if err := json.Unmarshal(value, &payload); err != nil || strings.TrimSpace(payload.MapID) == "" || strings.TrimSpace(payload.POIID) == "" {
-			return nil, fmt.Errorf("mapId and poiId are required")
-		}
-		poi, found := service.db.GetPOI(ctx, rpcCtx.UserID, payload.MapID, payload.POIID)
-		if !found {
-			return nil, fmt.Errorf("poi_not_found")
-		}
-		if rpcCtx.Request.ModID != "" && !strings.EqualFold(rpcCtx.Request.ModID, poi.ModID) {
-			return nil, fmt.Errorf("content_mod_mismatch")
-		}
-		if poi.Kind == "shop" || poi.Kind == "npc" {
-			var options struct {
-				ShopID string `json:"shopId"`
-				OnMap  bool   `json:"onMap"`
+	handlePlace := func(event string) RPCHandler {
+		return func(ctx context.Context, rpcCtx RPCContext, value json.RawMessage) (json.RawMessage, error) {
+			if rpcCtx.Publish == nil {
+				return nil, fmt.Errorf("event publisher unavailable")
 			}
-			if err := json.Unmarshal(normalizedJSONObject(poi.PropertiesJSON), &options); err != nil {
-				return nil, fmt.Errorf("invalid_poi_properties")
+			var payload struct {
+				MapID string `json:"mapId"`
+				POIID string `json:"poiId"`
+				Page  int    `json:"page"`
 			}
-			if options.OnMap || options.ShopID != "" {
-				loc, err := service.db.db.GetPlayerLocation(ctx, rpcCtx.UserID)
-				if err != nil || loc == nil {
-					return nil, fmt.Errorf("poi_location_unavailable")
+			if err := json.Unmarshal(value, &payload); err != nil || strings.TrimSpace(payload.MapID) == "" || strings.TrimSpace(payload.POIID) == "" {
+				return nil, fmt.Errorf("mapId and poiId are required")
+			}
+			poi, found := service.db.GetPOI(ctx, rpcCtx.UserID, payload.MapID, payload.POIID)
+			if !found {
+				return nil, fmt.Errorf("poi_not_found")
+			}
+			if rpcCtx.Request.ModID != "" && !strings.EqualFold(rpcCtx.Request.ModID, poi.ModID) {
+				return nil, fmt.Errorf("content_mod_mismatch")
+			}
+			if poi.Kind == "shop" || poi.Kind == "npc" {
+				var options struct {
+					ShopID string `json:"shopId"`
+					OnMap  bool   `json:"onMap"`
 				}
-				dest, ok, err := store.OfcmMapDestination(ctx, service.db.db.SQL, rpcCtx.UserID, loc.LevelKey)
-				if err != nil {
-					return nil, err
+				if err := json.Unmarshal(normalizedJSONObject(poi.PropertiesJSON), &options); err != nil {
+					return nil, fmt.Errorf("invalid_poi_properties")
 				}
-				if !ok || dest.MapID != poi.MapID || dest.ModID != poi.ModID || dest.SceneName != loc.Scene {
-					return nil, fmt.Errorf("poi_wrong_location")
+				if options.OnMap || options.ShopID != "" {
+					loc, err := service.db.db.GetPlayerLocation(ctx, rpcCtx.UserID)
+					if err != nil || loc == nil {
+						return nil, fmt.Errorf("poi_location_unavailable")
+					}
+					dest, ok, err := store.OfcmMapDestination(ctx, service.db.db.SQL, rpcCtx.UserID, loc.LevelKey)
+					if err != nil {
+						return nil, err
+					}
+					if !ok || dest.MapID != poi.MapID || dest.ModID != poi.ModID || dest.SceneName != loc.Scene {
+						return nil, fmt.Errorf("poi_wrong_location")
+					}
+				}
+				if event == "ofcm.map.poi.interact" && poi.Kind == "shop" && options.ShopID != "" {
+					return service.openMapShop(ctx, rpcCtx, poi, options.ShopID, payload.Page)
 				}
 			}
-			if poi.Kind == "shop" && options.ShopID != "" {
-				return service.openMapShop(ctx, rpcCtx, poi, options.ShopID, payload.Page)
+			eventPayload, err := json.Marshal(struct {
+				MapID       string          `json:"mapId"`
+				POIID       string          `json:"poiId"`
+				Kind        string          `json:"kind,omitempty"`
+				Interaction string          `json:"interaction,omitempty"`
+				Properties  json.RawMessage `json:"properties,omitempty"`
+			}{
+				MapID: poi.MapID, POIID: poi.POIID, Kind: poi.Kind, Interaction: poi.Interaction,
+				Properties: normalizedJSONObject(poi.PropertiesJSON),
+			})
+			if err != nil {
+				return nil, err
 			}
+			rpcCtx.Publish(ofcmcontent.RPCEvent{ModID: rpcCtx.Request.ModID, Event: event, Payload: eventPayload})
+			return json.RawMessage(`{"queued":true}`), nil
 		}
-		eventPayload, err := json.Marshal(struct {
-			MapID       string          `json:"mapId"`
-			POIID       string          `json:"poiId"`
-			Kind        string          `json:"kind,omitempty"`
-			Interaction string          `json:"interaction,omitempty"`
-			Properties  json.RawMessage `json:"properties,omitempty"`
-		}{
-			MapID: poi.MapID, POIID: poi.POIID, Kind: poi.Kind, Interaction: poi.Interaction,
-			Properties: normalizedJSONObject(poi.PropertiesJSON),
-		})
-		if err != nil {
-			return nil, err
-		}
-		rpcCtx.Publish(ofcmcontent.RPCEvent{ModID: rpcCtx.Request.ModID, Event: "ofcm.map.poi.interact", Payload: eventPayload})
-		return json.RawMessage(`{"queued":true}`), nil
-	})
+	}
+	for _, event := range []string{"ofcm.interaction.prompt", "ofcm.map.poi.interact"} {
+		service.Register(event, "content.maps", handlePlace(event))
+	}
 
 	service.Register("ofcm.chat.send", "chat.commands", func(ctx context.Context, rpcCtx RPCContext, value json.RawMessage) (json.RawMessage, error) {
 		var payload struct {

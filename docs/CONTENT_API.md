@@ -458,7 +458,7 @@ OFCM 握手并包含在玩家内容绑定中。
 
 - 带 `spot`：gateway 校验归属后经隧道转发，gameserver `TeleportOfcmPlayer`
   在事务内免旅费落位（写位置 + 游程状态），并回推带 `teleported:true` 的
-  SSE；客户端宿主完成场景切换后由 mod 在 `SceneChangedEvent` 里写落点坐标。
+  SSE。声明了 `spotSpawns` 的地图由 OFCM 在场景就绪后放置玩家，使用自定义回调的地图可自行处理。
   参考样例 `client/samples/Rf4.Ofcm.MapTeleportSample`。
 - 不带 `spot` 时，已登记的旅行地点使用服务端的 `defaultSpot` 走上述流程。
   未登记的地图仅回推场景请求，返回 `{"queued":true}`。对客户端声明了
@@ -477,7 +477,7 @@ OFCM 握手并包含在玩家内容绑定中。
 ]
 ```
 
-`onMap: true` 和带 `shopId` 的商店会校验服务端保存的地图、所属 Mod 和场景。这里提供地图级服务，不检查玩家与物件的距离。商店需 `content.items` 和本 Mod 的服务端 shop 定义。服务端从兴趣点读取货架 ID，每页返回四件商品。关闭默认 UI 时可在聊天框查看并用 `!ofcm buy <shopId> <商品行 ID> [数量]` 购买。购买沿用独立的服务端交易规则。没有 `shopId` 的旧兴趣点继续发送交互提示。
+`onMap: true` 和带 `shopId` 的商店会校验服务端保存的地图、所属 Mod 和场景。这里提供地图级服务，不检查玩家与物件的距离。商店需 `content.items` 和本 Mod 的服务端 shop 定义。安装阶段会核对旅行配置、兴趣点 ID、货架归属和 `data.items` 数组。升级后已移除的地点与货架不再从旧握手中恢复。服务端从兴趣点读取货架 ID，每页返回四件商品。关闭默认 UI 时可在聊天框查看并用 `!ofcm buy <shopId> <商品行 ID> [数量]` 购买。购买沿用独立的服务端交易规则。没有 `shopId` 的旧兴趣点继续发送交互提示。
 
 - `Server` 表示客户端声明了 `data.travel`。客户端先检查场景包，再请求传送。
   只有收到 `teleported:true` 且地图 ID、地点键和场景名都匹配的事件后，

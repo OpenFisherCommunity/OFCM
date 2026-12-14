@@ -323,6 +323,20 @@ func TestOfcmContentIsIsolatedPerPlayerAndSupportsGlobal(t *testing.T) {
 	}}); err != nil {
 		t.Fatal(err)
 	}
+	if _, ok, err := db.ResolveOfcmPOI(ctx, 2001, "shared.map", "dock"); err != nil || ok {
+		t.Fatalf("deleted POI resolved: %v %v", ok, err)
+	}
+	if _, ok, err := db.ResolveOfcmContent(ctx, 2001, "shared.map", "map"); err != nil || ok {
+		t.Fatalf("deleted map resolved: %v %v", ok, err)
+	}
+	if err := db.SaveOfcmContentDefinitions(ctx, "expired", []OfcmContentDefinition{
+		{ContentID: "old.shop", ModID: "community.a", Kind: "shop", DataJSON: `{"items":[]}`},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := db.ResolveOfcmShop(ctx, 2001, "old.shop"); err != nil || ok {
+		t.Fatalf("deleted shop resolved: %v %v", ok, err)
+	}
 	authoritative, found, err := db.ResolveOfcmShop(ctx, 2001, "shared.shop")
 	if err != nil || !found || authoritative.ContentHash != "server-a" {
 		t.Fatalf("authoritative shop=%+v found=%v err=%v", authoritative, found, err)

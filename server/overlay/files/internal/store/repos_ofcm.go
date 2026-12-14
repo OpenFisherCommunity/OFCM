@@ -475,6 +475,14 @@ func insertOfcmShop(ctx context.Context, tx *sql.Tx, contentHash, modID string, 
 	return err
 }
 
+// ActiveMapContentSQL is shared by map, POI and shelf lookups. Installed
+// definitions win even if a handshake still contains a removed entry.
+// Legacy global installs without a hash retain their original visibility.
+const ActiveMapContentSQL = `d.content_hash=COALESCE(
+    NULLIF(mi.contract_hash,''),NULLIF(mi.server_hash,''),
+    CASE WHEN lower(json_extract(mi.manifest_json,'$.scope'))='global'
+         THEN d.content_hash ELSE b.content_hash END)`
+
 // ResolveOfcmContent returns the definition visible to this player. Player
 // scope requires the definition's owning Mod in the active binding. Global
 // installed Mods are visible to every player.
@@ -493,6 +501,7 @@ func (d *DB) ResolveOfcmContent(ctx context.Context, userID int64, contentID, ki
 		  LEFT JOIN current b ON 1=1
 		  LEFT JOIN ofcm_mod_install mi ON mi.mod_id=d.mod_id
 		 WHERE d.content_id=? AND lower(d.kind)=lower(?)
+           AND (lower(d.kind) NOT IN ('map','shop') OR `+ActiveMapContentSQL+`)
 		   AND (
 		     COALESCE(mi.enabled,1)=1
 		     AND lower(COALESCE(json_extract(mi.manifest_json,'$.scope'),'player'))='global'
@@ -539,6 +548,7 @@ func (d *DB) ResolveOfcmShop(ctx context.Context, userID int64, shopID string) (
 		  LEFT JOIN current b ON 1=1
 		  LEFT JOIN ofcm_mod_install mi ON mi.mod_id=d.mod_id
 		 WHERE (s.shop_id=? OR json_extract(d.properties_json,'$.nativeStoreId')=?)
+           AND `+ActiveMapContentSQL+`
 		   AND (
 		     COALESCE(mi.enabled,1)=1
 		     AND lower(COALESCE(json_extract(mi.manifest_json,'$.scope'),'player'))='global'
@@ -585,6 +595,7 @@ func (d *DB) ResolveOfcmPOI(ctx context.Context, userID int64, mapID, poiID stri
 		  LEFT JOIN current b ON 1=1
 		  LEFT JOIN ofcm_mod_install mi ON mi.mod_id=d.mod_id
 		 WHERE p.map_content_id=? AND p.poi_id=?
+           AND `+ActiveMapContentSQL+`
 		   AND (
 		     COALESCE(mi.enabled,1)=1
 		     AND lower(COALESCE(json_extract(mi.manifest_json,'$.scope'),'player'))='global'

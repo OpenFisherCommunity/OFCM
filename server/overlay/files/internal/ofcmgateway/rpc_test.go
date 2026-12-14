@@ -808,6 +808,11 @@ func TestMapTeleportRPCForwardsSpotAndEchoesWithout(t *testing.T) {
 	if err := db.SetPlayerLocation(ctx, 1000001, "other", "other", 0); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := service.methods["ofcm.interaction.prompt"].handler(ctx, RPCContext{
+		UserID: 1000001, Publish: func(e ofcmcontent.RPCEvent) { t.Fatal("prompt outside map") },
+	}, json.RawMessage(`{"mapId":"community.example.lake","poiId":"guide"}`)); err == nil || err.Error() != "poi_wrong_location" {
+		t.Fatalf("wrong prompt location: %v", err)
+	}
 	if err := call("guide", 0); err == nil || err.Error() != "poi_wrong_location" {
 		t.Fatalf("wrong map: %v", err)
 	}
