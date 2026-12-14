@@ -70,6 +70,9 @@ func (r *Repository) InstallPackage(ctx context.Context, pkg ofcmmod.Package) er
 	travel := make(map[string]*ofcmcontent.MapTravel)
 	for _, definition := range content.Definitions {
 		if strings.EqualFold(definition.Kind, "map") {
+			if err := r.validateFishImports(ctx, definition); err != nil {
+				return err
+			}
 			dest, err := validateMapTravel(definition)
 			if err != nil {
 				return err
@@ -113,10 +116,7 @@ func (r *Repository) InstallPackage(ctx context.Context, pkg ofcmmod.Package) er
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `
-		DELETE FROM ofcm_map_fish_roster
-		 WHERE content_hash IN (
-		   SELECT content_hash FROM ofcm_content_definition WHERE mod_id=?
-		 )`, pkg.Manifest.ID); err != nil {
+		DELETE FROM ofcm_map_fish_roster WHERE source_mod_id=?`, pkg.Manifest.ID); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx,
@@ -373,4 +373,35 @@ func boolInt(value bool) int {
 		return 1
 	}
 	return 0
+}
+
+func (r *Repository) validateFishImports(ctx context.Context, d ofcmcontent.ContentDefinition) error {
+	var data struct {
+		Roster []json.RawMessage `json:"fishRoster"`
+	}
+	if json.Unmarshal(d.Data, &data) != nil {
+		return nil
+	} // Legacy CSV roster.
+	for _, raw := range data.Roster {
+		var ref struct {
+			Provider string `json:"providerModId"`
+			Key      string `json:"fishKey"`
+		}
+		if json.Unmarshal(raw, &ref) != nil || ref.Provider == "" {
+			continue
+		}
+		var found bool
+		err := r.db.SQL.QueryRowContext(ctx, `SELECT EXISTS (
+            SELECT 1 FROM ofcm_fish_definition f JOIN ofcm_mod_install mi ON mi.mod_id=f.mod_id
+            WHERE mi.enabled=1 AND f.content_hash=COALESCE(NULLIF(mi.contract_hash,''),mi.server_hash)
+            AND f.mod_id=? AND f.fish_key=? AND json_extract(f.properties_json,'$.exportFish')='true'
+        )`, ref.Provider, ref.Key).Scan(&found)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return fmt.Errorf("map %s: fish %s not exported by enabled provider %s", d.ID, ref.Key, ref.Provider)
+		}
+	}
+	return nil
 }

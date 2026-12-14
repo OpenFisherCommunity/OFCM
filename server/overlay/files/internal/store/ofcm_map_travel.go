@@ -59,6 +59,13 @@ func OfcmMapDestination(ctx context.Context, db travelQuery, uid int64, key stri
 	if err := rows.Err(); err != nil {
 		return OfcmMapTravel{}, false, err
 	}
+	if dest.MapID != "" {
+		// Resolve the roster before persisting a move. Exhausting rows releases
+		// the reader first, including when the caller owns a transaction.
+		if _, err := mapRoster(ctx, db, uid, dest.LevelKey); err != nil {
+			return OfcmMapTravel{}, false, err
+		}
+	}
 	return dest, dest.MapID != "", nil
 }
 

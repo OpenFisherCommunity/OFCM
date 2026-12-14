@@ -9,6 +9,7 @@ public static class DeclaredContentValidator
     {
         var registry = new ContentRegistry();
         ContentFileLoader.Load(registry, manifest);
+        registry.ValidateFishProviders(manifest, singlePackage: true);
         // A dependency can have an ID nested under this package's namespace.
         registry.ValidateOwnerReferences(manifest.Id, id =>
             !id.StartsWith(manifest.Id + ".", StringComparison.Ordinal) ||

@@ -50,6 +50,8 @@ internal sealed record ModValidation(int Manifests, int Disabled, IReadOnlyList<
                     spotSpawns = MapRoutes.SpotSpawns(row.Map).OrderBy(pair => pair.Key)
                         .Select(pair => new { spot = pair.Key, poiId = pair.Value.PoiId }),
                     thumbnailAssetId = row.Map.ThumbnailAssetId, dependencies = row.Map.Dependencies,
+                    roster = row.Map.FishRoster.Select(f =>
+                        new { fishKey = f.FishKey, providerModId = f.ProviderModId, weight = f.Weight }),
                     pointsOfInterest = row.Map.PointsOfInterest.Count, fishRoster = row.Map.FishRoster.Count }),
                 gearModels = GearModels.Select(g => new { modId = g.ModId, gearId = g.GearId,
                     itemId = g.ItemId, systemId = g.SystemId, gearKind = g.GearKind, bundle = g.Bundle,

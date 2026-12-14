@@ -94,7 +94,7 @@ func LoadContent(manifest *Manifest) (PackageContent, error) {
 			}
 
 			if strings.EqualFold(header.Kind, "fish") || strings.EqualFold(header.Kind, "map") {
-				if err := normalizeFishAndMapFields(manifest.ID, header.Kind, raw, &entry); err != nil {
+				if err := normalizeFishAndMapFields(manifest, header.Kind, raw, &entry); err != nil {
 					return PackageContent{}, fmt.Errorf("content %s: %w", header.ID, err)
 				}
 			}
@@ -130,7 +130,8 @@ func LoadContent(manifest *Manifest) (PackageContent, error) {
 
 // The typed client format puts map and fish fields at the top level. Preserve the
 // existing data object used by the store and fill in missing typed fields.
-func normalizeFishAndMapFields(owner, kind string, raw json.RawMessage, entry *rawContentEntry) error {
+func normalizeFishAndMapFields(manifest *Manifest, kind string, raw json.RawMessage, entry *rawContentEntry) error {
+	owner := manifest.ID
 	var data, fields map[string]any
 	if err := json.Unmarshal(entry.Data, &data); err != nil {
 		return err
@@ -197,23 +198,49 @@ func normalizeFishAndMapFields(owner, kind string, raw json.RawMessage, entry *r
 			data["fishKey"] = canonical
 		}
 	} else if roster, ok := data["fishRoster"].([]any); ok {
+		seen := map[string]bool{}
 		for i, value := range roster {
+			source, imported := owner, false
+			var key string
+			var err error
 			switch row := value.(type) {
 			case string:
-				key, err := resolveSystemID(owner, row)
-				if err != nil {
-					return err
-				}
+				key, err = resolveSystemID(owner, row)
 				roster[i] = key
 			case map[string]any:
-				if id, ok := row["fishKey"].(string); ok {
-					key, err := resolveSystemID(owner, id)
-					if err != nil {
-						return err
+				rawID, _ := row["fishKey"].(string)
+				if rawSource, exists := row["providerModId"]; exists {
+					imported = true
+					source, _ = rawSource.(string)
+					source = strings.TrimSpace(source)
+					if source == "" || source == owner || !contains(manifest.Dependencies, source) {
+						return fmt.Errorf("fishRoster requires a direct dependency on %q", source)
 					}
-					row["fishKey"] = key
+					if strings.TrimSpace(rawID) == "" {
+						return fmt.Errorf("fishRoster %s requires fishKey", source)
+					}
+					if rawWeight, ok := row["weight"]; ok {
+						if w, ok := rawWeight.(float64); !ok || w <= 0 {
+							return fmt.Errorf("fishRoster %s requires a positive weight", source)
+						}
+					}
+					row["providerModId"] = source
 				}
+				if rawID == "" {
+					continue
+				}
+				key, err = resolveSystemID(source, rawID)
+				row["fishKey"] = key
+			default:
+				continue
 			}
+			if err != nil {
+				return err
+			}
+			if prior, ok := seen[key]; ok && (prior || imported) {
+				return fmt.Errorf("fishRoster repeats imported fish %s", key)
+			}
+			seen[key] = imported
 		}
 	}
 	normalized, err := json.Marshal(data)

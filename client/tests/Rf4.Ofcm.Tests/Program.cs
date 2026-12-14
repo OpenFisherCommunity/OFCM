@@ -11,6 +11,7 @@ var tests = new (string Name, Action Run)[]
     ("gear models follow scoped item identities", StandaloneGear),
     ("gear model claims and invalid bindings are isolated", GearModelConflicts),
     ("gear visual bindings validate part types, branded requests and sockets", GearVisualBindings),
+    ("map fish providers require explicit exports and direct dependencies", MapFishProviders),
     ("independent fish packs resolve scoped family and model requests", StandaloneFish),
     ("fish model conflicts fail before loading", FishModelConflicts),
     ("native DLLs and modified catalog baselines are blocked", ProtectedBaselines),
@@ -1283,6 +1284,54 @@ static void WriteFishPack(string mods, string owner, string key, string role = "
             data = new { fishRoster = new object[] { key, new { fishKey = "@other", weight = 3 } } } }
     };
     File.WriteAllText(Path.Combine(folder, "fish.json"), JsonSerializer.Serialize(new { content }));
+}
+
+static void MapFishProviders()
+{
+    WithTempRoot(root =>
+    {
+        void Pack(string owner, object entry, params string[] dependencies)
+        {
+            var path = Directory.CreateDirectory(Path.Combine(root, owner)).FullName;
+            File.WriteAllText(Path.Combine(path, "mod.json"), JsonSerializer.Serialize(new {
+                id = owner, version = "1.0.0", dependencies,
+                client = new { runtime = "declarative", contentFiles = new[] { "entries.json" } } }));
+            File.WriteAllText(Path.Combine(path, "entries.json"), JsonSerializer.Serialize(new { content = new[] { entry } }));
+        }
+        void Source(bool expose) => Pack("example.alpha", new { id = "example.alpha.fish", kind = "fish",
+            fishKey = "@silver", properties = new { exportFish = expose ? "true" : "false" },
+            mapKeys = expose ? Array.Empty<string>() : new[] { "private" } });
+        void Target(string key, params string[] deps) => Pack("example.lake", new {
+            id = "example.lake.map", kind = "map", sceneName = "lake", mapKey = "lake",
+            data = new { fishRoster = new[] { new { fishKey = key, providerModId = "example.alpha", weight = 0.25 } } }
+        }, deps);
+        Source(true);
+        Target("@silver", "example.alpha");
+        using (var host = new OfcmHost(new OfcmHostOptions(root)))
+        {
+            var result = host.Load();
+            if (result.Issues.Count != 0) throw new Exception(string.Join(" | ", result.Issues));
+            var row = host.Content.Maps.Single().FishRoster.Single();
+            AssertEqual("ofcm_63321a3533541def_silver", row.FishKey);
+            AssertEqual("example.alpha", row.ProviderModId);
+            AssertEqual(0.25, row.Weight);
+        }
+        void Reject(string reason)
+        {
+            using var host = new OfcmHost(new OfcmHostOptions(root));
+            var result = host.Load();
+            AssertTrue(result.Issues.Any(i => i.Message.Contains(reason)));
+            AssertEqual(0, host.Content.Maps.Count);
+            AssertEqual(1, host.Content.Fish.Count);
+        }
+        Target("@silver");
+        Reject("direct dependency");
+        Target("@missing", "example.alpha");
+        Reject("not exported");
+        Source(false);
+        Target("@silver", "example.alpha");
+        Reject("not exported");
+    });
 }
 
 static void StandaloneFish()

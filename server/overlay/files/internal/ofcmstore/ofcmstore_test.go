@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"rf4server/internal/ofcmmod"
@@ -122,5 +123,52 @@ func TestInstallPackagePersistsContentPOIsAndShops(t *testing.T) {
 	}
 	if installed != 1 {
 		t.Fatalf("installed=%d", installed)
+	}
+}
+
+func TestInstallMapFishProvider(t *testing.T) {
+	root := t.TempDir()
+	write := func(id, name, content string) {
+		t.Helper()
+		dir := filepath.Join(root, id)
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("example.alpha", "mod.json", `{"id":"example.alpha","version":"1.0.0","scope":"global","server":{"contentFiles":["fish.json"]}}`)
+	write("example.alpha", "fish.json", `{"content":[{"id":"example.alpha.silver","kind":"fish","fishKey":"@silver","properties":{"exportFish":"true"}}]}`)
+	write("example.world", "mod.json", `{"id":"example.world","version":"1.0.0","scope":"global","dependencies":["example.alpha"],"server":{"contentFiles":["map.json"]}}`)
+	write("example.world", "map.json", `{"content":[{"id":"example.world.lake","kind":"map","mapKey":"lake","sceneName":"lake_scene","data":{"fishRoster":[{"fishKey":"@silver","providerModId":"example.alpha","weight":2.5}]}}]}`)
+	scan, err := ofcmmod.Scan(root, ofcmmod.ScanOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(filepath.Join(root, "providers.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := context.Background()
+	if err := db.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := ofcmschema.Apply(ctx, db.SQL); err != nil {
+		t.Fatal(err)
+	}
+	repo := ofcmstore.New(db)
+	if err := repo.InstallPackage(ctx, scan.Packages[1]); err == nil || !strings.Contains(err.Error(), "not exported") {
+		t.Fatalf("missing provider: %v", err)
+	}
+	for _, pkg := range scan.Packages {
+		if err := repo.InstallPackage(ctx, pkg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := db.OfcmFishRoster(ctx, 1, "lake")
+	if err != nil || len(rows) != 1 || rows[0].FishKey != "ofcm_63321a3533541def_silver" || rows[0].Catches != 2.5 {
+		t.Fatalf("import: %+v %v", rows, err)
 	}
 }

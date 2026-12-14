@@ -92,10 +92,10 @@ func (d *DB) IndexOfcmFishContent(
 			weight := firstOfcmFloat64(data, properties, 1, "weight")
 			for _, mapKey := range mapKeys {
 				if _, err := tx.ExecContext(ctx, `
-					INSERT INTO ofcm_map_fish_roster(content_hash,map_key,fish_key,weight,updated_at)
-					VALUES(?,?,?,?,?)
+					INSERT INTO ofcm_map_fish_roster(content_hash,map_key,fish_key,weight,updated_at,source_mod_id)
+					VALUES(?,?,?,?,?,?)
 					ON CONFLICT(content_hash,map_key,fish_key) DO NOTHING`,
-					contentHash, mapKey, profile.FishKey, weight, now); err != nil {
+					contentHash, mapKey, profile.FishKey, weight, now, profile.ModID); err != nil {
 					return err
 				}
 			}
@@ -215,19 +215,33 @@ func indexOfcmMapFishRoster(
 			weight = 1
 		}
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO ofcm_map_fish_roster(content_hash,map_key,fish_key,weight,updated_at)
-			VALUES(?,?,?,?,?)
+			INSERT INTO ofcm_map_fish_roster(content_hash,map_key,fish_key,weight,updated_at,source_mod_id,provider_mod_id,explicit_map)
+			VALUES(?,?,?,?,?,?,?,1)
 			ON CONFLICT(content_hash,map_key,fish_key) DO UPDATE SET
-			  weight=excluded.weight, updated_at=excluded.updated_at`,
-			contentHash, mapKey, entry.fishKey, weight, now); err != nil {
+			  weight=excluded.weight, updated_at=excluded.updated_at, source_mod_id=excluded.source_mod_id,
+              provider_mod_id=excluded.provider_mod_id, explicit_map=1`,
+			contentHash, mapKey, entry.fishKey, weight, now, definition.ModID, entry.provider); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// OfcmFishProfile resolves a fish using the active player binding first and
-// globally installed server Mods second.
+// Installed packages own their current server hash. Handshake-only content
+// is visible only to its active player, at the exact negotiated hash.
+const activeContentMods = `WITH bound AS (
+    SELECT json_extract(j.value,'$.id') AS mod_id, b.content_hash
+      FROM gw_ofcm_binding b, json_each(b.mods_json) j
+     WHERE b.userid=? AND b.accepted=1 AND b.expires_at>=?
+), active_mods AS (
+    SELECT mi.mod_id, COALESCE(NULLIF(mi.contract_hash,''),NULLIF(mi.server_hash,''),b.content_hash) AS content_hash
+      FROM ofcm_mod_install mi LEFT JOIN bound b ON b.mod_id=mi.mod_id
+     WHERE mi.enabled=1 AND (lower(json_extract(mi.manifest_json,'$.scope'))='global' OR b.mod_id IS NOT NULL)
+    UNION
+    SELECT b.mod_id,b.content_hash FROM bound b
+     WHERE NOT EXISTS (SELECT 1 FROM ofcm_mod_install mi WHERE mi.mod_id=b.mod_id)
+) `
+
 func (d *DB) OfcmFishProfile(
 	ctx context.Context,
 	userID int64,
@@ -237,32 +251,14 @@ func (d *DB) OfcmFishProfile(
 	if d == nil || d.SQL == nil || userID <= 0 || strings.TrimSpace(fishKey) == "" {
 		return profile, false, nil
 	}
-	err := d.SQL.QueryRowContext(ctx, `
-		WITH current AS (
-		  SELECT content_hash,mods_json FROM gw_ofcm_binding
-		   WHERE userid=? AND accepted=1 AND expires_at>=?
-		)
+	err := d.SQL.QueryRowContext(ctx, activeContentMods+`
 		SELECT f.content_hash,f.content_id,f.mod_id,f.fish_key,f.display_name,
 		       f.min_weight_g,f.max_weight_g,f.trophy_weight_g,f.trophy_line_g,f.super_trophy_line_g,
 		       f.rarity,f.length_k,f.length_p,f.model_asset_ids_json,f.properties_json,f.data_json
 		  FROM ofcm_fish_definition f
-		  LEFT JOIN current b ON 1=1
-		  LEFT JOIN ofcm_mod_install mi ON mi.mod_id=f.mod_id
-		 WHERE f.fish_key=?
-		   AND (
-		     COALESCE(mi.enabled,1)=1
-		     AND lower(COALESCE(json_extract(mi.manifest_json,'$.scope'),'player'))='global'
-		     OR (COALESCE(mi.enabled,1)=1 AND EXISTS (
-		       SELECT 1 FROM json_each(COALESCE(b.mods_json,'[]')) j
-		        WHERE lower(COALESCE(json_extract(j.value,'$.id'),''))=lower(f.mod_id)
-		     ))
-		   )
-		 ORDER BY CASE
-		            WHEN f.content_hash=COALESCE(b.content_hash,'') THEN 0
-		            WHEN f.content_hash=COALESCE(NULLIF(mi.contract_hash,''),NULLIF(mi.server_hash,''),'#') THEN 1
-		            ELSE 2
-		          END,
-		          f.updated_at DESC
+          JOIN active_mods a ON a.content_hash=f.content_hash AND a.mod_id=f.mod_id
+         WHERE f.fish_key=?
+         ORDER BY f.mod_id
 		 LIMIT 1`,
 		userID, float64(time.Now().Unix()), strings.TrimSpace(fishKey)).
 		Scan(&profile.ContentHash, &profile.ContentID, &profile.ModID, &profile.FishKey,
@@ -290,36 +286,50 @@ func (d *DB) OfcmFishRoster(
 	if d == nil || d.SQL == nil || userID <= 0 || mapKey == "" {
 		return nil, nil
 	}
-	rows, err := d.SQL.QueryContext(ctx, `
-		WITH current AS (
-		  SELECT content_hash,mods_json FROM gw_ofcm_binding
-		   WHERE userid=? AND accepted=1 AND expires_at>=?
-		)
-		SELECT r.fish_key,MAX(r.weight)
-		  FROM ofcm_map_fish_roster r
-		  JOIN ofcm_content_definition d
-		    ON d.content_hash=r.content_hash AND lower(d.kind)='map'
-		  LEFT JOIN current b ON 1=1
-		  LEFT JOIN ofcm_mod_install mi ON mi.mod_id=d.mod_id
-		 WHERE r.map_key=?
-		   AND (
-		     COALESCE(mi.enabled,1)=1
-		     AND lower(COALESCE(json_extract(mi.manifest_json,'$.scope'),'player'))='global'
-		     OR (COALESCE(mi.enabled,1)=1 AND EXISTS (
-		       SELECT 1 FROM json_each(COALESCE(b.mods_json,'[]')) j
-		        WHERE lower(COALESCE(json_extract(j.value,'$.id'),''))=lower(d.mod_id)
-		     ))
-		   )
-		 GROUP BY r.fish_key
-		 ORDER BY r.fish_key`,
-		userID, float64(time.Now().Unix()), mapKey)
+	return mapRoster(ctx, d.SQL, userID, mapKey)
+}
+
+func mapRoster(ctx context.Context, db travelQuery, userID int64, mapKey string) ([]*FishRosterRow, error) {
+	rows, err := dbRoster(ctx, db, userID, mapKey)
 	if err != nil {
 		if isMissingOfcmTable(err) {
 			return nil, nil
 		}
 		return nil, err
 	}
-	return scanRoster(rows)
+	defer rows.Close()
+	var result []*FishRosterRow
+	for rows.Next() {
+		item := new(FishRosterRow)
+		var missing string
+		if err := rows.Scan(&item.FishKey, &item.Catches, &missing); err != nil {
+			return nil, err
+		}
+		if missing != "" {
+			return nil, fmt.Errorf("map_fish_provider_unavailable:%s:%s", missing, item.FishKey)
+		}
+		result = append(result, item)
+	}
+	return result, rows.Err()
+}
+
+func dbRoster(ctx context.Context, db travelQuery, uid int64, key string) (*sql.Rows, error) {
+	return db.QueryContext(ctx, activeContentMods+`, candidates AS (
+        SELECT r.*, ROW_NUMBER() OVER (
+            PARTITION BY r.fish_key ORDER BY r.explicit_map DESC, r.source_mod_id
+        ) AS priority
+        FROM ofcm_map_fish_roster r
+        JOIN active_mods a ON a.mod_id=r.source_mod_id AND a.content_hash=r.content_hash
+        WHERE r.map_key=?
+    )
+    SELECT r.fish_key,r.weight,
+        CASE WHEN r.provider_mod_id<>'' AND NOT EXISTS (
+            SELECT 1 FROM ofcm_fish_definition f
+            JOIN active_mods p ON p.mod_id=f.mod_id AND p.content_hash=f.content_hash
+            WHERE f.mod_id=r.provider_mod_id AND f.fish_key=r.fish_key
+              AND json_extract(f.properties_json,'$.exportFish')='true'
+        ) THEN r.provider_mod_id ELSE '' END
+    FROM candidates r WHERE r.priority=1 ORDER BY r.fish_key`, uid, float64(time.Now().Unix()), key)
 }
 
 // LocRosterForOfcm prefers a player-visible OFCM map roster, then falls back
@@ -343,8 +353,9 @@ func (d *DB) OfcmMapRosterExists(ctx context.Context, userID int64, mapKey strin
 }
 
 type ofcmRosterEntry struct {
-	fishKey string
-	weight  float64
+	provider string
+	fishKey  string
+	weight   float64
 }
 
 func ofcmRosterEntries(value any) []ofcmRosterEntry {
@@ -361,7 +372,7 @@ func ofcmRosterEntries(value any) []ofcmRosterEntry {
 			fishKey := firstOfcmString(typed, nil, "fishKey", "fish_key", "systemId", "id")
 			weight := firstOfcmFloat64(typed, nil, 1, "weight")
 			if strings.TrimSpace(fishKey) != "" {
-				out = append(out, ofcmRosterEntry{fishKey: fishKey, weight: weight})
+				out = append(out, ofcmRosterEntry{fishKey: fishKey, weight: weight, provider: firstOfcmString(typed, nil, "providerModId")})
 			}
 		}
 	}

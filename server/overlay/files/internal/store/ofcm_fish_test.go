@@ -95,3 +95,61 @@ func TestOfcmFishRosterAndDefinitionsArePlayerScoped(t *testing.T) {
 		t.Fatal("unbound player must not resolve another player's fish")
 	}
 }
+
+func TestMapFishProviderVisibilityAndCurrentWeight(t *testing.T) {
+	db, err := Open(filepath.Join(t.TempDir(), "providers.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := context.Background()
+	if err := db.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := ofcmschema.Apply(ctx, db.SQL); err != nil {
+		t.Fatal(err)
+	}
+	exec := func(q string) {
+		t.Helper()
+		if _, err := db.SQL.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO gw_ofcm_binding(userid,api_version,client_id,content_hash,mods_json,capabilities_json,accepted,reason,updated_at,expires_at)
+        VALUES(1,'v','c','old','[{"id":"lake"},{"id":"fish"}]','[]',1,'',1,9999999999),
+              (2,'v','c','old','[{"id":"lake"}]','[]',1,'',1,9999999999);
+        INSERT INTO ofcm_mod_install(mod_id,version,protocol,server_hash,installed_at,updated_at)
+        VALUES('lake','1','v','maps',1,1),('fish','1','v','species',1,1);
+        INSERT INTO ofcm_map_travel(mod_id,map_id,level_key,scene_name,template_key,default_spot)
+        VALUES('lake','lake.map','north','scene','template',0);`)
+	save := func(hash string, defs ...OfcmContentDefinition) {
+		t.Helper()
+		if err := db.SaveOfcmContentDefinitions(ctx, hash, defs); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save("old", OfcmContentDefinition{ModID: "lake", ContentID: "lake.map", Kind: "map", PropertiesJSON: `{"mapKey":"north"}`, DataJSON: `{"fishRoster":[{"fishKey":"silver","weight":99}]}`})
+	save("species", OfcmContentDefinition{ModID: "fish", ContentID: "fish.silver", Kind: "fish", PropertiesJSON: `{"exportFish":"true"}`, DataJSON: `{"fishKey":"silver","mapKeys":["north","south"],"weight":10}`})
+	save("maps", OfcmContentDefinition{ModID: "lake", ContentID: "lake.map", Kind: "map", PropertiesJSON: `{"mapKey":"north"}`, DataJSON: `{"fishRoster":[{"fishKey":"silver","providerModId":"fish","weight":0.25}]}`})
+	check := func(uid int64, key string, weight float64) {
+		t.Helper()
+		rows, err := db.OfcmFishRoster(ctx, uid, key)
+		if err != nil || len(rows) != 1 || rows[0].FishKey != "silver" || rows[0].Catches != weight {
+			t.Fatalf("%s: %+v %v", key, rows, err)
+		}
+	}
+	check(1, "north", 0.25)
+	check(1, "south", 10)
+	if _, ok, err := OfcmMapDestination(ctx, db.SQL, 2, "north"); ok || err == nil || err.Error() != "map_fish_provider_unavailable:fish:silver" {
+		t.Fatalf("missing provider: %v %v", ok, err)
+	}
+	exec(`UPDATE ofcm_mod_install SET manifest_json='{"scope":"global"}' WHERE mod_id='fish'`)
+	check(2, "north", 0.25)
+	exec(`UPDATE ofcm_mod_install SET enabled=0 WHERE mod_id='fish'`)
+	if _, err := db.OfcmFishRoster(ctx, 1, "north"); err == nil {
+		t.Fatal("disabled provider")
+	}
+	if _, ok, err := db.OfcmFishProfile(ctx, 1, "silver"); ok || err != nil {
+		t.Fatalf("disabled profile: %v %v", ok, err)
+	}
+}

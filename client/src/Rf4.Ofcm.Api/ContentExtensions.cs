@@ -266,6 +266,7 @@ public sealed class MapFishRosterEntryDefinition
 
     public string FishKey { get; }
     public double Weight { get; }
+    public string? ProviderModId { get; init; }
 
     public static IReadOnlyList<MapFishRosterEntryDefinition> Parse(string? dataJson)
     {
@@ -289,6 +290,18 @@ public sealed class MapFishRosterEntryDefinition
             foreach (var entry in roster.EnumerateArray())
             {
                 string? fishKey = null;
+                string? provider = null;
+                if (entry.ValueKind == JsonValueKind.Object && entry.TryGetProperty("providerModId", out var source))
+                {
+                    provider = source.ValueKind == JsonValueKind.String ? source.GetString()?.Trim() : null;
+                    if (string.IsNullOrEmpty(provider) ||
+                        !entry.TryGetProperty("fishKey", out var key) || key.ValueKind != JsonValueKind.String ||
+                        string.IsNullOrWhiteSpace(key.GetString()))
+                        throw new InvalidDataException("fishRoster requires a providerModId and fishKey.");
+                    if (entry.TryGetProperty("weight", out var w) && (w.ValueKind != JsonValueKind.Number ||
+                        !w.TryGetDouble(out var n) || !double.IsFinite(n) || n <= 0))
+                        throw new InvalidDataException($"fishRoster '{provider}' requires a positive weight.");
+                }
                 var weight = 1.0;
                 if (entry.ValueKind == JsonValueKind.String)
                 {
@@ -310,7 +323,7 @@ public sealed class MapFishRosterEntryDefinition
                 fishKey = fishKey?.Trim();
                 if (!string.IsNullOrWhiteSpace(fishKey))
                 {
-                    result.Add(new MapFishRosterEntryDefinition(fishKey, weight));
+                    result.Add(new MapFishRosterEntryDefinition(fishKey, weight) { ProviderModId = provider });
                 }
             }
             return result;

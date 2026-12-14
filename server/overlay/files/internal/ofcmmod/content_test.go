@@ -122,3 +122,30 @@ func TestStandaloneFishAndScopedRoster(t *testing.T) {
 		}
 	}
 }
+
+func TestMapFishProviderNormalization(t *testing.T) {
+	dir := t.TempDir()
+	writePackageFile(t, dir, "mod.json", `{"id":"example.map","version":"1.0.0","dependencies":["example.alpha"],"server":{"contentFiles":["entries.json"]}}`)
+	m, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		row   string
+		valid bool
+	}{
+		{`{"fishKey":"@silver","providerModId":"example.alpha","weight":0.25}`, true},
+		{`{"fishKey":"@silver","providerModId":"other"}`, false},
+		{`{"fishKey":"@silver","providerModId":"example.alpha","weight":0}`, false},
+		{`{"fishKey":"@silver","providerModId":"example.alpha"},{"fishKey":"ofcm_63321a3533541def_silver"}`, false},
+	} {
+		writePackageFile(t, dir, "entries.json", `{"content":[{"id":"example.map.lake","kind":"map","data":{"fishRoster":[`+tc.row+`]}}]}`)
+		pkg, err := LoadContent(m)
+		if (err == nil) != tc.valid {
+			t.Fatalf("%s: %v", tc.row, err)
+		}
+		if tc.valid && string(pkg.Definitions[0].Data) != `{"fishRoster":[{"fishKey":"ofcm_63321a3533541def_silver","providerModId":"example.alpha","weight":0.25}]}` {
+			t.Fatalf("provider was not preserved: %s", pkg.Definitions[0].Data)
+		}
+	}
+}
