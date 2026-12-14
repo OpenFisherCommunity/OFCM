@@ -34,6 +34,26 @@ class NameTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     ofcm_bundle.fish_assets(*args, path, "family.prefab", model)
 
+    def test_gear_keeps_item_configuration_and_checks_roles(self):
+        def pointer(name):
+            return SimpleNamespace(deref=lambda: SimpleNamespace(type=SimpleNamespace(name=name),
+                                   assets_file=SimpleNamespace(unity_version="2022.3.62f3")))
+        container = {"rod.prefab": pointer("GameObject"), "icon": pointer("Sprite"), "mat": pointer("Material")}
+        item = {"id": "example.alpha.rod", "systemId": "existing_rod", "categoryId": 3,
+                "configFields": {"weight": "1"}, "assetIds": ["example.alpha.other"]}
+        args = ("example.alpha", "starter", Path("test"), "assets/models", "rod", item)
+        with patch.object(ofcm_bundle, "asset_index", return_value=(container, {"sha256": "a" * 64})):
+            rows = ofcm_bundle.gear_assets(*args, "rod.prefab", "icon", "mat")["content"]
+            self.assertEqual([r["assetKind"] for r in rows[:-1]], ["ItemModel", "ItemIcon", "ItemMaterial"])
+            gear = rows[-1]
+            self.assertEqual(gear["item"]["systemId"], "existing_rod")
+            self.assertEqual(gear["item"]["configFields"], item["configFields"])
+            self.assertEqual(gear["item"]["assetIds"], item["assetIds"] + [r["id"] for r in rows[:-1]])
+            self.assertEqual(gear["properties"]["modelAssetId"], rows[0]["id"])
+            for paths in [("missing.prefab",), ("icon",), ("rod.prefab", "mat"), ("rod.prefab", "icon", "icon")]:
+                with self.assertRaises(ValueError):
+                    ofcm_bundle.gear_assets(*args, *paths)
+
     def test_object_allocation(self):
         a = ofcm_bundle.allocation("example.alpha", "model")
         b = ofcm_bundle.allocation("example.beta", "model")

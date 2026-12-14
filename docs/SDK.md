@@ -97,7 +97,7 @@ $verified | Select-Object id, version, clientRuntime, serverRuntime, dependencie
 
 三个命令都报告 `dependencies` 和 `loadAfter` 的清单声明，组合加载顺序由 `validate` 计算。`clientRuntime`、`serverRuntime` 表示对应端的运行方式，未启用时为 null。`none` 表示无代码入口，该端仍可能声明内容。
 
-组合检查使用 `& $dev validate .\Mods --json`。返回 `schema=1`、`ok`、`manifests`、`disabled`、可加载的 Mod ID 顺序 `order`，以及 `items`、`nativeFiles` 和 `issues`。每条物品记录包含 `modId`、`contentId` 与解析后的 `systemId`。数字 ID 需要实际游戏目录，静态检查不会写入分配结果。每条问题包含 `stage`、`modId`、`message`。发现问题时退出码为 1。
+组合检查使用 `& $dev validate .\Mods --json`。返回 `schema=1`、`ok`、`manifests`、`disabled`、可加载的 Mod ID 顺序 `order`，以及 `items`、`gearModels`、`fish`、`bundles`、`nativeFiles` 和 `issues`。每条物品记录包含 `modId`、`contentId` 与解析后的 `systemId`。数字 ID 需要实际游戏目录，静态检查不会写入分配结果。每条问题包含 `stage`、`modId`、`message`。发现问题时退出码为 1。
 
 静态检查覆盖声明的内容 ID、物品、鱼种、地图标识、资源替换目标、原生文件和场景。发现冲突时，全部冲突方及依赖它们的 Mod 都从加载计划中移除。单包完整性仍用 `check` 检查，补丁基线用玩家端 `native plan` 检查。动态注册的内容只能在执行时校验。
 
@@ -112,9 +112,45 @@ python tools/bundle/ofcm_bundle.py allocate example.alpha rod
 python tools/bundle/ofcm_bundle.py manifest assets/rod.bundle --content-id example.alpha.rod_model --bundle-file assets/rod.bundle --asset-kind ItemModel --asset-path assets/ofcm/example.alpha/rod.prefab --dependency example.shared.materials
 ~~~
 
-将结果放入客户端内容文件。无依赖时省略 `--dependency`，多条依赖可重复指定。跨 Mod 引用要在 `mod.json` 中依赖提供方。物品的 `assetIds` 可引用此模型的内容 ID。该检查只确认引用存在，装备显示和组件绑定需要对应的运行时支持。
+将结果放入客户端内容文件。无依赖时省略 `--dependency`，多条依赖可重复指定。跨 Mod 引用要在 `mod.json` 中依赖提供方。物品的 `assetIds` 可引用此模型的内容 ID。只写 `assetIds` 会检查引用，独立装备模型还要按下文声明绑定。
 
 地图场景可将同一资源包的 `properties` 和顶层 `dependencies` 填入地图声明。使用 `ofcm-dev check <目录>` 校验单包，再用 `ofcm-dev validate <Mods目录> --json` 核对已启用的整套内容。查看 `bundles` 中的文件、摘要、声明数及内部名称。名称列表为空表示无法确定对应的内部标识，建议用新版工具重新生成。多作者可以使用相同的文件名，不同内容需要不同的内部标识。仅修改外部文件名无法解决内部冲突。
+
+#### 独立装备模型
+
+先按上文导出自己的 Bundle。以下示例用同一份物品配置生成鱼竿及其模型。把单个物品对象保存为 `item.json`。示例仅展示身份及分类。新装备应填写指向同类有效模板的 `templateSystemId`，让客户端继承竿长、适配重量等专属参数。可省略 `configType` 由模板推断，显式指定时须与模板类型一致。仅在 `configFields` 中填写需要覆盖的属性。迁移时保留原物品的配置字段、模板和服务端属性。
+
+~~~json
+{
+  "id": "example.alpha.item.starter",
+  "systemId": "@starter",
+  "displayName": "Starter",
+  "categoryId": 3,
+  "templateSystemId": "<替换成现有鱼竿的 systemId>"
+}
+~~~
+
+~~~powershell
+$gear = python tools/bundle/ofcm_bundle.py gear example.alpha starter assets/rod.bundle --kind rod --item item.json --bundle-file assets/rod.bundle --model assets/ofcm/example.alpha/rod.prefab
+if ($LASTEXITCODE) { throw "装备导出失败" }
+$gear | Set-Content -Encoding utf8 gear.json
+~~~
+
+把 `gear.json` 加入客户端的 `contentFiles`。输出的 `gear.item` 已包含该物品，请避免再注册原物品。新物品可用 `@starter` 让 OFCM 按作者命名空间展开。迁移时保持物品 `id` 和 `systemId` 不变，沿用已有数字 ID 分配。不同作者可以复用本地名称和外部文件名。内部 Bundle 名和 CAB 仍须遵守独立资源规则。
+
+| `--kind` | 请求的资源包 | 预制体根组件 |
+| --- | --- | --- |
+| rod | rods | RodAsset |
+| reel | reels | ReelAsset |
+| line | lines | LineAsset |
+| float | bobbers | BobberAsset |
+| hook | hooks | HookAsset |
+
+可加 `--icon` 和 `--material` 并传入包内路径。工具检查模型为 GameObject、图标为 Sprite 或 Texture2D、材质为 Material。模型根组件要在游戏内确认。工具保留物品上已有的资源引用，模型依赖其他包时，另在模型声明中填写 `dependencies`。
+
+手写时，在 `kind: "gear"` 的 `properties` 中填写 `modelAssetId`，按需填写 `iconAssetId` 和 `materialAssetId`。三者分别指向本 Mod 的 ItemModel、ItemIcon 和 ItemMaterial，均须列入 `item.assetIds`，且不能同时声明原生覆盖。仅有旧式物品引用的装备沿用原行为。
+
+在 `validate --json` 的 `gearModels` 中核对物品 ID、展开后的 `systemId`、请求包、组件与资源 ID。运行时以包名和 `systemId` 匹配模型请求，缺少指定组件时记录警告并回退。图标、材质可由托管 Mod 使用 `IAssetService.LoadAsset` 按 ID 获取。当前没有自动替换商店图标、修改渲染器或组装竿节。品牌分包、装配与存档行为仍待游戏内验证。
 
 #### 旧包识别
 

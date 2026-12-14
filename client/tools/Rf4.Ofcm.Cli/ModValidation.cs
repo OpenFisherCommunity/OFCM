@@ -3,7 +3,7 @@ using Rf4.Ofcm.Core;
 
 internal sealed record ModValidation(int Manifests, int Disabled, IReadOnlyList<ModManifest> Ordered,
     IReadOnlyList<OfcmIssue> Issues, IReadOnlyList<PlannedItem> Items, IReadOnlyList<PlannedFish> Fish,
-    IReadOnlyList<PlannedBundle> Bundles)
+    IReadOnlyList<PlannedBundle> Bundles, IReadOnlyList<GearModelRoute> GearModels)
 {
     public static ModValidation Inspect(string modsDirectory, string gameVersion)
     {
@@ -13,7 +13,7 @@ internal sealed record ModValidation(int Manifests, int Disabled, IReadOnlyList<
         var resolution = ContentPreflight.Inspect(
             new DependencyResolver().Resolve(manifests, gameVersion, OfcmApi.ParsedVersion));
         return new(discovery.Manifests.Count, disabled.Count, resolution.Ordered,
-            discovery.Issues.Concat(resolution.Issues).ToList(), resolution.Items, resolution.Fish, resolution.Bundles);
+            discovery.Issues.Concat(resolution.Issues).ToList(), resolution.Items, resolution.Fish, resolution.Bundles, resolution.GearModels);
     }
 
     public void Print(bool json = false)
@@ -33,6 +33,10 @@ internal sealed record ModValidation(int Manifests, int Disabled, IReadOnlyList<
                         unityVersion = g.Key.UnityVersion, declarations = g.Count(),
                         bundleNames = g.Select(b => b.BundleName).OfType<string>().Distinct(),
                         cabNames = g.SelectMany(b => b.CabNames).Distinct() }),
+                gearModels = GearModels.Select(g => new { modId = g.ModId, gearId = g.GearId,
+                    itemId = g.ItemId, systemId = g.SystemId, gearKind = g.GearKind, bundle = g.Bundle,
+                    component = g.Component, modelAssetId = g.ModelAssetId, iconAssetId = g.IconAssetId,
+                    materialAssetId = g.MaterialAssetId }),
                 fish = Fish.Select(row => new { modId = row.ModId, contentId = row.ContentId,
                     fishKey = row.FishKey, modelAssetIds = row.ModelAssetIds }),
                 items = Items.Select(item => new { modId = item.ModId, contentId = item.ContentId, systemId = item.SystemId }),

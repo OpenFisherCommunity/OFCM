@@ -338,6 +338,7 @@ internal sealed class ContentRegistry : IContentCatalog
             }
 
             FishModelRoutes.Build(Fish, Assets);
+            GearModelRoutes.Build(this);
             var states = new Dictionary<string, int>(StringComparer.Ordinal);
             foreach (var asset in ownedAssets)
             {

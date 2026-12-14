@@ -7,6 +7,8 @@ using Rf4.Ofcm.Core;
 var tests = new (string Name, Action Run)[]
 {
     ("manifest parses", ManifestParses),
+    ("gear models follow scoped item identities", StandaloneGear),
+    ("gear model claims and invalid bindings are isolated", GearModelConflicts),
     ("independent fish packs resolve scoped family and model requests", StandaloneFish),
     ("fish model conflicts fail before loading", FishModelConflicts),
     ("native DLLs and modified catalog baselines are blocked", ProtectedBaselines),
@@ -607,6 +609,89 @@ static void ConflictingOwners()
         using var clean = new OfcmHost(new OfcmHostOptions(root));
         AssertEqual(0, clean.Load().Issues.Count);
         AssertEqual(4, clean.Content.Items.Count);
+    });
+}
+
+static void WriteGearPack(string root, string owner, string kind = "rod", string modelKind = "ItemModel",
+    string? binding = null, string systemId = "@starter")
+{
+    var folder = Directory.CreateDirectory(Path.Combine(root, owner)).FullName;
+    File.WriteAllText(Path.Combine(folder, "models.bundle"), owner);
+    File.WriteAllText(Path.Combine(folder, "mod.json"), JsonSerializer.Serialize(new
+    {
+        id = owner, version = "1.0.0", contentFiles = new[] { "gear.json" }
+    }));
+    object Asset(string role, string type) => new
+    {
+        id = $"{owner}.{role}", kind = "asset", assetKind = type, bundleFile = "models.bundle",
+        assetPath = $"assets/{role}.prefab",
+        properties = new { sha256 = Sha256Hex(Path.Combine(folder, "models.bundle")), unityVersion = "2022.3.62f3" }
+    };
+    var content = new object[]
+    {
+        new { id = owner + ".gear", kind = "gear", gearKind = kind,
+            properties = new { modelAssetId = binding ?? owner + ".model", iconAssetId = owner + ".icon",
+                materialAssetId = owner + ".material" },
+            item = new { id = owner + ".item", systemId, categoryId = 3,
+                assetIds = new[] { owner + ".material", owner + ".model", owner + ".icon" } } },
+        Asset("model", modelKind), Asset("icon", "ItemIcon"), Asset("material", "ItemMaterial")
+    };
+    File.WriteAllText(Path.Combine(folder, "gear.json"), JsonSerializer.Serialize(new { content }));
+}
+
+static void StandaloneGear()
+{
+    WithTempRoot(root =>
+    {
+        foreach (var kind in new[] { "rod", "reel", "line", "float", "hook" })
+            WriteGearPack(root, "example." + kind, kind);
+        WriteGearPack(root, "other.rod");
+        using var host = new OfcmHost(new OfcmHostOptions(root));
+        var result = host.Load();
+        if (result.Issues.Count > 0) throw new Exception(string.Join(" | ", result.Issues));
+        var routes = GearModelRoutes.Build(host.Content);
+        AssertEqual(6, routes.Count);
+        AssertEqual(6, routes.Select(r => r.SystemId).Distinct().Count());
+        AssertSequence(new[] { "bobbers", "hooks", "lines", "reels", "rods", "rods" },
+            routes.Select(r => r.Bundle).OrderBy(b => b, StringComparer.Ordinal));
+        var ids = ItemNumericIdAllocator.Allocate(root, host.Content.Items, Array.Empty<int>(), new Dictionary<string, int>());
+        foreach (var route in routes)
+        {
+            AssertEqual(route.Bundle, GearModelRoutes.BundleForComponent(route.Component));
+            AssertEqual(route.ModId + ".model", route.ModelAssetId);
+            AssertEqual(route.ModId + ".icon", route.IconAssetId);
+            AssertEqual(route.ModId + ".material", route.MaterialAssetId);
+            AssertEqual(ids.ByContentId[route.ItemId], ids.BySystemId[route.SystemId]);
+        }
+    });
+}
+
+static void GearModelConflicts()
+{
+    WithTempRoot(root =>
+    {
+        WriteGearPack(root, "example.good");
+        WriteGearPack(root, "example.kind", modelKind: "ItemIcon");
+        WriteGearPack(root, "example.missing", binding: "example.missing.other");
+        WriteGearPack(root, "example.unsupported", kind: "unknown");
+        WriteGearPack(root, "example.rod", systemId: "existing_rod");
+        var folder = Directory.CreateDirectory(Path.Combine(root, "example.override")).FullName;
+        File.WriteAllText(Path.Combine(folder, "mod.json"), """
+            {"id":"example.override","version":"1.0.0","contentFiles":["override.json"]}
+            """);
+        File.WriteAllText(Path.Combine(folder, "other.bundle"), "override");
+        File.WriteAllText(Path.Combine(folder, "override.json"), """
+            {"content":[{"id":"example.override.model","kind":"asset","assetKind":"ItemModel",
+            "sourceBundle":"RODS","sourceAssetId":"EXISTING_ROD","bundleFile":"other.bundle","assetPath":"other.prefab",
+            "properties":{"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","unityVersion":"2022.3.62f3"}}]}
+            """);
+        var plan = ContentPreflight.Inspect(new DependencyResolver().Resolve(
+            ModDiscovery.Discover(root).Manifests, GameBaseline.Version, OfcmApi.ParsedVersion));
+        AssertSequence(new[] { "example.good" }, plan.Ordered.Select(m => m.Id));
+        AssertEqual("example.good.gear", plan.GearModels.Single().GearId);
+        AssertEqual(2, plan.Issues.Count(i => i.Stage == "content-conflict" && i.Message.Contains("rods|existing_rod")));
+        foreach (var field in new[] { "ItemModel", "item.assetIds", "gearKind" })
+            AssertTrue(plan.Issues.Any(i => i.Message.Contains(field)));
     });
 }
 
