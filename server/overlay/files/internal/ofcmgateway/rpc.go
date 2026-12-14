@@ -12,6 +12,7 @@ import (
 
 	"rf4server/internal/config"
 	"rf4server/internal/ofcmcontent"
+	"rf4server/internal/store"
 )
 
 type RPCContext struct {
@@ -281,8 +282,24 @@ func newRPCService(cfg config.OFCM, db *Persistence, tokens TokenStore, log *slo
 		if rpcCtx.Request.ModID != "" && !strings.EqualFold(rpcCtx.Request.ModID, content.ModID) {
 			return nil, fmt.Errorf("content_mod_mismatch")
 		}
-		// 带 spot 的 payload 走服务端权威传送（免旅费落位）；gateway 侧先做
-		// 归属校验，再经隧道转发给 gameserver 执行。无 spot 保持场景切换回显。
+		// TeleportAsync sends just mapId. Only an installed travel route may
+		// supply a default spot. Scene-only declarations retain their echo.
+		if payload.Spot == nil {
+			dest, registered, err := store.OfcmMapDestination(ctx, service.db.db.SQL, rpcCtx.UserID, content.MapLocationKey())
+			if err != nil {
+				return nil, err
+			}
+			if registered {
+				if dest.MapID != content.ContentID || dest.ModID != content.ModID {
+					return nil, fmt.Errorf("content_mod_mismatch")
+				}
+				payload.Spot = &dest.DefaultSpot
+				rpcCtx.Request.Payload, err = json.Marshal(payload)
+				if err != nil {
+					return nil, err
+				}
+			}
+		}
 		if payload.Spot != nil {
 			service.mu.RLock()
 			forwarder := service.forwarder

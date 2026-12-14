@@ -208,7 +208,7 @@ func (r *Runtime) ExecuteServerRPC(ctx context.Context, request tunnel.RPCReques
 			return nil, fmt.Errorf("content_mod_mismatch")
 		}
 		levelKey := content.MapLocationKey()
-		result, err := r.server.TeleportOfcmPlayer(ctx, request.UserID, levelKey, value.Spot)
+		result, err := r.server.TeleportOfcmMap(ctx, request.UserID, levelKey, value.Spot, content.ModID, content.ContentID)
 		if err != nil {
 			return nil, err
 		}
