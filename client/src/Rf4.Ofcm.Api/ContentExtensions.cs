@@ -19,24 +19,27 @@ public sealed class AssetBundleMetadata
     public const string UnityVersionProperty = "unityVersion";
     public const string AllowMonoBehaviourProperty = "allowMonoBehaviour";
     public const string BundleDependenciesProperty = "bundleDependencies";
+    public const string GameBundleProperty = "gameBundle";
     public const string NativeDependenciesProperty = "nativeDependencies";
 
     private AssetBundleMetadata(
         string? sha256,
         string? unityVersion,
         bool allowMonoBehaviour,
-        IReadOnlyList<string> bundleDependencies)
+        IReadOnlyList<string> bundleDependencies, string? gameBundle)
     {
         Sha256 = sha256;
         UnityVersion = unityVersion;
         AllowMonoBehaviour = allowMonoBehaviour;
         BundleDependencies = bundleDependencies;
+        GameBundle = gameBundle;
     }
 
     public string? Sha256 { get; }
     public string? UnityVersion { get; }
     public bool AllowMonoBehaviour { get; }
     public IReadOnlyList<string> BundleDependencies { get; }
+    public string? GameBundle { get; }
     public bool HasSha256 => !string.IsNullOrWhiteSpace(Sha256);
     public bool HasUnityVersion => !string.IsNullOrWhiteSpace(UnityVersion);
 
@@ -80,7 +83,7 @@ public sealed class AssetBundleMetadata
             string.IsNullOrWhiteSpace(sha256) ? null : sha256,
             string.IsNullOrWhiteSpace(unityVersion) ? null : unityVersion,
             allowMonoBehaviour,
-            dependencies);
+            dependencies, Read(properties, GameBundleProperty));
     }
 
     private static string? Read(IReadOnlyDictionary<string, string> properties, string name) =>

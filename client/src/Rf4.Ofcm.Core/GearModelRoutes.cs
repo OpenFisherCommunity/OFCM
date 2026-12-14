@@ -5,6 +5,14 @@ namespace Rf4.Ofcm.Core;
 public sealed record GearModelRoute(string ModId, string GearId, string ItemId, string SystemId,
     string GearKind, string Bundle, string Component, string ModelAssetId, string? IconAssetId, string? MaterialAssetId)
 {
+    public IEnumerable<string> RequestComponents
+    {
+        get
+        {
+            yield return Component;
+            if (Component == "SpinnerLureAsset") yield return "LureAsset";
+        }
+    }
     public string? BrandBundle { get; init; }
     public string? MaterialRenderer { get; init; }
     public int MaterialSlot { get; init; }
@@ -31,6 +39,9 @@ public static class GearModelRoutes
         ["line"] = ("lines", "LineAsset"),
         ["float"] = ("bobbers", "BobberAsset"),
         ["hook"] = ("hooks", "HookAsset"),
+        ["bait"] = ("baits", "BaitAsset"),
+        ["lure"] = ("lures", "LureAsset"),
+        ["spinnerLure"] = ("lures", "SpinnerLureAsset"),
         ["rodBlank"] = ("rods", "RodBlankAsset"),
         ["rodGrip"] = ("rods", "RodGripAsset"),
         ["rodRingSet"] = ("rod_rings", "RodRingSetAsset"),
@@ -75,7 +86,7 @@ public static class GearModelRoutes
         if (props.TryGetValue("brandBundle", out var brand))
         {
             var prefix = route.Bundle + "_";
-            if (route.Bundle is not ("rods" or "reels") || !brand.StartsWith(prefix, StringComparison.Ordinal)
+            if (route.Bundle is not ("rods" or "reels" or "lures") || !brand.StartsWith(prefix, StringComparison.Ordinal)
                 || brand.Length == prefix.Length || brand[prefix.Length..].Any(c =>
                     !(c is >= 'a' and <= 'z' or >= '0' and <= '9' or '_')))
                 throw new InvalidDataException($"Gear '{gear.Id}' has invalid brandBundle '{brand}' for {route.Bundle}.");
@@ -140,6 +151,8 @@ public static class GearModelRoutes
             }
 
             Require("modelAssetId", gear.ModelAssetId, AssetContentKind.ItemModel);
+            if (assets[gear.ModelAssetId!].BundleMetadata.GameBundle is { } original && original != target.Bundle)
+                throw new InvalidDataException($"Gear '{gear.Id}' cannot use gameBundle '{original}' for {gear.GearKind}.");
             if (gear.IconAssetId != null) Require("iconAssetId", gear.IconAssetId, AssetContentKind.ItemIcon);
             if (gear.MaterialAssetId != null) Require("materialAssetId", gear.MaterialAssetId, AssetContentKind.ItemMaterial);
 

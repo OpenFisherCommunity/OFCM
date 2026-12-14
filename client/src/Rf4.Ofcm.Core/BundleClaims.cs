@@ -6,6 +6,8 @@ namespace Rf4.Ofcm.Core;
 public sealed record PlannedBundle(string ModId, string ContentId, string File, string Sha256,
     string UnityVersion, string? BundleName, IReadOnlyList<string> CabNames)
 {
+    public string? GameBundle { get; init; }
+
     internal static PlannedBundle From(string owner, string id, string file, AssetBundleMetadata metadata,
         IReadOnlyDictionary<string, string> properties, UnityBundleIdentity? identity)
     {
@@ -26,13 +28,28 @@ public sealed record PlannedBundle(string ModId, string ContentId, string File, 
                 throw new InvalidDataException($"CAB name mismatch for '{id}' ({file}): declared '{cabs}', found '{string.Join(",", identity.Cabs)}'.");
             declared = identity.Cabs;
         }
-        return new(owner, id, file.Replace('\\', '/'), metadata.Sha256!, metadata.UnityVersion!, name, declared);
+        GameBaseline.CheckBundleIdentity(id, name, declared);
+        if (metadata.GameBundle != null)
+        {
+            GameBaseline.BundlePath(metadata.GameBundle);
+            if (name == null || declared.Length == 0)
+                throw new InvalidDataException($"'{id}' needs a bundle name and CAB identity when using gameBundle.");
+        }
+        return new(owner, id, file.Replace('\\', '/'), metadata.Sha256!, metadata.UnityVersion!, name, declared)
+            { GameBundle = metadata.GameBundle };
     }
 
     internal static IEnumerable<(string Message, string[] Owners)> Conflicts(IEnumerable<PlannedBundle> bundles)
     {
         // Collapse the hundreds of prefab declarations that can share a single file.
         var claims = new Dictionary<string, List<PlannedBundle>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var group in bundles.GroupBy(b => b.Sha256))
+        {
+            if (group.Select(b => b.GameBundle).Distinct().Count() > 1)
+                yield return ($"Inconsistent gameBundle declarations for the same bundle: " +
+                    string.Join(", ", group.Select(b => $"{b.ModId} ({b.File})").Distinct()),
+                    group.Select(b => b.ModId).Distinct().ToArray());
+        }
         void Add(string key, PlannedBundle bundle)
         {
             if (!claims.TryGetValue(key, out var list)) claims[key] = list = new();

@@ -15,6 +15,46 @@ public static class GameBaseline
         ["rf4_x64_Data/Data/lures"] = "b3e674e81a6b2b8f0eece548889657cd94251b1a9de74db4abe704ac08e1012f"
     };
 
+    // Only these original archives can supply external references to independent models.
+    private static readonly Dictionary<string, string> BundleCabs = new(StringComparer.Ordinal)
+    {
+        ["baits"] = "CAB-10b56bc94526f085df719ac200d70d1c",
+        ["lures"] = "CAB-641ebba920ce47ca0fc480aff4dad9f6"
+    };
+
+    public static string BundlePath(string name)
+    {
+        if (!BundleCabs.ContainsKey(name))
+            throw new InvalidDataException($"Unknown gameBundle '{name}'. Expected baits or lures.");
+        return "rf4_x64_Data/Data/" + name;
+    }
+
+    public static FileStream OpenOriginalBundle(string root, string name)
+    {
+        var relative = BundlePath(name);
+        var stream = File.Open(Path.Combine(root, relative), FileMode.Open, FileAccess.Read, FileShare.Read);
+        try
+        {
+            using var sha = System.Security.Cryptography.SHA256.Create();
+            if (!Resources[relative].Equals(Convert.ToHexString(sha.ComputeHash(stream)), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException($"Expected original RF4 {Version} bundle '{relative}'. Restore it before loading models.");
+            stream.Position = 0;
+            return stream;
+        }
+        catch
+        {
+            stream.Dispose();
+            throw;
+        }
+    }
+
+    internal static void CheckBundleIdentity(string id, string? name, string[] cabs)
+    {
+        if (BundleCabs.Keys.Contains(name, StringComparer.OrdinalIgnoreCase) ||
+            cabs.Intersect(BundleCabs.Values, StringComparer.OrdinalIgnoreCase).Any())
+            throw new InvalidDataException($"'{id}' uses a reserved original bundle or CAB name. Export with a unique identity.");
+    }
+
     public static FileStream OpenVerified(string root, string version)
     {
         if (version != Version) throw new InvalidDataException($"Unsupported GameAssembly.dll version '{version}'.");

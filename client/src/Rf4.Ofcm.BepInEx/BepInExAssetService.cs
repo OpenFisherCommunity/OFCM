@@ -22,7 +22,8 @@ internal sealed partial class BepInExAssetService : IAssetService
     private readonly Dictionary<string, BundleSpec> _specs = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _assetOverrides = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, GearModelRoute> _gearModels = new(StringComparer.OrdinalIgnoreCase);
-    internal IEnumerable<string> GearComponents => _gearModels.Values.Select(g => g.Component).Distinct();
+    private readonly Dictionary<string, UnityEngine.Object> _originalBundles = new(StringComparer.Ordinal);
+    internal IEnumerable<string> GearComponents => _gearItems.Values.SelectMany(g => g.RequestComponents).Distinct();
     private readonly Dictionary<string, MapContentDefinition> _mapsById = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, MapContentDefinition> _mapsByScene = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _loading = new(StringComparer.Ordinal);
@@ -52,6 +53,7 @@ internal sealed partial class BepInExAssetService : IAssetService
         _specs.Clear();
         _assetOverrides.Clear();
         _gearModels.Clear();
+        _originalBundles.Clear();
         ClearGearVisuals();
         _singleAssets.Clear();
         _mapsById.Clear();
@@ -197,7 +199,7 @@ internal sealed partial class BepInExAssetService : IAssetService
         string? contentId;
         if (_gearModels.TryGetValue(key, out var gear))
         {
-            if (componentType.Name != gear.Component) return null;
+            if (!gear.RequestComponents.Contains(componentType.Name)) return null;
             contentId = gear.ModelAssetId;
         }
         else if (!_assetOverrides.TryGetValue(key, out contentId))
@@ -894,6 +896,31 @@ internal sealed partial class BepInExAssetService : IAssetService
         }
     }
 
+    private void EnsureOriginalBundle(string name)
+    {
+        if (_originalBundles.TryGetValue(name, out var cached) && cached) return;
+
+        // Hold the verified file open through the Unity load. The manifest cannot supply a path or digest.
+        using var file = GameBaseline.OpenOriginalBundle(global::BepInEx.Paths.GameRootPath, name);
+        var type = FindType("UnityEngine.AssetBundle") ??
+            throw new InvalidOperationException("UnityEngine.AssetBundle is unavailable.");
+        var find = typeof(UnityEngine.Resources).GetMethods(BindingFlags.Public | BindingFlags.Static)
+            .Single(m => m.Name == "FindObjectsOfTypeAll" && m.IsGenericMethodDefinition &&
+                m.GetParameters().Length == 0);
+        var loaded = find.MakeGenericMethod(type).Invoke(null, null);
+        var original = ToObjectList(loaded).OfType<UnityEngine.Object>()
+            .SingleOrDefault(value => value && string.Equals(value.name, name, StringComparison.OrdinalIgnoreCase));
+        if (original == null)
+        {
+            var load = type.GetMethod("LoadFromFile", new[] { typeof(string) });
+            original = load?.Invoke(null, new object[] { file.Name }) as UnityEngine.Object;
+            if (!original || !string.Equals(original!.name, name, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException($"Could not load original gameBundle '{name}' from '{file.Name}'.");
+        }
+        _originalBundles[name] = original;
+        _log.LogInfo($"OFCM original gameBundle ready: {name}.");
+    }
+
     private bool TryGetBundle(string contentId, out object? bundle)
     {
         if (_loadedBundles.TryGetValue(contentId, out bundle))
@@ -943,6 +970,9 @@ internal sealed partial class BepInExAssetService : IAssetService
                 }
                 _verifiedBundles.Add(identity);
             }
+
+            if (spec.Metadata.GameBundle is { } original)
+                EnsureOriginalBundle(original);
 
             if (_loadedBundlesByHash.TryGetValue(bundleKey, out bundle))
             {

@@ -64,7 +64,14 @@ def asset_index(bundle: Path):
     return env.container, {**identity, "sha256": sha256_file(bundle)}
 
 
-GEAR_KINDS = ("rod", "reel", "line", "float", "hook", "rodBlank", "rodGrip", "rodRingSet", "reelSpool")
+GAME_CABS = {
+    "baits": "CAB-10b56bc94526f085df719ac200d70d1c",
+    "lures": "CAB-641ebba920ce47ca0fc480aff4dad9f6",
+}
+
+
+GEAR_KINDS = ("rod", "reel", "line", "float", "hook", "rodBlank", "rodGrip", "rodRingSet", "reelSpool",
+              "bait", "lure", "spinnerLure")
 
 
 def transform_path(path: str) -> str:
@@ -77,7 +84,7 @@ def transform_path(path: str) -> str:
 
 def gear_assets(owner: str, local: str, bundle: Path, bundle_file: str, kind: str, item: dict,
                 model: str, icon: str | None = None, material: str | None = None, *,
-                brand_bundle: str | None = None, material_renderer: str | None = None,
+                brand_bundle: str | None = None, game_bundle: str | None = None, material_renderer: str | None = None,
                 material_slot: int | None = None, mounts: list[str] | None = None) -> dict:
     """Bind an existing item configuration without rewriting a published identity."""
     scoped_name(owner, local)
@@ -102,7 +109,7 @@ def gear_assets(owner: str, local: str, bundle: Path, bundle_file: str, kind: st
     bindings = {}
     if brand_bundle is not None:
         prefix = {"rod": "rods", "rodBlank": "rods", "rodGrip": "rods",
-                  "reel": "reels", "reelSpool": "reels"}.get(kind)
+                  "reel": "reels", "reelSpool": "reels", "lure": "lures", "spinnerLure": "lures"}.get(kind)
         if not prefix or not re.fullmatch(prefix + "_[a-z0-9_]+", brand_bundle):
             raise ValueError(f"Invalid brand bundle {brand_bundle} for {kind}")
         bindings["brandBundle"] = brand_bundle
@@ -122,6 +129,12 @@ def gear_assets(owner: str, local: str, bundle: Path, bundle_file: str, kind: st
             raise ValueError(f"Invalid or duplicate mount {mount}, expected a local part item ID and unique socket")
         parts[part] = transform_path(path)
     container, identity = asset_index(bundle)
+    if game_bundle is not None:
+        if game_bundle != {"bait": "baits", "lure": "lures", "spinnerLure": "lures"}.get(kind):
+            raise ValueError(f"Invalid game bundle {game_bundle} for {kind}")
+        if not identity.get("bundleName") or not identity.get("cabNames"):
+            raise ValueError("Expected bundle and CAB names when referencing original assets")
+        identity = {**identity, "gameBundle": game_bundle}
     gear_id = f"{owner}.gear.{local}"
     entries = []
     for role, path, types in (("model", model, ("GameObject",)), ("icon", icon, ("Sprite", "Texture2D")),
@@ -133,6 +146,14 @@ def gear_assets(owner: str, local: str, bundle: Path, bundle_file: str, kind: st
         obj = container[path].deref()
         if obj.type.name not in types:
             raise ValueError(f"Expected {' or '.join(types)} for {path}, got {obj.type.name}")
+        if game_bundle is not None:
+            cab = GAME_CABS[game_bundle]
+            expected = f"archive:/{cab}/{cab}"
+            if expected not in {ref.path for ref in obj.assets_file.externals}:
+                raise ValueError(f"Missing external reference to original {game_bundle} in {path}")
+            if identity["bundleName"].lower() in GAME_CABS or set(identity["cabNames"].lower().split(",")) & {
+                    name.lower() for name in GAME_CABS.values()}:
+                raise ValueError("A Mod cannot reuse original bundle or CAB names")
         key = f"{gear_id}.{role}"
         bindings[role + "AssetId"] = key
         entries.append({"id": key, "kind": "asset", "assetKind": "Item" + role.title(),
@@ -575,6 +596,7 @@ def main() -> int:
     gear.add_argument("--model", required=True)
     gear.add_argument("--icon")
     gear.add_argument("--material")
+    gear.add_argument("--game-bundle", choices=["baits", "lures"], help="require a verified original archive")
     gear.add_argument("--brand-bundle", help="exact branded request bundle in addition to the base request")
     gear.add_argument("--material-renderer", help="renderer transform path relative to the model, or . for root")
     gear.add_argument("--material-slot", type=int, help="zero-based index into sharedMaterials")
@@ -612,7 +634,7 @@ def main() -> int:
             result = gear_assets(args.mod_id, args.local, args.bundle, args.bundle_file, args.kind, item,
                                  args.model, args.icon, args.material, brand_bundle=args.brand_bundle,
                                  material_renderer=args.material_renderer, material_slot=args.material_slot,
-                                 mounts=args.mount)
+                                 mounts=args.mount, game_bundle=args.game_bundle)
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0
         if args.command == "fish":

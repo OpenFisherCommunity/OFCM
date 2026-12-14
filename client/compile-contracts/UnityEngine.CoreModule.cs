@@ -5,6 +5,7 @@ namespace UnityEngine
     public class Object : Il2CppSystem.Object
     {
         public string name { get; set; }
+        public static implicit operator bool(Object value) => throw null;
         public static T Instantiate<T>(T original, Transform parent, bool worldPositionStays) where T : Object => throw null;
         public static Object FindObjectOfType(Il2CppSystem.Type type, bool includeInactive) => throw null;
         public static Il2CppReferenceArray<Object> FindObjectsOfType(Il2CppSystem.Type type, bool includeInactive) => throw null;

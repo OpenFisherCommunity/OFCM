@@ -15,6 +15,14 @@ public static class DeclaredContentValidator
             manifest.Dependencies.Any(dep => dep.Length > manifest.Id.Length &&
                 id.StartsWith(dep + ".", StringComparison.Ordinal)));
 
+        foreach (var bundle in registry.Bundles().Where(b => b.GameBundle != null))
+        {
+            var path = GameBaseline.BundlePath(bundle.GameBundle!);
+            if (manifest.Native?.Files.Any(f => NativeClientPatchService.NormalizeRelative(f.Path)
+                .Equals(path, StringComparison.OrdinalIgnoreCase)) == true)
+                throw new InvalidDataException($"'{bundle.ContentId}' requires original gameBundle '{path}' but this Mod patches it.");
+        }
+
         // Many assets can point at one large file. Verify every declaration, hash identical inputs once.
         var checkedBundles = new HashSet<(string Path, string? Sha256, string? Unity)>();
         void CheckBundle(string relative, AssetBundleMetadata metadata)

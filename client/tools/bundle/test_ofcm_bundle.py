@@ -54,6 +54,27 @@ class NameTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     ofcm_bundle.gear_assets(*args, *paths)
 
+    def test_original_dependencies_are_explicit_and_must_match_the_export(self):
+        cab = ofcm_bundle.GAME_CABS["lures"]
+        source = SimpleNamespace(unity_version="2022.3.62f3", externals=[SimpleNamespace(path=f"archive:/{cab}/{cab}")])
+        obj = SimpleNamespace(type=SimpleNamespace(name="GameObject"), assets_file=source)
+        container = {"model.prefab": SimpleNamespace(deref=lambda: obj)}
+        identity = {"bundleName": "independent", "cabNames": "CAB-test"}
+        item = {"id": "example.alpha.item", "systemId": "@starter", "categoryId": 17}
+        args = ("example.alpha", "starter", Path("test"), "models", "spinnerLure", item, "model.prefab")
+        with patch.object(ofcm_bundle, "asset_index", return_value=(container, identity)):
+            rows = ofcm_bundle.gear_assets(*args, game_bundle="lures", brand_bundle="lures_test")["content"]
+            self.assertEqual("lures", rows[0]["properties"]["gameBundle"])
+            self.assertEqual("spinnerLure", rows[1]["gearKind"])
+            for name in ("baits", "../lures"):
+                with self.assertRaises(ValueError):
+                    ofcm_bundle.gear_assets(*args, game_bundle=name)
+            source.externals.clear()
+            with self.assertRaises(ValueError):
+                ofcm_bundle.gear_assets(*args, game_bundle="lures")
+            rows = ofcm_bundle.gear_assets(*args)["content"]
+            self.assertNotIn("gameBundle", rows[0]["properties"])
+
     def test_visual_binding_metadata_is_not_an_asset_reference(self):
         def pointer(name):
             return SimpleNamespace(deref=lambda: SimpleNamespace(type=SimpleNamespace(name=name),

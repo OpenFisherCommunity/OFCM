@@ -33,6 +33,10 @@ internal sealed record ModValidation(int Manifests, int Disabled, IReadOnlyList<
                         unityVersion = g.Key.UnityVersion, declarations = g.Count(),
                         bundleNames = g.Select(b => b.BundleName).OfType<string>().Distinct(),
                         cabNames = g.SelectMany(b => b.CabNames).Distinct() }),
+                gameBundles = Bundles.Where(b => b.GameBundle != null)
+                    .GroupBy(b => b.GameBundle!).OrderBy(g => g.Key, StringComparer.Ordinal)
+                    .Select(g => new { name = g.Key, path = GameBaseline.BundlePath(g.Key),
+                        mods = g.Select(b => b.ModId).Distinct().OrderBy(id => id, StringComparer.Ordinal) }),
                 gearModels = GearModels.Select(g => new { modId = g.ModId, gearId = g.GearId,
                     itemId = g.ItemId, systemId = g.SystemId, gearKind = g.GearKind, bundle = g.Bundle,
                     component = g.Component, brandBundle = g.BrandBundle, materialRenderer = g.MaterialRenderer,
