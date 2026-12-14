@@ -84,13 +84,13 @@ public sealed class ReflectionSceneReader
     {
         private readonly MethodInfo _getActiveScene;
         private readonly PropertyInfo _name;
-        private readonly PropertyInfo _path;
+        private readonly PropertyInfo? _path;
         private readonly PropertyInfo _buildIndex;
 
         private SceneAccessor(
             MethodInfo getActiveScene,
             PropertyInfo name,
-            PropertyInfo path,
+            PropertyInfo? path,
             PropertyInfo buildIndex)
         {
             _getActiveScene = getActiveScene;
@@ -122,7 +122,7 @@ public sealed class ReflectionSceneReader
                 var name = sceneType.GetProperty("name", BindingFlags.Public | BindingFlags.Instance);
                 var path = sceneType.GetProperty("path", BindingFlags.Public | BindingFlags.Instance);
                 var buildIndex = sceneType.GetProperty("buildIndex", BindingFlags.Public | BindingFlags.Instance);
-                if (name is null || path is null || buildIndex is null)
+                if (name is null || buildIndex is null)
                 {
                     return null;
                 }
@@ -144,7 +144,7 @@ public sealed class ReflectionSceneReader
             }
 
             var name = _name.GetValue(scene) as string ?? string.Empty;
-            var path = _path.GetValue(scene) as string ?? string.Empty;
+            var path = _path?.GetValue(scene) as string ?? string.Empty;
             var buildIndex = _buildIndex.GetValue(scene) is int index ? index : -1;
             return new SceneSnapshot(name, path, buildIndex);
         }

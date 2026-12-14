@@ -28,6 +28,9 @@ var tests = new (string Name, Action Run)[]
     ("map identity conflicts are rejected", MapIdentityConflictsAreRejected),
     ("independent maps resolve one streamed scene", MapSceneSelection),
     ("map travel requires a matching server destination", MapTravelConfirmation),
+    ("map spots bind explicit POIs and confirmed numbers", MapSpotBindings),
+    ("map arrivals load once and cancel stale placement", MapArrivalSteps),
+    ("stripped interop reads streamed scene indexes", StreamedMapIndex),
     ("map aliases are shared across lookup and preflight", MapAliasClaims),
     ("templates precede derived items without changing allocations", TemplateOrder),
     ("template cycles isolate only involved mods and dependents", TemplateCycles),
@@ -345,6 +348,9 @@ static void MapSceneSelection()
     AssertTrue(MapRoutes.ForScene(maps, new SceneSnapshot("Lake", paths[1], -1)) == north);
     AssertTrue(MapRoutes.ForScene(maps, new SceneSnapshot("Lake", "Assets/Other/Lake.unity", -1)) == null);
     AssertTrue(MapRoutes.ForScene(maps, new SceneSnapshot("north", "", -1)) == north);
+    AssertTrue(MapRoutes.ForScene(maps, new SceneSnapshot("north", "", 4)) == null);
+    AssertTrue(MapRoutes.ForScene(maps, new SceneSnapshot("Lake", "", -1)) == null);
+    AssertTrue(MapRoutes.ForScene(new[] { north }, new SceneSnapshot("Lake", "", -1)) == north);
 
     var implicitPath = new MapContentDefinition("a.lake", "lake", "Lake", "lake", "world.bundle");
     AssertEqual(paths[0], MapRoutes.SelectScenePath(implicitPath, new[] { "Assets/Other.unity", paths[0] }));
@@ -413,6 +419,163 @@ static void MapTravelConfirmation()
     AssertTrue(service.TeleportAsync("lake.server").GetAwaiter().GetResult().Ok);
     transport.TeleportResult = new ModRpcResult(false, "{}", "level_invalid");
     AssertEqual("level_invalid", service.TeleportAsync("lake").GetAwaiter().GetResult().Error);
+}
+
+static MapContentDefinition ArrivalMap(string? data = null) =>
+    new("author.lake", "lake", "Lake", "lake_scene", "scene.bundle", "Assets/lake_scene.unity",
+        dataJson: data ?? """
+        {"travel":{"templateLevelKey":"start","defaultSpot":0},
+         "spotSpawns":[{"spot":0,"poiId":"pier"},{"spot":7,"poiId":"camp"}],
+         "pointsOfInterest":[
+           {"id":"camp","kind":"spawn","position":[5,1,9]},
+           {"id":"pier","kind":"spawn","position":[1,2,3],"rotation":[0,1,0,1]}]}
+        """);
+
+static void MapSpotBindings()
+{
+    var map = ArrivalMap();
+    var rows = MapRoutes.SpotSpawns(map);
+    AssertEqual(new MapSpawn("pier", 1, 2, 3, 90), rows[0]);
+    AssertEqual(new MapSpawn("camp", 5, 1, 9, 0), rows[7]);
+    AssertTrue(!rows.ContainsKey(1));
+    const string response = """{"level":"lake","scene":"lake_scene","spot":7}""";
+    const string evt = """{"mapId":"author.lake","spot":7,"teleported":true,"result":""" + response + "}";
+    AssertTrue(MapRoutes.TryReadTravelResult(map, evt, true, out var spot) && spot == 7);
+    AssertTrue(!MapRoutes.MatchesTravelResult(map, evt.Replace(response, response.Replace(":7", ":0")), true));
+    AssertTrue(!MapRoutes.MatchesTravelResult(map, response.Replace(",\"spot\":7", ""), false));
+    AssertTrue(!MapRoutes.MatchesTravelResult(map, response.Replace(":7", ":-1"), false));
+    var valid = map.DataJson;
+    foreach (var invalid in new[]
+    {
+        valid.Replace("\"spot\":7", "\"spot\":0"), valid.Replace("\"spot\":7", "\"spot\":-1"),
+        valid.Replace("\"poiId\":\"camp\"", "\"poiId\":\"missing\""),
+        valid.Replace("\"id\":\"pier\"", "\"id\":\"CAMP\""),
+        valid.Replace("\"spawn\"", "\"shop\""), valid.Replace("[5,1,9]", "[5,1]"),
+        valid.Replace("[5,1,9]", "[5,1,1e100]"), valid.Replace("[0,1,0,1]", "[0,0,0,0]"),
+        valid.Replace("\"travel\"", "\"other\"")
+    })
+    {
+        try { MapRoutes.SpotSpawns(ArrivalMap(invalid)); }
+        catch (InvalidDataException e) when (e.Message.Contains("spotSpawns")) { continue; }
+        throw new Exception("Invalid spot binding accepted: " + invalid);
+    }
+}
+
+static void MapArrivalSteps()
+{
+    var map = ArrivalMap();
+    MapArrival Start() => new(map, map.SceneAssetPath!, 0, 0);
+    var arrival = Start();
+    AssertEqual(ArrivalStep.Wait, arrival.Advance(10, false, null));
+    AssertEqual(ArrivalStep.Load, arrival.Advance(1500, false, null));
+    AssertEqual(ArrivalStep.Wait, arrival.Advance(5000, false, null));
+    arrival.BindSpot(7);
+    AssertEqual("camp", arrival.Spawn!.PoiId);
+    AssertEqual(ArrivalStep.Wait, arrival.Advance(6500, true, 42));
+    AssertEqual(ArrivalStep.Place, arrival.Advance(7500, true, 42));
+    AssertEqual(ArrivalStep.Cancelled, arrival.Advance(7900, true, 43));
+    var native = Start();
+    AssertEqual(ArrivalStep.Wait, native.Advance(500, true, null));
+    AssertEqual(ArrivalStep.Wait, native.Advance(3000, false, null));
+    AssertEqual(ArrivalStep.Wait, native.Advance(3100, true, 12));
+    AssertEqual(ArrivalStep.TimedOut, native.Advance(20000, true, 12));
+    var unbound = Start();
+    unbound.BindSpot(1234);
+    AssertEqual(ArrivalStep.Complete, unbound.Advance(0, true, 42));
+    AssertEqual(ArrivalStep.TimedOut, Start().Advance(90000, false, null));
+}
+
+static void StreamedMapIndex()
+{
+    // Minimal UnityFS v8 with a class-142 v22 index followed by an unrelated serialized scene.
+    static byte[] Bundle(bool streamed)
+    {
+        using var index = new MemoryStream();
+        using var w = new BinaryWriter(index);
+        void Aligned(string text)
+        {
+            w.Write(text.Length);
+            w.Write(System.Text.Encoding.ASCII.GetBytes(text));
+            while (index.Position % 4 != 0) w.Write((byte)0);
+        }
+        Aligned("world");
+        w.Write(0);
+        w.Write(2);
+        Aligned("Assets/World/Lake.unity");
+        w.Write(new byte[20]);
+        Aligned("Assets/World/Icon.png");
+        w.Write(new byte[44]);
+        Aligned("world");
+        w.Write(1);
+        Aligned("shared");
+        w.Write(streamed);
+
+        using var file = new MemoryStream();
+        using var f = new BinaryWriter(file);
+        file.Position = 48;
+        f.Write("2022.3.62f3\0"u8);
+        f.Write(19);
+        f.Write(false);
+        f.Write(1);
+        f.Write(142);
+        f.Write(new byte[19]);
+        f.Write(1);
+        while (file.Position % 4 != 0) f.Write((byte)0);
+        f.Write(1L);
+        f.Write(0L);
+        f.Write((int)index.Length);
+        f.Write(0);
+        var offset = file.Position;
+        f.Write(index.ToArray());
+        file.Position = 8;
+        f.Write(System.Buffers.Binary.BinaryPrimitives.ReverseEndianness(22));
+        file.Position = 20;
+        f.Write(System.Buffers.Binary.BinaryPrimitives.ReverseEndianness((int)offset - 48));
+        f.Write(System.Buffers.Binary.BinaryPrimitives.ReverseEndianness(file.Length));
+        f.Write(System.Buffers.Binary.BinaryPrimitives.ReverseEndianness(offset));
+
+        using var dir = new MemoryStream();
+        using var d = new BinaryWriter(dir);
+        int Big(int n) => System.Buffers.Binary.BinaryPrimitives.ReverseEndianness(n);
+        long Long(long n) => System.Buffers.Binary.BinaryPrimitives.ReverseEndianness(n);
+        d.Write(new byte[16]);
+        d.Write(Big(1));
+        d.Write(Big((int)file.Length + 64));
+        d.Write(Big((int)file.Length + 64));
+        d.Write((short)0);
+        d.Write(Big(2));
+        d.Write(0L);
+        d.Write(Long(file.Length));
+        d.Write(Big(4));
+        d.Write("BuildPlayer-Lake.sharedAssets\0"u8);
+        d.Write(Long(file.Length));
+        d.Write(Long(64));
+        d.Write(Big(4));
+        d.Write("BuildPlayer-Lake\0"u8);
+        using var bundle = new MemoryStream();
+        using var writer = new BinaryWriter(bundle);
+        writer.Write("UnityFS\0"u8);
+        writer.Write(Big(8));
+        writer.Write((short)0);
+        writer.Write(Long(48 + dir.Length + file.Length + 64));
+        writer.Write(Big((int)dir.Length));
+        writer.Write(Big((int)dir.Length));
+        writer.Write(Big(64));
+        bundle.Position = 48;
+        writer.Write(dir.ToArray());
+        writer.Write(file.ToArray());
+        writer.Write(new byte[64]);
+        return bundle.ToArray();
+    }
+
+    WithTempRoot(root =>
+    {
+        var file = Path.Combine(root, "world.bundle");
+        File.WriteAllBytes(file, Bundle(true));
+        AssertSequence(new[] { "Assets/World/Lake.unity" }, MapRoutes.ReadStreamedScenePaths(file));
+        File.WriteAllBytes(file, Bundle(false));
+        AssertEqual(0, MapRoutes.ReadStreamedScenePaths(file).Count);
+    });
 }
 
 static void MapAliasClaims()

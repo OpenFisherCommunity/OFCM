@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Rf4.Ofcm.Api;
@@ -31,22 +32,47 @@ public static class MapRoutes
                 path.Equals(Normalize(map.SceneAssetPath), StringComparison.OrdinalIgnoreCase));
             if (exact != null) return exact;
         }
+        if (path.Length == 0)
+        {
+            // Stripped interop only exposes the name. A build scene must never
+            // activate an external bundle's callback based on a short name.
+            var matches = maps.Where(map =>
+                (scene.BuildIndex < 0 || string.IsNullOrWhiteSpace(map.AssetBundleFile)) &&
+                (string.Equals(map.SceneName, scene.Name, StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(Path.GetFileNameWithoutExtension(Normalize(map.SceneAssetPath)),
+                    scene.Name, StringComparison.OrdinalIgnoreCase))).Take(2).ToArray();
+            return matches.Length == 1 ? matches[0] : null;
+        }
         var candidate = Find(maps, scene.Name);
-        if (candidate == null || path.Length == 0 || string.IsNullOrWhiteSpace(candidate.SceneAssetPath))
-            return candidate;
-        return null;
+        return string.IsNullOrWhiteSpace(candidate?.SceneAssetPath) ? candidate : null;
     }
 
     public static string LocationKey(MapContentDefinition map) =>
         string.IsNullOrWhiteSpace(map.ServerLocationKey) ? map.MapKey : map.ServerLocationKey;
 
-    public static bool UsesServerTravel(MapContentDefinition map)
+    private sealed record Travel(IReadOnlyDictionary<uint, MapSpawn> Spawns);
+    private static readonly ConditionalWeakTable<MapContentDefinition, Travel> TravelByMap = new();
+    private static readonly Travel Local = new(new System.Collections.ObjectModel.ReadOnlyDictionary<uint, MapSpawn>(
+        new Dictionary<uint, MapSpawn>()));
+
+    public static bool UsesServerTravel(MapContentDefinition map) =>
+        !ReferenceEquals(TravelByMap.GetValue(map, ParseTravel), Local);
+
+    public static IReadOnlyDictionary<uint, MapSpawn> SpotSpawns(MapContentDefinition map) =>
+        TravelByMap.GetValue(map, ParseTravel).Spawns;
+
+    private static Travel ParseTravel(MapContentDefinition map)
     {
         // Programmatic maps historically allowed opaque, non-JSON metadata.
-        if (!map.DataJson.AsSpan().TrimStart().StartsWith("{")) return false;
+        if (!map.DataJson.AsSpan().TrimStart().StartsWith("{")) return Local;
         using var doc = JsonDocument.Parse(map.DataJson);
-        if (doc.RootElement.ValueKind != JsonValueKind.Object ||
-            !doc.RootElement.TryGetProperty("travel", out var travel)) return false;
+        var root = doc.RootElement;
+        if (!root.TryGetProperty("travel", out var travel))
+        {
+            if (root.TryGetProperty("spotSpawns", out _))
+                throw new InvalidDataException($"Map '{map.Id}' requires data.travel for data.spotSpawns.");
+            return Local;
+        }
         if (travel.ValueKind != JsonValueKind.Object ||
             !travel.TryGetProperty("templateLevelKey", out var template) ||
             template.ValueKind != JsonValueKind.String || !ValidKey(template.GetString()!) ||
@@ -56,13 +82,17 @@ public static class MapRoutes
                 (spot.ValueKind != JsonValueKind.Number || !spot.TryGetUInt32(out _))) ||
             travel.EnumerateObject().Any(p => p.Name is not ("templateLevelKey" or "defaultSpot")))
             throw new InvalidDataException($"Map '{map.Id}' requires valid location and scene keys, a distinct data.travel.templateLevelKey and an optional uint32 defaultSpot.");
-        return true;
+        return new Travel(MapSpawn.Parse(map, root));
 
         static bool ValidKey(string key) => Regex.IsMatch(key, @"\A[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}\z");
     }
 
-    public static bool MatchesTravelResult(MapContentDefinition map, string json, bool eventPayload)
+    public static bool MatchesTravelResult(MapContentDefinition map, string json, bool eventPayload) =>
+        TryReadTravelResult(map, json, eventPayload, out _);
+
+    public static bool TryReadTravelResult(MapContentDefinition map, string json, bool eventPayload, out uint? spot)
     {
+        spot = null;
         try
         {
             using var doc = JsonDocument.Parse(json);
@@ -75,13 +105,30 @@ public static class MapRoutes
                     id.GetString() != map.Id || !result.TryGetProperty("result", out var nested)) return false;
                 result = nested;
             }
-            return result.ValueKind == JsonValueKind.Object &&
-                result.TryGetProperty("level", out var level) && level.ValueKind == JsonValueKind.String &&
-                string.Equals(level.GetString(), LocationKey(map), StringComparison.OrdinalIgnoreCase) &&
-                result.TryGetProperty("scene", out var scene) && scene.ValueKind == JsonValueKind.String &&
-                string.Equals(scene.GetString(), map.SceneName, StringComparison.OrdinalIgnoreCase);
+            if (result.ValueKind != JsonValueKind.Object ||
+                !result.TryGetProperty("level", out var level) || level.ValueKind != JsonValueKind.String ||
+                !string.Equals(level.GetString(), LocationKey(map), StringComparison.OrdinalIgnoreCase) ||
+                !result.TryGetProperty("scene", out var scene) || scene.ValueKind != JsonValueKind.String ||
+                !string.Equals(scene.GetString(), map.SceneName, StringComparison.OrdinalIgnoreCase)) return false;
+
+            // Only the gameserver result can select a spawn. Never infer a spot from a default or POI order.
+            if (!result.TryGetProperty("spot", out var number)) return SpotSpawns(map).Count == 0;
+            if (number.ValueKind != JsonValueKind.Number || !number.TryGetUInt32(out var confirmed)) return false;
+            if (eventPayload && doc.RootElement.TryGetProperty("spot", out var outer) &&
+                (outer.ValueKind != JsonValueKind.Number || !outer.TryGetUInt32(out var requested) ||
+                 requested != confirmed)) return false;
+            spot = confirmed;
+            return true;
         }
         catch (JsonException) { return false; }
+    }
+
+    public static IReadOnlyList<string> ReadStreamedScenePaths(string bundleFile)
+    {
+        using var stream = File.OpenRead(bundleFile);
+        var paths = new List<string>();
+        UnityBundleIdentity.Read(stream, bundleFile, paths);
+        return paths;
     }
 
     public static string SelectScenePath(MapContentDefinition map, IEnumerable<string> paths)

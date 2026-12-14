@@ -30,6 +30,7 @@ namespace UnityEngine
     public class GameObject : Object
     {
         public GameObject(string name) { }
+        public SceneManagement.Scene scene => throw null;
         public Transform transform => throw null;
         public T AddComponent<T>() where T : Component => throw null;
         public void SetActive(bool active) => throw null;
@@ -58,6 +59,9 @@ namespace UnityEngine
         public static Color white => throw null;
     }
 
+    public class AsyncOperation : Il2CppSystem.Object { }
+    public struct Vector3 { public Vector3(float x, float y, float z) { } }
+
     public struct Vector2
     {
         public Vector2(float x, float y) { }
@@ -84,6 +88,25 @@ namespace UnityEngine
     {
         public static CursorLockMode lockState { get; set; }
         public static bool visible { get; set; }
+    }
+}
+
+namespace UnityEngine.SceneManagement
+{
+    public enum LoadSceneMode { Single = 0 }
+    public struct Scene
+    {
+        public int handle => throw null;
+        public string name => throw null;
+        public bool isLoaded => throw null;
+        public int buildIndex => throw null;
+        public bool IsValid() => throw null;
+    }
+    public static class SceneManager
+    {
+        public static Scene GetActiveScene() => throw null;
+        public static Scene GetSceneByName(string name) => throw null;
+        public static AsyncOperation LoadSceneAsync(string sceneName, LoadSceneMode mode) => throw null;
     }
 }
 
