@@ -8,6 +8,7 @@ var tests = new (string Name, Action Run)[]
 {
     ("manifest parses", ManifestParses),
     ("original dependencies allow shared readers but exclude patch writers", OriginalModelDependencies),
+    ("boat hulls, engines and skin textures are scoped and validated", BoatBindings),
     ("gear models follow scoped item identities", StandaloneGear),
     ("gear model claims and invalid bindings are isolated", GearModelConflicts),
     ("gear visual bindings validate part types, branded requests and sockets", GearVisualBindings),
@@ -1149,6 +1150,70 @@ static void StandaloneGear()
             AssertEqual(route.ModId + ".material", route.MaterialAssetId);
             AssertEqual(ids.ByContentId[route.ItemId], ids.BySystemId[route.SystemId]);
         }
+    });
+}
+
+static void BoatBindings()
+{
+    WithTempRoot(root =>
+    {
+        void Write(string owner, string engine = "boatEngine", string texture = "ItemTexture",
+            string? property = "_BaseMap", bool reference = true)
+        {
+            WriteGearPack(root, owner, "boat");
+            var file = Path.Combine(root, owner, "gear.json");
+            var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(file))!;
+            var rows = json["content"]!.AsArray();
+            var hull = rows[0]!;
+            var props = hull["properties"]!;
+            props.AsObject().Remove("materialAssetId");
+            props["textureAssetId"] = owner + ".skin";
+            if (property != null) props["textureProperty"] = property;
+            props["materialRenderer"] = "Hull/Mesh";
+            if (reference) hull["item"]!["assetIds"]!.AsArray().Add(owner + ".skin");
+            props["mount." + owner + ".engine"] = "Hull/Motor";
+            hull["componentItemIds"] = new System.Text.Json.Nodes.JsonArray(owner + ".engine");
+            var skin = JsonSerializer.Deserialize<System.Text.Json.Nodes.JsonObject>(rows[3]!.ToJsonString())!;
+            skin["id"] = owner + ".skin";
+            skin["assetKind"] = texture;
+            skin["assetPath"] = "assets/hull.png";
+            rows.Add(skin);
+            rows.Add(JsonSerializer.SerializeToNode(new {
+                id = owner + ".motor", kind = "gear", gearKind = engine,
+                properties = new { modelAssetId = owner + ".model" },
+                item = new { id = owner + ".engine", systemId = "@motor", categoryId = 3,
+                    assetIds = new[] { owner + ".model" } }
+            }));
+            File.WriteAllText(file, json.ToJsonString());
+        }
+
+        Write("example.alpha");
+        Write("example.beta");
+        Write("example.badpart", engine: "rodGrip");
+        Write("example.badtexture", texture: "ItemIcon");
+        Write("example.missing", property: null);
+        Write("example.unlisted", reference: false);
+        var plan = ContentPreflight.Inspect(new DependencyResolver().Resolve(
+            ModDiscovery.Discover(root).Manifests, GameBaseline.Version, OfcmApi.ParsedVersion));
+        AssertSequence(new[] { "example.alpha", "example.beta" }, plan.Ordered.Select(m => m.Id));
+        AssertEqual(4, plan.Issues.Count);
+        AssertEqual(4, plan.GearModels.Select(m => m.SystemId).Distinct().Count());
+        foreach (var hull in plan.GearModels.Where(g => g.GearKind == "boat"))
+        {
+            AssertEqual("BoatAsset", hull.Component);
+            AssertEqual("boats", GearModelRoutes.BundleForComponent(hull.Component));
+            AssertEqual("_BaseMap", hull.TextureProperty);
+            AssertEqual(hull.ModId + ".skin", hull.TextureAssetId);
+            var part = plan.GearModels.Single(g => g.ItemId == hull.Mounts.Single().ItemId);
+            AssertEqual("BoatEngineAsset", part.Component);
+            AssertEqual("boats", part.Bundle);
+            AssertEqual(hull.ModId, part.ModId);
+        }
+        ModControlFile.SetEnabled(root, "example.alpha", false);
+        using var host = new OfcmHost(new OfcmHostOptions(root));
+        host.Load();
+        AssertSequence(new[] { "example.beta", "example.beta" },
+            GearModelRoutes.Build(host.Content).Select(r => r.ModId));
     });
 }
 

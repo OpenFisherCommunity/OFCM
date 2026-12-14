@@ -71,7 +71,7 @@ GAME_CABS = {
 
 
 GEAR_KINDS = ("rod", "reel", "line", "float", "hook", "rodBlank", "rodGrip", "rodRingSet", "reelSpool",
-              "bait", "lure", "spinnerLure")
+              "bait", "lure", "spinnerLure", "boat", "boatEngine")
 
 
 def transform_path(path: str) -> str:
@@ -85,7 +85,8 @@ def transform_path(path: str) -> str:
 def gear_assets(owner: str, local: str, bundle: Path, bundle_file: str, kind: str, item: dict,
                 model: str, icon: str | None = None, material: str | None = None, *,
                 brand_bundle: str | None = None, game_bundle: str | None = None, material_renderer: str | None = None,
-                material_slot: int | None = None, mounts: list[str] | None = None) -> dict:
+                material_slot: int | None = None, mounts: list[str] | None = None,
+                texture: str | None = None, texture_property: str | None = None) -> dict:
     """Bind an existing item configuration without rewriting a published identity."""
     scoped_name(owner, local)
     relative = relative_bundle_path(bundle_file)
@@ -113,9 +114,14 @@ def gear_assets(owner: str, local: str, bundle: Path, bundle_file: str, kind: st
         if not prefix or not re.fullmatch(prefix + "_[a-z0-9_]+", brand_bundle):
             raise ValueError(f"Invalid brand bundle {brand_bundle} for {kind}")
         bindings["brandBundle"] = brand_bundle
+    if texture is not None or texture_property is not None:
+        if (not texture or not texture_property or not material_renderer or texture_property != texture_property.strip()
+                or any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in texture_property)):
+            raise ValueError("A skin requires --texture, --texture-property and --material-renderer")
+        bindings["textureProperty"] = texture_property
     if material_renderer is not None:
-        if not material:
-            raise ValueError("--material-renderer requires --material")
+        if not material and not texture:
+            raise ValueError("--material-renderer requires --material or --texture")
         bindings["materialRenderer"] = transform_path(material_renderer)
     if material_slot is not None:
         if material_renderer is None or not 0 <= material_slot <= 2147483647:
@@ -124,7 +130,7 @@ def gear_assets(owner: str, local: str, bundle: Path, bundle_file: str, kind: st
     parts = {}
     for mount in mounts or []:
         part, sep, path = mount.partition("=")
-        if kind not in ("rod", "reel") or not sep or not part.startswith(owner + ".") or part == item_id or (
+        if kind not in ("rod", "reel", "boat") or not sep or not part.startswith(owner + ".") or part == item_id or (
                 not part[len(owner)+1:].strip() or part in parts or path in parts.values()):
             raise ValueError(f"Invalid or duplicate mount {mount}, expected a local part item ID and unique socket")
         parts[part] = transform_path(path)
@@ -138,7 +144,7 @@ def gear_assets(owner: str, local: str, bundle: Path, bundle_file: str, kind: st
     gear_id = f"{owner}.gear.{local}"
     entries = []
     for role, path, types in (("model", model, ("GameObject",)), ("icon", icon, ("Sprite", "Texture2D")),
-                              ("material", material, ("Material",))):
+                              ("material", material, ("Material",)), ("texture", texture, ("Texture2D",))):
         if path is None:
             continue
         if path not in container:
@@ -596,6 +602,8 @@ def main() -> int:
     gear.add_argument("--model", required=True)
     gear.add_argument("--icon")
     gear.add_argument("--material")
+    gear.add_argument("--texture", help="Texture2D container path for a private material copy")
+    gear.add_argument("--texture-property", help="exact shader texture property, for example _MainTex")
     gear.add_argument("--game-bundle", choices=["baits", "lures"], help="require a verified original archive")
     gear.add_argument("--brand-bundle", help="exact branded request bundle in addition to the base request")
     gear.add_argument("--material-renderer", help="renderer transform path relative to the model, or . for root")
@@ -616,7 +624,7 @@ def main() -> int:
     manifest_parser.add_argument("--content-id", required=True)
     manifest_parser.add_argument("--bundle-file", required=True)
     manifest_parser.add_argument("--asset-kind", default="AssetBundle",
-                                 choices=["AssetBundle", "Generic", "ItemModel", "ItemIcon", "ItemMaterial", "FishModel", "MapThumbnail"])
+                                 choices=["AssetBundle", "Generic", "ItemModel", "ItemIcon", "ItemMaterial", "ItemTexture", "FishModel", "MapThumbnail"])
     manifest_parser.add_argument("--asset-path", help="exact container path (defaults to the first entry)")
     manifest_parser.add_argument("--dependency", action="append", help="required OFCM asset ID, repeat as needed")
     manifest_parser.add_argument("--allow-monobehaviour", action="store_true")
@@ -634,7 +642,8 @@ def main() -> int:
             result = gear_assets(args.mod_id, args.local, args.bundle, args.bundle_file, args.kind, item,
                                  args.model, args.icon, args.material, brand_bundle=args.brand_bundle,
                                  material_renderer=args.material_renderer, material_slot=args.material_slot,
-                                 mounts=args.mount, game_bundle=args.game_bundle)
+                                 mounts=args.mount, game_bundle=args.game_bundle,
+                                 texture=args.texture, texture_property=args.texture_property)
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0
         if args.command == "fish":

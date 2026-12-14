@@ -97,6 +97,31 @@ class NameTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     ofcm_bundle.gear_assets(*args, **kwargs)
 
+    def test_boat_models_support_private_skin_textures_and_engine_mounts(self):
+        def pointer(name):
+            return SimpleNamespace(deref=lambda: SimpleNamespace(type=SimpleNamespace(name=name),
+                                   assets_file=SimpleNamespace(unity_version="2022.3.62f3")))
+        assets = {"boat.prefab": pointer("GameObject"), "skin.png": pointer("Texture2D"), "sprite": pointer("Sprite")}
+        item = {"id": "example.alpha.hull", "systemId": "@starter", "categoryId": 3}
+        args = ("example.alpha", "starter", Path("test"), "models", "boat", item, "boat.prefab")
+        with patch.object(ofcm_bundle, "asset_index", return_value=(assets, {})):
+            skin = dict(texture="skin.png", texture_property="_BaseMap", material_renderer="Hull")
+            model, texture, gear = ofcm_bundle.gear_assets(*args, **skin, mounts=["example.alpha.motor=Stem"])["content"]
+            self.assertEqual("ItemTexture", texture["assetKind"])
+            self.assertEqual(texture["id"], gear["properties"]["textureAssetId"])
+            self.assertEqual("_BaseMap", gear["properties"]["textureProperty"])
+            self.assertEqual([model["id"], texture["id"]], gear["item"]["assetIds"])
+            self.assertEqual("Stem", gear["properties"]["mount.example.alpha.motor"])
+            engine = (*args[:4], "boatEngine", *args[5:])
+            self.assertEqual("boatEngine", ofcm_bundle.gear_assets(*engine)["content"][-1]["gearKind"])
+            for invalid in (dict(texture="skin.png"), dict(texture_property="_BaseMap"),
+                            {**skin, "texture": "sprite"}, {**skin, "texture_property": " "},
+                            {**skin, "material_renderer": "../Body"}):
+                with self.assertRaises(ValueError):
+                    ofcm_bundle.gear_assets(*args, **invalid)
+            with self.assertRaises(ValueError):
+                ofcm_bundle.gear_assets(*engine, mounts=["example.alpha.part=Stem"])
+
     def test_object_allocation(self):
         a = ofcm_bundle.allocation("example.alpha", "model")
         b = ofcm_bundle.allocation("example.beta", "model")
