@@ -3,6 +3,7 @@ using System.Reflection;
 using BepInEx.Logging;
 using Il2CppInterop.Runtime;
 using Il2CppInterop.Runtime.InteropTypes;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using Rf4.Ofcm.Api;
 using Rf4.Ofcm.Core;
 
@@ -354,7 +355,7 @@ internal sealed class BepInExContentRuntime : IDisposable
         if (template is not null && string.IsNullOrWhiteSpace(templateTypeName))
         {
             throw new InvalidOperationException(
-                $"Unable to read native IL2CPP type for item template: {item.TemplateSystemId}");
+                $"Unable to read native IL2CPP type for item template: {item.SystemId} <- {item.TemplateSystemId}");
         }
 
         var requestedTypeName = item.ConfigTypeName;
@@ -387,7 +388,7 @@ internal sealed class BepInExContentRuntime : IDisposable
                 StringComparison.Ordinal))
         {
             throw new InvalidOperationException(
-                $"Item template type mismatch: {item.TemplateSystemId} is {templateTypeName}, " +
+                $"Item template type mismatch: {item.SystemId} <- {item.TemplateSystemId} is {templateTypeName}, " +
                 $"but configType is {requestedTypeName}.");
         }
 
@@ -398,7 +399,19 @@ internal sealed class BepInExContentRuntime : IDisposable
                      throw new InvalidOperationException($"Unable to instantiate item config type: {requestedType.FullName}");
         if (template is not null && !ReferenceEquals(template, config))
         {
-            var copied = CopyConfigMembers(template, config);
+            int copied;
+            try
+            {
+                copied = ItemTemplateCopier.Copy(
+                    template, config, value => ReadTemplateValue(value, requestedType.Assembly));
+            }
+            catch (Exception exception)
+            {
+                throw new InvalidOperationException(
+                    $"Cannot copy item {item.SystemId} from template {item.TemplateSystemId} " +
+                    $"as {requestedTypeName}: {exception.Message}", exception);
+            }
+
             _log.LogInfo(
                 $"OFCM item template cloned: {item.SystemId} <- {item.TemplateSystemId}, " +
                 $"target={GetNativeClassName(config)}, members={copied}.");
@@ -670,38 +683,37 @@ internal sealed class BepInExContentRuntime : IDisposable
         }
     }
 
-    private static int CopyConfigMembers(object source, object target)
+    private static ItemTemplateCopier.View ReadTemplateValue(object value, Assembly configAssembly)
     {
-        var copied = 0;
-        for (var current = source.GetType(); current is not null; current = current.BaseType)
+        if (value is Il2CppArrayBase array)
         {
-            if (current.Namespace?.StartsWith("Il2CppInterop", StringComparison.Ordinal) == true ||
-                current.Namespace?.StartsWith("Il2CppSystem", StringComparison.Ordinal) == true)
-            {
-                break;
-            }
-
-            foreach (var property in current.GetProperties(
-                         BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly))
-            {
-                if (!property.CanRead || !property.CanWrite || property.GetIndexParameters().Length != 0)
-                {
-                    continue;
-                }
-
-                try
-                {
-                    SetMember(target, property.Name, property.GetValue(source));
-                    copied++;
-                }
-                catch
-                {
-                    // 可写性来自 wrapper 元数据，不代表运行时一定允许复制；保留默认值。
-                }
-            }
+            return new(array.Pointer, array, array.Length);
         }
 
-        return copied;
+        var wrapper = value.GetType();
+        if (value is not Il2CppObjectBase instance || wrapper.Assembly != configAssembly)
+        {
+            throw new InvalidOperationException($"Unsupported template reference: {wrapper}.");
+        }
+
+        // The catalog exposes a base wrapper. Project it to the native type before
+        // enumerating properties, including for nested parts such as reel spools.
+        var nativeName = GetNativeClassName(instance);
+        if (wrapper.Name == nativeName)
+        {
+            return new(instance.Pointer, instance);
+        }
+
+        var type = configAssembly.GetType(nativeName);
+        if (type is null || !wrapper.IsAssignableFrom(type))
+        {
+            throw new InvalidCastException($"Cannot read {wrapper} as '{nativeName}'.");
+        }
+
+        var projected = typeof(Il2CppObjectBase).GetMethod(nameof(Il2CppObjectBase.Cast), Type.EmptyTypes)!
+            .MakeGenericMethod(type).Invoke(instance, null)
+            ?? throw new InvalidCastException($"Cannot cast template reference to {type}.");
+        return new(instance.Pointer, projected);
     }
 
     private static object? GetCatalogItemConfig(object dictionary, string systemID)

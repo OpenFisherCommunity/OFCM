@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using Rf4.Ofcm.Api;
+using Rf4.Ofcm.BepInEx;
 using Rf4.Ofcm.Core;
 
 var tests = new (string Name, Action Run)[]
@@ -23,6 +24,7 @@ var tests = new (string Name, Action Run)[]
     ("failed content registration rolls back", FailedContentRegistrationRollsBack),
     ("asset override conflicts are rejected", AssetOverrideConflictsAreRejected),
     ("map identity conflicts are rejected", MapIdentityConflictsAreRejected),
+    ("items inherit concrete template properties without sharing mutable parts", ItemTemplateInheritance),
     ("item numeric IDs are allocated and persisted by OFCM", ItemNumericIdsAreAllocatedAndPersisted),
     ("independent Mods can share local names", IndependentContentNames),
     ("preflight blocks all conflicting owners before activation", ConflictingOwners),
@@ -319,6 +321,49 @@ static void MapIdentityConflictsAreRejected()
     }
 
     AssertTrue(threw);
+}
+
+static void ItemTemplateInheritance()
+{
+    // The catalog wrapper only exposes base properties. A native read resolves the actual item.
+    var wrapper = new TemplateItem();
+    var part = new TemplatePart { Size = 20 };
+    var template = new TemplateRod { Level = 3, Length = 180, Parts = new TemplateParts(2), Default = part };
+    template.Parts[0] = part;
+    ItemTemplateCopier.View Read(object value) => value switch
+    {
+        TemplateItem item when ReferenceEquals(item, wrapper) => new(1, template),
+        TemplateParts parts => new(2, parts, parts.Length),
+        TemplatePart p => new(3, p),
+        _ => throw new InvalidOperationException("Unexpected template reference.")
+    };
+
+    var first = new TemplateRod();
+    var second = new TemplateRod();
+    ItemTemplateCopier.Copy(wrapper, first, Read);
+    ItemTemplateCopier.Copy(wrapper, second, Read);
+    AssertEqual(3, first.Level);
+    AssertEqual(180, first.Length);
+    AssertEqual(20, first.Default.Size);
+    AssertEqual(2, first.Parts.Length);
+    AssertTrue(first.Parts[1] is null);
+    AssertTrue(ReferenceEquals(first.Parts[0], first.Default));
+
+    first.Default.Size = 30;
+    first.Parts[0] = null;
+    AssertTrue(template.Parts[0] is { Size: 20 });
+    AssertTrue(second.Parts[0] is { Size: 20 });
+
+    try
+    {
+        ItemTemplateCopier.Copy(wrapper, new TemplateRod(), _ => new(1, wrapper));
+    }
+    catch (InvalidCastException)
+    {
+        return;
+    }
+
+    throw new InvalidOperationException("A base wrapper must not produce a partially initialized rod.");
 }
 
 static void ItemNumericIdsAreAllocatedAndPersisted()
@@ -2861,6 +2906,30 @@ static void AssertSequence<T>(IEnumerable<T> expected, IEnumerable<T> actual)
         throw new InvalidOperationException(
             $"Expected [{string.Join(", ", expectedArray)}], got [{string.Join(", ", actualArray)}].");
     }
+}
+
+internal class TemplateItem
+{
+    public int Level { get; set; }
+}
+
+internal sealed class TemplateRod : TemplateItem
+{
+    public int Length { get; set; }
+    public TemplatePart Default { get; set; } = null!;
+    public TemplateParts Parts { get; set; } = null!;
+}
+
+internal sealed class TemplatePart
+{
+    public int Size { get; set; }
+}
+
+internal sealed class TemplateParts(long length)
+{
+    private readonly TemplatePart?[] _items = new TemplatePart?[length];
+    public int Length => _items.Length;
+    public TemplatePart? this[int index] { get => _items[index]; set => _items[index] = value; }
 }
 
 internal sealed class LargeBlockStream(byte[] prefix, long length) : MemoryStream(prefix)
