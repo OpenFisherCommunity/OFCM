@@ -94,7 +94,7 @@ func LoadContent(manifest *Manifest) (PackageContent, error) {
 			}
 
 			if strings.EqualFold(header.Kind, "fish") || strings.EqualFold(header.Kind, "map") {
-				if err := normalizeFishKeys(manifest.ID, header.Kind, raw, &entry); err != nil {
+				if err := normalizeFishAndMapFields(manifest.ID, header.Kind, raw, &entry); err != nil {
 					return PackageContent{}, fmt.Errorf("content %s: %w", header.ID, err)
 				}
 			}
@@ -128,15 +128,36 @@ func LoadContent(manifest *Manifest) (PackageContent, error) {
 	return PackageContent{Definitions: normalizedDefinitions, Items: normalizedItems}, nil
 }
 
-// The typed client format puts fish fields at the top level. Preserve the
+// The typed client format puts map and fish fields at the top level. Preserve the
 // existing data object used by the store and fill in missing typed fields.
-func normalizeFishKeys(owner, kind string, raw json.RawMessage, entry *rawContentEntry) error {
+func normalizeFishAndMapFields(owner, kind string, raw json.RawMessage, entry *rawContentEntry) error {
 	var data, fields map[string]any
 	if err := json.Unmarshal(entry.Data, &data); err != nil {
 		return err
 	}
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return err
+	}
+	if strings.EqualFold(kind, "map") {
+		// A shared client/server declaration can put these fields at the top level.
+		for _, key := range []string{"mapKey", "sceneName", "sceneAssetPath", "serverLocationKey"} {
+			value, ok := fields[key]
+			if !ok || value == nil {
+				continue
+			}
+			text, ok := value.(string)
+			if !ok {
+				return fmt.Errorf("invalid map field %s", key)
+			}
+			text = strings.TrimSpace(text)
+			if text == "" {
+				continue
+			}
+			if existing := entry.Properties[key]; existing != "" && existing != text {
+				return fmt.Errorf("conflicting map field %s", key)
+			}
+			entry.Properties[key] = text
+		}
 	}
 	if strings.EqualFold(kind, "fish") {
 		for _, key := range []string{"fishKey", "scientificName", "mapKeys", "weight", "minWeightG", "maxWeightG",

@@ -24,7 +24,6 @@ internal sealed partial class BepInExAssetService : IAssetService
     private readonly Dictionary<string, GearModelRoute> _gearModels = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, UnityEngine.Object> _originalBundles = new(StringComparer.Ordinal);
     internal IEnumerable<string> GearComponents => _gearItems.Values.SelectMany(g => g.RequestComponents).Distinct();
-    private readonly Dictionary<string, MapContentDefinition> _mapsById = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, MapContentDefinition> _mapsByScene = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _loading = new(StringComparer.Ordinal);
     private readonly Dictionary<string, object> _singleAssets = new(StringComparer.Ordinal);
@@ -32,7 +31,6 @@ internal sealed partial class BepInExAssetService : IAssetService
     private readonly HashSet<string> _fishModels = new(StringComparer.Ordinal);
     private readonly HashSet<(string Path, string Hash, string? Unity, string? Runtime)> _verifiedBundles = new();
     private readonly Dictionary<string, object> _fishFamilies = new(StringComparer.Ordinal);
-    private readonly HashSet<string> _injectedMapScenes = new(StringComparer.OrdinalIgnoreCase);
     private OfcmHost? _host;
     private OfcmAssetDownloader? _downloader;
     private string? _runtimeUnityVersion;
@@ -56,7 +54,6 @@ internal sealed partial class BepInExAssetService : IAssetService
         _originalBundles.Clear();
         ClearGearVisuals();
         _singleAssets.Clear();
-        _mapsById.Clear();
         _mapsByScene.Clear();
         _loadedBundles.Clear();
         _loadedBundlesByHash.Clear();
@@ -64,7 +61,7 @@ internal sealed partial class BepInExAssetService : IAssetService
         _fishFamilies.Clear();
         _verifiedBundles.Clear();
         _assetCache.Clear();
-        _injectedMapScenes.Clear();
+        _nextMapCatalogRetryUtc = DateTime.MinValue;
         foreach (var asset in host.Content.Assets)
         {
             _specs[asset.Id] = new BundleSpec(
@@ -105,37 +102,12 @@ internal sealed partial class BepInExAssetService : IAssetService
                 map.BundleMetadata);
         }
         foreach (var map in host.Content.Maps)
-        {
-            AddMapAlias(_mapsById, map.Id, map);
-            AddMapAlias(_mapsByScene, map.SceneName, map);
-            AddMapAlias(_mapsByScene, map.MapKey, map);
-            if (!string.IsNullOrWhiteSpace(map.SceneAssetPath))
-            {
-                AddMapAlias(_mapsByScene, map.SceneAssetPath!, map);
-            }
-        }
+            foreach (var alias in MapRoutes.Aliases(map))
+                _mapsByScene.Add(alias, map);
     }
 
-    public bool TryGetMap(string sceneName, out MapContentDefinition map)
-    {
-        if (!string.IsNullOrWhiteSpace(sceneName) &&
-            _mapsByScene.TryGetValue(sceneName, out var resolved) &&
-            resolved is not null)
-        {
-            map = resolved;
-            return true;
-        }
-        if (!string.IsNullOrWhiteSpace(sceneName) &&
-            _mapsById.TryGetValue(sceneName, out resolved) &&
-            resolved is not null)
-        {
-            map = resolved;
-            return true;
-        }
-
-        map = null!;
-        return false;
-    }
+    public bool TryGetMap(string sceneName, out MapContentDefinition map) =>
+        _mapsByScene.TryGetValue(MapRoutes.Normalize(sceneName), out map!);
 
     public bool TryPrepareMapScene(string sceneName)
     {
@@ -150,7 +122,7 @@ internal sealed partial class BepInExAssetService : IAssetService
             return true;
         }
 
-        return TryGetBundle(map.Id, out _);
+        return TryResolveMapScene(map, out _);
     }
 
     public string? GetMapOceanRenderer(string sceneName)
@@ -267,100 +239,55 @@ internal sealed partial class BepInExAssetService : IAssetService
         {
             return false;
         }
+        if (!TryResolveMapScene(map, out var path)) return false;
+        try
+        {
+            var loadAsync = FindType("UnityEngine.SceneManagement.SceneManager")?.GetMethod(
+                "LoadSceneAsync", BindingFlags.Public | BindingFlags.Static, binder: null,
+                types: new[] { typeof(string) }, modifiers: null);
+            if (loadAsync?.Invoke(null, new object[] { path }) != null)
+            {
+                _log.LogInfo($"Loading OFCM scene from bundle: {map.Id} -> {path}");
+                return true;
+            }
+            _log.LogWarning($"OFCM scene async load unavailable: {map.Id} -> {path}");
+        }
+        catch (Exception exception)
+        {
+            _log.LogWarning($"OFCM scene load failed: {map.Id} -> {path}: {exception.GetBaseException().Message}");
+        }
+        return false;
+    }
+
+    private bool TryResolveMapScene(MapContentDefinition map, out string path)
+    {
+        path = string.Empty;
         if (!TryGetBundle(map.Id, out var bundle) || bundle is null)
         {
             _log.LogWarning($"OFCM map bundle unavailable: {map.Id} -> {map.AssetBundleFile}");
             return false;
         }
-
-        var streamedScenePaths = ReadScenePaths(bundle);
-        _log.LogInfo(
-            $"OFCM scene paths for {map.Id}: " +
-            (streamedScenePaths.Count == 0 ? "<empty>" : string.Join(", ", streamedScenePaths)));
-
-        var sceneManager = FindType("UnityEngine.SceneManagement.SceneManager");
-        if (sceneManager is null)
+        try
         {
+            path = MapRoutes.SelectScenePath(map, ReadScenePaths(bundle));
+            return true;
+        }
+        catch (Exception exception)
+        {
+            _log.LogWarning($"OFCM map scene unavailable: {map.Id}: {exception.GetBaseException().Message}");
             return false;
         }
-
-        // Unity usually registers streamed-bundle scenes by their short scene
-        // name. The full asset path is a useful fallback, but trying it first
-        // causes SceneManager to log a build-settings error even when the
-        // bundle is valid.
-        var candidates = streamedScenePaths
-            .Concat(new[] { map.SceneAssetPath, map.SceneName })
-            .Where(value => !string.IsNullOrWhiteSpace(value))
-            .Cast<string>()
-            .Distinct(StringComparer.Ordinal)
-            .ToList();
-        foreach (var candidate in candidates)
-        {
-            try
-            {
-                var loadAsync = sceneManager.GetMethod(
-                    "LoadSceneAsync",
-                    BindingFlags.Public | BindingFlags.Static,
-                    binder: null,
-                    types: new[] { typeof(string) },
-                    modifiers: null);
-                if (loadAsync is not null)
-                {
-                    var operation = loadAsync.Invoke(null, new object[] { candidate });
-                    if (operation is not null)
-                    {
-                        _log.LogInfo($"Loading OFCM scene from bundle: {map.Id} -> {candidate}");
-                        return true;
-                    }
-                    _log.LogWarning($"OFCM scene async load returned null: {map.Id} -> {candidate}");
-                }
-            }
-            catch (Exception exception)
-            {
-                _log.LogWarning(
-                    $"OFCM scene candidate failed: {map.Id} -> {candidate}: " +
-                    exception.GetBaseException().Message);
-            }
-        }
-        return false;
     }
 
     private static IReadOnlyList<string> ReadScenePaths(object bundle)
     {
-        try
-        {
-            var method = bundle.GetType().GetMethod(
-                "GetAllScenePaths",
-                BindingFlags.Public | BindingFlags.Instance,
-                binder: null,
-                types: Type.EmptyTypes,
-                modifiers: null);
-            var value = method?.Invoke(bundle, null);
-            if (value is null)
-            {
-                return Array.Empty<string>();
-            }
-            if (value is string text)
-            {
-                return new[] { text };
-            }
-            if (value is System.Collections.IEnumerable enumerable)
-            {
-                return enumerable.Cast<object?>()
-                    .Select(item => item?.ToString())
-                    .Where(item => !string.IsNullOrWhiteSpace(item))
-                    .Cast<string>()
-                    .Distinct(StringComparer.Ordinal)
-                    .ToList();
-            }
-            return new[] { value.ToString() ?? string.Empty }
-                .Where(item => !string.IsNullOrWhiteSpace(item))
-                .ToArray();
-        }
-        catch
-        {
-            return Array.Empty<string>();
-        }
+        var method = bundle.GetType().GetMethod("GetAllScenePaths", BindingFlags.Public | BindingFlags.Instance,
+            binder: null, types: Type.EmptyTypes, modifiers: null)
+            ?? throw new MissingMethodException(bundle.GetType().FullName, "GetAllScenePaths");
+        var value = method.Invoke(bundle, null);
+        if (value is string text) return new[] { text };
+        var values = value is IEnumerable enumerable ? enumerable.Cast<object?>() : EnumerateArrayValues(value);
+        return values.Select(item => item?.ToString()).OfType<string>().ToArray();
     }
 
     public bool TryInjectFishCatalog()
@@ -467,7 +394,6 @@ internal sealed partial class BepInExAssetService : IAssetService
             .Where(scene => !string.IsNullOrWhiteSpace(scene))
             .Cast<string>()
             .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Where(scene => _injectedMapScenes.Add(scene))
             .ToList();
         if (scenes.Count == 0)
         {
@@ -476,6 +402,7 @@ internal sealed partial class BepInExAssetService : IAssetService
         }
 
         var injected = 0;
+        var changed = 0;
         foreach (var memberName in new[] { "difbojhlonk", "lnoceaahppi", "oekoihiijjj" })
         {
             var member = FindStaticMember(type, memberName);
@@ -519,18 +446,18 @@ internal sealed partial class BepInExAssetService : IAssetService
             if (TrySetArrayMember(member, null!, current, additions, elementType!))
             {
                 injected++;
+                changed++;
             }
         }
 
         if (injected == 0)
         {
-            _injectedMapScenes.Clear();
             _nextMapCatalogRetryUtc = DateTime.UtcNow.AddSeconds(2);
             return false;
         }
 
         _nextMapCatalogRetryUtc = DateTime.UtcNow.AddSeconds(10);
-        _log.LogInfo($"OFCM map catalog injected: {scenes.Count} scene(s) into {injected} list(s).");
+        if (changed > 0) _log.LogInfo($"OFCM map catalog updated: {scenes.Count} scene(s) across {changed} list(s).");
         return true;
     }
 
@@ -718,17 +645,6 @@ internal sealed partial class BepInExAssetService : IAssetService
             modifiers: null);
         if (setter is null) throw new MissingMethodException(array.GetType().FullName, "set_Item");
         setter.Invoke(array, new[] { index, value });
-    }
-
-    private static void AddMapAlias(
-        IDictionary<string, MapContentDefinition> aliases,
-        string? alias,
-        MapContentDefinition map)
-    {
-        if (!string.IsNullOrWhiteSpace(alias))
-        {
-            aliases.TryAdd(alias.Trim(), map);
-        }
     }
 
     private static MemberInfo? FindInstanceMember(Type type, string name)

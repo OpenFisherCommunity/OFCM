@@ -311,11 +311,7 @@ internal sealed class BepInExRpcEventBridge : IDisposable
     }
 
     private MapContentDefinition? FindMap(string mapIdOrKey) =>
-        _host.Content.Maps.FirstOrDefault(map =>
-            string.Equals(map.Id, mapIdOrKey, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(map.MapKey, mapIdOrKey, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(map.SceneName, mapIdOrKey, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(map.ServerLocationKey, mapIdOrKey, StringComparison.OrdinalIgnoreCase));
+        MapRoutes.Find(_host.Content.Maps, mapIdOrKey);
 
     private static double ReadDuration(string payloadJson, double fallback)
     {

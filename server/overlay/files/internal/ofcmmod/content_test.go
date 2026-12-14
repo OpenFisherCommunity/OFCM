@@ -86,7 +86,8 @@ func TestStandaloneFishAndScopedRoster(t *testing.T) {
 	writePackageFile(t, dir, "mod.json", `{"id":"example.alpha","version":"1.0.0","server":{"contentFiles":["entries.json"]}}`)
 	writePackageFile(t, dir, "entries.json", `{"content":[
         {"id":"example.alpha.fish","kind":"fish","fishKey":"@silver","mapKeys":["lake"],"minWeightG":125,"modelAssetIds":["example.alpha.family"],"data":{"weight":4}},
-        {"id":"example.alpha.map","kind":"map","data":{"fishRoster":["@silver",{"fishKey":"@silver","weight":2},"legacy"]}}
+        {"id":"example.alpha.map","kind":"map","mapKey":"lake","sceneName":"north","sceneAssetPath":"Assets/North.unity",
+         "serverLocationKey":"level_north","data":{"fishRoster":["@silver",{"fishKey":"@silver","weight":2},"legacy"]}}
     ]}`)
 	manifest, err := Load(dir)
 	if err != nil {
@@ -110,6 +111,10 @@ func TestStandaloneFishAndScopedRoster(t *testing.T) {
 				t.Fatalf("bad fish: %v", data)
 			}
 		} else {
+			if d.Properties["mapKey"] != "lake" || d.Properties["sceneName"] != "north" ||
+				d.Properties["sceneAssetPath"] != "Assets/North.unity" || d.Properties["serverLocationKey"] != "level_north" {
+				t.Fatalf("missing typed map fields: %v", d.Properties)
+			}
 			roster := data["fishRoster"].([]any)
 			if roster[0] != key || roster[1].(map[string]any)["fishKey"] != key || roster[2] != "legacy" {
 				t.Fatalf("bad roster: %v", roster)

@@ -124,13 +124,8 @@ internal sealed class MapRuntimeService : IMapRuntimeService, IDisposable
     private void OnSceneChanged(SceneChangedEvent gameEvent)
     {
         var scene = gameEvent.Scene;
-        var matches = _content.Maps
-            .Where(map => SceneMatches(map, scene))
-            .ToList();
-        if (matches.Count == 0)
-        {
-            return;
-        }
+        var map = MapRoutes.ForScene(_content.Maps, scene);
+        if (map is null) return;
 
         Registration[] handlers;
         lock (_gate)
@@ -138,56 +133,27 @@ internal sealed class MapRuntimeService : IMapRuntimeService, IDisposable
             handlers = _registrations.ToArray();
         }
 
-        foreach (var map in matches)
+        var context = new MapSceneReadyContext(map, scene, map.PointsOfInterest);
+        foreach (var registration in handlers)
         {
-            var context = new MapSceneReadyContext(map, scene, map.PointsOfInterest);
-            foreach (var registration in handlers)
+            if (registration.Target != null && !MapRoutes.Matches(map, registration.Target))
             {
-                if (!TargetMatches(registration.Target, map))
-                {
-                    continue;
-                }
-                try
-                {
-                    registration.Handler(context);
-                }
-                catch (Exception exception)
-                {
-                    _logger.Error(
-                        $"[{registration.OwnerModId}] Map scene-ready handler failed for {map.Id}.",
-                        exception);
-                }
+                continue;
+            }
+            try
+            {
+                registration.Handler(context);
+            }
+            catch (Exception exception)
+            {
+                _logger.Error(
+                    $"[{registration.OwnerModId}] Map scene-ready handler failed for {map.Id}.",
+                    exception);
             }
         }
     }
 
-    private MapContentDefinition? FindMap(string mapIdOrKey)
-    {
-        if (string.IsNullOrWhiteSpace(mapIdOrKey))
-        {
-            return null;
-        }
-        return _content.Maps.FirstOrDefault(map => TargetMatches(mapIdOrKey, map));
-    }
-
-    private static bool TargetMatches(string? target, MapContentDefinition map)
-    {
-        if (string.IsNullOrWhiteSpace(target))
-        {
-            return true;
-        }
-        return string.Equals(target, map.Id, StringComparison.OrdinalIgnoreCase) ||
-               string.Equals(target, map.MapKey, StringComparison.OrdinalIgnoreCase) ||
-               string.Equals(target, map.SceneName, StringComparison.OrdinalIgnoreCase) ||
-               string.Equals(target, map.ServerLocationKey, StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static bool SceneMatches(MapContentDefinition map, SceneSnapshot scene) =>
-        string.Equals(map.SceneName, scene.Name, StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(map.MapKey, scene.Name, StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(map.Id, scene.Name, StringComparison.OrdinalIgnoreCase) ||
-        (!string.IsNullOrWhiteSpace(map.SceneAssetPath) &&
-         string.Equals(map.SceneAssetPath, scene.Path, StringComparison.OrdinalIgnoreCase));
+    private MapContentDefinition? FindMap(string mapIdOrKey) => MapRoutes.Find(_content.Maps, mapIdOrKey);
 
     private void Remove(Registration registration)
     {

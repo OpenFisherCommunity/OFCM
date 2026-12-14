@@ -207,15 +207,7 @@ func (r *Runtime) ExecuteServerRPC(ctx context.Context, request tunnel.RPCReques
 		if request.ModID != "" && !strings.EqualFold(strings.TrimSpace(request.ModID), content.ModID) {
 			return nil, fmt.Errorf("content_mod_mismatch")
 		}
-		var properties struct {
-			MapKey    string `json:"mapKey"`
-			SceneName string `json:"sceneName"`
-		}
-		_ = json.Unmarshal([]byte(content.PropertiesJSON), &properties)
-		levelKey := strings.TrimSpace(properties.MapKey)
-		if levelKey == "" {
-			levelKey = strings.TrimSpace(properties.SceneName)
-		}
+		levelKey := content.MapLocationKey()
 		result, err := r.server.TeleportOfcmPlayer(ctx, request.UserID, levelKey, value.Spot)
 		if err != nil {
 			return nil, err
@@ -254,7 +246,7 @@ func (r *Runtime) ExecuteServerRPC(ctx context.Context, request tunnel.RPCReques
 }
 
 type fishingSnapshot struct {
-	At   int64               `json:"at"`
+	At   int64                `json:"at"`
 	Rods []fishingRodSnapshot `json:"rods"`
 }
 

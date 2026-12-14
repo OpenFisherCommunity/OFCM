@@ -3,7 +3,7 @@ using Rf4.Ofcm.Core;
 
 internal sealed record ModValidation(int Manifests, int Disabled, IReadOnlyList<ModManifest> Ordered,
     IReadOnlyList<OfcmIssue> Issues, IReadOnlyList<PlannedItem> Items, IReadOnlyList<PlannedFish> Fish,
-    IReadOnlyList<PlannedBundle> Bundles, IReadOnlyList<GearModelRoute> GearModels)
+    IReadOnlyList<PlannedBundle> Bundles, IReadOnlyList<GearModelRoute> GearModels, IReadOnlyList<PlannedMap> Maps)
 {
     public static ModValidation Inspect(string modsDirectory, string gameVersion)
     {
@@ -13,7 +13,7 @@ internal sealed record ModValidation(int Manifests, int Disabled, IReadOnlyList<
         var resolution = ContentPreflight.Inspect(
             new DependencyResolver().Resolve(manifests, gameVersion, OfcmApi.ParsedVersion));
         return new(discovery.Manifests.Count, disabled.Count, resolution.Ordered,
-            discovery.Issues.Concat(resolution.Issues).ToList(), resolution.Items, resolution.Fish, resolution.Bundles, resolution.GearModels);
+            discovery.Issues.Concat(resolution.Issues).ToList(), resolution.Items, resolution.Fish, resolution.Bundles, resolution.GearModels, resolution.Maps);
     }
 
     public void Print(bool json = false)
@@ -37,6 +37,11 @@ internal sealed record ModValidation(int Manifests, int Disabled, IReadOnlyList<
                     .GroupBy(b => b.GameBundle!).OrderBy(g => g.Key, StringComparer.Ordinal)
                     .Select(g => new { name = g.Key, path = GameBaseline.BundlePath(g.Key),
                         mods = g.Select(b => b.ModId).Distinct().OrderBy(id => id, StringComparer.Ordinal) }),
+                maps = Maps.Select(row => new { modId = row.ModId, contentId = row.Map.Id,
+                    mapKey = row.Map.MapKey, sceneName = row.Map.SceneName, sceneAssetPath = row.Map.SceneAssetPath,
+                    assetBundleFile = row.Map.AssetBundleFile, serverLocationKey = row.Map.ServerLocationKey,
+                    thumbnailAssetId = row.Map.ThumbnailAssetId, dependencies = row.Map.Dependencies,
+                    pointsOfInterest = row.Map.PointsOfInterest.Count, fishRoster = row.Map.FishRoster.Count }),
                 gearModels = GearModels.Select(g => new { modId = g.ModId, gearId = g.GearId,
                     itemId = g.ItemId, systemId = g.SystemId, gearKind = g.GearKind, bundle = g.Bundle,
                     component = g.Component, brandBundle = g.BrandBundle, materialRenderer = g.MaterialRenderer,

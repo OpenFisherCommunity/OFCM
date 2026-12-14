@@ -35,6 +35,8 @@ OFCM 在真实游戏物品目录中按稳定顺序为所有已启用 Mod 分配�
 
 ## 地图和 POI
 
+示例中的 `sha256` 需要替换为实际场景包的 SHA-256，`unityVersion` 应与构建场景包的 Unity 版本一致。
+
 ```json
 {
   "content": [
@@ -48,6 +50,8 @@ OFCM 在真实游戏物品目录中按稳定顺序为所有已启用 Mod 分配�
       "sceneAssetPath": "Assets/OFCM/Lake.unity",
       "serverLocationKey": "community_example_lake",
       "properties": {
+        "sha256": "<bundle-sha256>",
+        "unityVersion": "2022.3.62f3",
         "oceanRenderer": "crest"
       },
       "data": {
@@ -77,6 +81,25 @@ OFCM 在真实游戏物品目录中按稳定顺序为所有已启用 Mod 分配�
 地图声明 `assetBundleFile` 后，场景白名单、场景列表和场景加载都会识别该地图。
 声明 `properties.oceanRenderer` 可选择 `crest`、`crest-old` 或 `none`，避免
 自定义地图套用错误的海洋渲染器。
+
+### 多张地图共存
+
+同一个 Bundle 可以包含多张地图。每张地图单独声明一个 `map`，复用同一个
+`assetBundleFile` 和资源摘要，分别填写各自的 `sceneAssetPath`。例如北岸和
+南岸可分别使用 `Assets/North/Lake.unity` 和 `Assets/South/Lake.unity`，并
+设置不同的 `sceneName`。客户端按 Unity 返回的完整路径选择场景。省略路径时，
+包内必须恰好有一个场景文件的短名与 `sceneName` 匹配。找不到场景、匹配不唯一
+或无法枚举场景时，加载会停止并记录地图 ID 和原因。
+
+地图 ID、`mapKey`、`sceneName`、`sceneAssetPath` 和 `serverLocationKey`
+都可以用来查找地图。比较时忽略大小写并统一斜杠。同一张地图可以重复使用
+自己的键。两张地图不能共用任何一个别名。场景就绪回调优先匹配完整路径。
+
+双端共用内容文件时，可以直接使用上例的顶层字段。服务端仍接受已有的
+`properties` 和 `data` 写法，同一字段的值必须一致。带 `spot` 的传送请求
+和地图鱼种名册依次使用 `serverLocationKey`、`mapKey`、`sceneName`。
+服务端仍需能识别目标地点并生成旅行数据。仅提供场景 Bundle 不会自动创建
+服务端地点、出生点或商店。
 
 `data.waterRects`（也接受 `waterBounds`）是服务端抛竿水体距离判定的地图级
 数据，矩形字段为世界坐标 `x`、`z` 和尺寸 `sx`、`sz`。该数据按玩家绑定的
