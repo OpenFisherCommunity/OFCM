@@ -4,6 +4,7 @@ using Il2CppInterop.Runtime.InteropTypes;
 using BepInEx.Logging;
 using Rf4.Ofcm.Api;
 using Rf4.Ofcm.Core;
+using UnityEngine.SceneManagement;
 
 namespace Rf4.Ofcm.BepInEx;
 
@@ -25,6 +26,7 @@ internal sealed partial class BepInExAssetService : IAssetService
     private readonly Dictionary<string, UnityEngine.Object> _originalBundles = new(StringComparer.Ordinal);
     internal IEnumerable<string> GearComponents => _gearItems.Values.SelectMany(g => g.RequestComponents).Distinct();
     private readonly Dictionary<string, MapContentDefinition> _mapsByScene = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _scenePaths = new(StringComparer.Ordinal);
     private readonly HashSet<string> _loading = new(StringComparer.Ordinal);
     private readonly Dictionary<string, object> _singleAssets = new(StringComparer.Ordinal);
     private readonly Dictionary<string, IReadOnlyList<object>> _assetCache = new(StringComparer.Ordinal);
@@ -55,6 +57,7 @@ internal sealed partial class BepInExAssetService : IAssetService
         ClearGearVisuals();
         _singleAssets.Clear();
         _mapsByScene.Clear();
+        _scenePaths.Clear();
         _loadedBundles.Clear();
         _loadedBundlesByHash.Clear();
         _fishModels.Clear();
@@ -242,10 +245,7 @@ internal sealed partial class BepInExAssetService : IAssetService
         if (!TryResolveMapScene(map, out var path)) return false;
         try
         {
-            var loadAsync = FindType("UnityEngine.SceneManagement.SceneManager")?.GetMethod(
-                "LoadSceneAsync", BindingFlags.Public | BindingFlags.Static, binder: null,
-                types: new[] { typeof(string) }, modifiers: null);
-            if (loadAsync?.Invoke(null, new object[] { path }) != null)
+            if (SceneManager.LoadSceneAsync(path, LoadSceneMode.Single) != null)
             {
                 _log.LogInfo($"Loading OFCM scene from bundle: {map.Id} -> {path}");
                 return true;
@@ -259,8 +259,9 @@ internal sealed partial class BepInExAssetService : IAssetService
         return false;
     }
 
-    private bool TryResolveMapScene(MapContentDefinition map, out string path)
+    internal bool TryResolveMapScene(MapContentDefinition map, out string path)
     {
+        if (_scenePaths.TryGetValue(map.Id, out path!)) return true;
         path = string.Empty;
         if (!TryGetBundle(map.Id, out var bundle) || bundle is null)
         {
@@ -269,7 +270,8 @@ internal sealed partial class BepInExAssetService : IAssetService
         }
         try
         {
-            path = MapRoutes.SelectScenePath(map, ReadScenePaths(bundle));
+            path = MapRoutes.SelectScenePath(map, ReadScenePaths(map, bundle));
+            _scenePaths.Add(map.Id, path);
             return true;
         }
         catch (Exception exception)
@@ -279,11 +281,17 @@ internal sealed partial class BepInExAssetService : IAssetService
         }
     }
 
-    private static IReadOnlyList<string> ReadScenePaths(object bundle)
+    private IReadOnlyList<string> ReadScenePaths(MapContentDefinition map, object bundle)
     {
         var method = bundle.GetType().GetMethod("GetAllScenePaths", BindingFlags.Public | BindingFlags.Instance,
-            binder: null, types: Type.EmptyTypes, modifiers: null)
-            ?? throw new MissingMethodException(bundle.GetType().FullName, "GetAllScenePaths");
+            binder: null, types: Type.EmptyTypes, modifiers: null);
+        if (method == null)
+        {
+            // RF4 4.0.25034 strips GetAllScenePaths. Inspect the verified UnityFS index.
+            var file = ResolveModFile(map.Id, map.AssetBundleFile!) ??
+                throw new FileNotFoundException($"Missing scene bundle for '{map.Id}'.");
+            return MapRoutes.ReadStreamedScenePaths(file);
+        }
         var value = method.Invoke(bundle, null);
         if (value is string text) return new[] { text };
         var values = value is IEnumerable enumerable ? enumerable.Cast<object?>() : EnumerateArrayValues(value);

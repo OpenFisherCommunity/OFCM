@@ -173,13 +173,16 @@ internal sealed class BepInExRpcEventBridge : IDisposable
             _log.LogWarning($"OFCM map teleport ignored: map not registered on client: {mapId}");
             return;
         }
-        _contentRuntime.FinishMapRequest(map);
-        if (MapRoutes.UsesServerTravel(map) && !MapRoutes.MatchesTravelResult(map, value.PayloadJson, eventPayload: true))
+        var travel = MapRoutes.UsesServerTravel(map);
+        uint? spot = null;
+        if (travel && !MapRoutes.TryReadTravelResult(map, value.PayloadJson, eventPayload: true, out spot))
         {
             _log.LogWarning($"OFCM map event ignored: no matching server location for {map.Id}.");
             _contentRuntime.ShowTravelMessage($"Server did not confirm travel to {map.DisplayName}.");
             return;
         }
+        _contentRuntime.FinishMapRequest(map);
+        if (!travel || string.IsNullOrWhiteSpace(map.AssetBundleFile)) _contentRuntime.CancelArrival();
         if (string.IsNullOrWhiteSpace(map.AssetBundleFile))
         {
             // vanilla 场景（无 OFCM AssetBundle）：不在 build settings 里，
@@ -192,7 +195,8 @@ internal sealed class BepInExRpcEventBridge : IDisposable
             return;
         }
         var sceneName = string.IsNullOrWhiteSpace(map.SceneName) ? map.MapKey : map.SceneName;
-        if (string.IsNullOrWhiteSpace(sceneName) || !_contentRuntime.TryLoadScene(map))
+        if (string.IsNullOrWhiteSpace(sceneName) ||
+            !(travel ? _contentRuntime.BeginArrival(map, spot) : _contentRuntime.TryLoadScene(map)))
         {
             _contentRuntime.ShowTravelMessage($"Map scene unavailable: {map.DisplayName} ({sceneName}).");
             _log.LogWarning($"OFCM map teleport failed: scene unavailable for {map.Id} ({sceneName}).");

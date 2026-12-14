@@ -9,7 +9,7 @@ using Rf4.Ofcm.Core;
 
 namespace Rf4.Ofcm.BepInEx;
 
-internal sealed class BepInExContentRuntime : IDisposable
+internal sealed partial class BepInExContentRuntime : IDisposable
 {
     private const string ItemCatalogTypeName = "ggpihadkneh";
     private const string ItemCatalogDictionaryField = "eionfooedch";
@@ -228,7 +228,7 @@ internal sealed class BepInExContentRuntime : IDisposable
 
     private string RequestMap(MapContentDefinition map)
     {
-        if (_pendingMap != null) return "A map request is already in progress.";
+        if (_pendingMap != null || _arrival != null) return "A map request is already in progress.";
         if (!MapRoutes.UsesServerTravel(map))
             return TryLoadUnityScene(map) ? $"Loading map: {map.DisplayName} ({map.SceneName})"
                 : $"Failed to load map scene: {map.SceneName}";
@@ -249,6 +249,7 @@ internal sealed class BepInExContentRuntime : IDisposable
 
     internal void TickMapTravel()
     {
+        TickArrival();
         if (_pendingMap is not { } map) return;
         if (_travelRequest is { } request)
         {
@@ -279,6 +280,7 @@ internal sealed class BepInExContentRuntime : IDisposable
 
     public void Dispose()
     {
+        CancelArrival();
         // Unity asset bundles live for the process lifetime unless explicitly unloaded.
     }
 

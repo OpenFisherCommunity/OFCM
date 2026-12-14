@@ -16,7 +16,7 @@ internal sealed record UnityBundleIdentity(string? Name, string[] Cabs)
         return Read(input, path);
     }
 
-    internal static UnityBundleIdentity? Read(Stream input, string path)
+    internal static UnityBundleIdentity? Read(Stream input, string path, List<string>? scenePaths = null)
     {
         using var reader = new BinaryReader(input, Encoding.UTF8, leaveOpen: true);
         if (!reader.ReadBytes(8).AsSpan().SequenceEqual(Encoding.ASCII.GetBytes("UnityFS\0"))) return null;
@@ -59,7 +59,7 @@ internal sealed record UnityBundleIdentity(string? Name, string[] Cabs)
             var members = BigInt(directory);
             Require(members >= 0 && members <= 65536);
             var cabs = new List<string>();
-            var serialized = new List<(long Start, long Size)>();
+            var serialized = new List<(long Start, long Size, string Name)>();
             for (var i = 0; i < members; i++)
             {
                 var pos = BigLong(directory);
@@ -70,12 +70,23 @@ internal sealed record UnityBundleIdentity(string? Name, string[] Cabs)
                 if (name.EndsWith(".resS", StringComparison.OrdinalIgnoreCase) ||
                     name.EndsWith(".resource", StringComparison.OrdinalIgnoreCase)) continue;
                 if (name.StartsWith("CAB-", StringComparison.OrdinalIgnoreCase)) cabs.Add(name);
-                if ((attributes & 4) != 0 && size >= 48) serialized.Add((pos, size));
+                if ((attributes & 4) != 0 && size >= 48) serialized.Add((pos, size, name));
             }
             // A streamed scene can contain multiple serialized files. Never guess
             // the bundle name from one of several object tables.
             string? bundleName = null;
-            if (serialized.Count == 1)
+            if (scenePaths != null)
+            {
+                // A streamed bundle stores the class-142 index in a shared assets file,
+                // alongside much larger scene files. Never scan scene object data.
+                var indexes = serialized.Where(s => s.Name.EndsWith(".sharedAssets",
+                    StringComparison.OrdinalIgnoreCase)).ToArray();
+                if (indexes.Length == 0 && serialized.Count == 1) indexes = serialized.ToArray();
+                if (indexes.Length > 128) throw new InvalidDataException("Too many scene indexes.");
+                foreach (var index in indexes)
+                    ReadIndex(reader, blocks, index.Start, index.Size, scenePaths);
+            }
+            else if (serialized.Count == 1)
             {
                 try { bundleName = ReadIndex(reader, blocks, serialized[0].Start, serialized[0].Size); }
                 catch (NotSupportedException) { /* Keep directory identities for unsupported layouts. */ }
@@ -88,7 +99,7 @@ internal sealed record UnityBundleIdentity(string? Name, string[] Cabs)
         }
     }
 
-    private static string? ReadIndex(BinaryReader file, Block[] blocks, long start, long length)
+    private static string? ReadIndex(BinaryReader file, Block[] blocks, long start, long length, List<string>? scenePaths = null)
     {
         byte[] Slice(long position, int size)
         {
@@ -167,13 +178,25 @@ internal sealed record UnityBundleIdentity(string? Name, string[] Cabs)
             var fallback = AlignedString(index);
             Skip(index, Count(index) * 12L);
             var entries = Count(index);
+            var paths = scenePaths == null ? null : new List<string>();
             for (var j = 0; j < entries; j++)
             {
-                SkipAlignedString(index);
+                if (paths == null) SkipAlignedString(index);
+                else
+                {
+                    var key = AlignedString(index);
+                    if (key.EndsWith(".unity", StringComparison.OrdinalIgnoreCase)) paths.Add(key);
+                }
                 Skip(index, 20);
             }
             Skip(index, 24); // main asset and runtime compatibility
             var name = AlignedString(index);
+            if (paths != null)
+            {
+                var dependencies = Count(index);
+                for (var j = 0; j < dependencies; j++) SkipAlignedString(index);
+                if (index.ReadByte() == 1) scenePaths!.AddRange(paths); // m_IsStreamedSceneAssetBundle
+            }
             return string.IsNullOrEmpty(name) ? fallback : name;
         }
         return null;
