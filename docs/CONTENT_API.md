@@ -98,7 +98,8 @@ OFCM 在真实游戏物品目录中按稳定顺序为所有已启用 Mod 分配�
 双端共用内容文件时，可以直接使用上例的顶层字段。服务端仍接受已有的
 `properties` 和 `data` 写法，同一字段的值必须一致。带 `spot` 的传送请求
 和地图鱼种名册依次使用 `serverLocationKey`、`mapKey`、`sceneName`。
-服务端仍需能识别目标地点并生成旅行数据。仅提供场景 Bundle 不会自动创建
+服务端仍需能识别目标地点并生成旅行数据。带 `spot` 的传送如果指定了尚未登记的
+地点，会返回 `level_invalid` 并保留原位置。仅提供场景 Bundle 不会自动创建
 服务端地点、出生点或商店。
 
 `data.waterRects`（也接受 `waterBounds`）是服务端抛竿水体距离判定的地图级

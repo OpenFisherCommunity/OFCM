@@ -51,6 +51,14 @@ func TestTeleportOfcmPlayerMovesAuthoritatively(t *testing.T) {
 		t.Fatalf("传送不应扣款: silver=%d", silver)
 	}
 
+	if _, err := srv.TeleportOfcmPlayer(ctx, uid, "unknown_ofcm_destination", 2); err == nil {
+		t.Fatal("unknown destination should fail before travel")
+	}
+	if loc, err := db.GetPlayerLocation(ctx, uid); err != nil || loc == nil ||
+		loc.LevelKey != result.Level || loc.Spot != result.Spot || srv.currentLevel(uid) != result.Level {
+		t.Fatalf("rejected destination changed the player location: %+v err=%v", loc, err)
+	}
+
 	if _, err := srv.TeleportOfcmPlayer(ctx, uid, "", 3); err != nil {
 		t.Fatalf("同图换钓点失败: %v", err)
 	}
