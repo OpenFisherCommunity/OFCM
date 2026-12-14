@@ -82,7 +82,11 @@ public static class MapRoutes
                 (spot.ValueKind != JsonValueKind.Number || !spot.TryGetUInt32(out _))) ||
             travel.EnumerateObject().Any(p => p.Name is not ("templateLevelKey" or "defaultSpot")))
             throw new InvalidDataException($"Map '{map.Id}' requires valid location and scene keys, a distinct data.travel.templateLevelKey and an optional uint32 defaultSpot.");
-        return new Travel(MapSpawn.Parse(map, root));
+        var bindings = MapSpawn.Parse(map, root);
+        var defaultSpot = travel.TryGetProperty("defaultSpot", out var number) ? number.GetUInt32() : 0;
+        if (bindings.Count > 0 && !bindings.ContainsKey(defaultSpot))
+            throw new InvalidDataException($"Map '{map.Id}' data.spotSpawns is missing defaultSpot {defaultSpot}.");
+        return new Travel(bindings);
 
         static bool ValidKey(string key) => Regex.IsMatch(key, @"\A[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}\z");
     }

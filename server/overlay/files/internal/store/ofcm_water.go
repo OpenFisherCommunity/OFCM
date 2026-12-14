@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"math"
 	"strings"
 	"time"
@@ -29,41 +30,24 @@ func (d *DB) OfcmWaterRects(
 	}
 
 	var dataJSON, propertiesJSON string
-	err := d.SQL.QueryRowContext(ctx, `
-		WITH current AS (
-		  SELECT content_hash,mods_json FROM gw_ofcm_binding
-		   WHERE userid=? AND accepted=1 AND expires_at>=?
-		)
-		SELECT d.data_json,d.properties_json
-		  FROM ofcm_content_definition d
-		  LEFT JOIN current b ON 1=1
-		  LEFT JOIN ofcm_mod_install mi ON mi.mod_id=d.mod_id
-		 WHERE lower(d.kind)='map'
+	err := d.SQL.QueryRowContext(ctx, activeContentMods+`
+        SELECT d.data_json,d.properties_json
+        FROM ofcm_content_definition d
+        JOIN active_mods a ON a.mod_id=d.mod_id AND a.content_hash=d.content_hash
+        WHERE lower(d.kind)='map'
 		   AND (
 		     lower(COALESCE(json_extract(d.properties_json,'$.serverLocationKey'),''))=lower(?)
 		     OR lower(COALESCE(json_extract(d.properties_json,'$.mapKey'),''))=lower(?)
 		     OR lower(COALESCE(json_extract(d.properties_json,'$.sceneName'),''))=lower(?)
 		     OR lower(COALESCE(json_extract(d.data_json,'$.serverLocationKey'),''))=lower(?)
 		     OR lower(COALESCE(json_extract(d.data_json,'$.mapKey'),''))=lower(?)
+		     OR lower(COALESCE(json_extract(d.data_json,'$.sceneName'),''))=lower(?)
 		     OR lower(d.content_id)=lower(?)
 		   )
-		   AND (
-		     COALESCE(mi.enabled,1)=1
-		     AND lower(COALESCE(json_extract(mi.manifest_json,'$.scope'),'player'))='global'
-		     OR (COALESCE(mi.enabled,1)=1 AND EXISTS (
-		       SELECT 1 FROM json_each(COALESCE(b.mods_json,'[]')) j
-		        WHERE lower(COALESCE(json_extract(j.value,'$.id'),''))=lower(d.mod_id)
-		     ))
-		   )
-		 ORDER BY CASE
-		            WHEN d.content_hash=COALESCE(NULLIF(mi.contract_hash,''),NULLIF(mi.server_hash,''),'#') THEN 0
-		            WHEN d.content_hash=COALESCE(b.content_hash,'') THEN 1
-		            ELSE 2
-		          END,
-		          d.updated_at DESC
+        ORDER BY d.mod_id,d.content_id
 		 LIMIT 1`,
 		userID, float64(time.Now().Unix()),
-		mapKey, mapKey, mapKey, mapKey, mapKey, mapKey).
+		mapKey, mapKey, mapKey, mapKey, mapKey, mapKey, mapKey).
 		Scan(&dataJSON, &propertiesJSON)
 	if err == sql.ErrNoRows {
 		return nil, false, nil
@@ -76,6 +60,10 @@ func (d *DB) OfcmWaterRects(
 	}
 
 	data := parseOfcmJSONObject(dataJSON)
+	properties := parseOfcmJSONObject(propertiesJSON)
+	if canonical := mapLocationKey(data, properties); canonical != "" {
+		mapKey = canonical
+	}
 	rects := parseOfcmWaterRects(data["waterRects"], mapKey)
 	if len(rects) == 0 {
 		rects = parseOfcmWaterRects(data["waterBounds"], mapKey)
@@ -85,7 +73,6 @@ func (d *DB) OfcmWaterRects(
 	}
 
 	// Older content files may put the rectangles on the map properties object.
-	properties := parseOfcmJSONObject(propertiesJSON)
 	rects = parseOfcmWaterRects(properties["waterRects"], mapKey)
 	if len(rects) == 0 {
 		rects = parseOfcmWaterRects(properties["waterBounds"], mapKey)
@@ -115,6 +102,12 @@ func parseOfcmWaterRects(value any, mapKey string) []OfcmWaterRect {
 	for _, raw := range values {
 		entry, ok := raw.(map[string]any)
 		if !ok {
+			continue
+		}
+		if _, ok := entry["x"].(float64); !ok {
+			continue
+		}
+		if _, ok := entry["z"].(float64); !ok {
 			continue
 		}
 		rect := OfcmWaterRect{
@@ -147,4 +140,38 @@ func ofcmFloat(value any) float64 {
 		return float64(typed)
 	}
 	return 0
+}
+
+// ValidateOfcmWater rejects partial footprints at install time. A typo must
+// not silently move a rectangle to the coordinate origin.
+func ValidateOfcmWater(raw, key string) error {
+	data := parseOfcmJSONObject(raw)
+	for _, name := range []string{"waterRects", "waterBounds"} {
+		value, exists := data[name]
+		if !exists {
+			continue
+		}
+		if scoped, ok := value.(map[string]any); ok {
+			matches := 0
+			for name, rows := range scoped {
+				if strings.EqualFold(name, key) {
+					matches++
+					value = rows
+				}
+			}
+			if matches != 1 {
+				return fmt.Errorf("%s needs one entry for %q", name, key)
+			}
+		}
+		rows, ok := value.([]any)
+		if !ok {
+			return fmt.Errorf("%s must be an array", name)
+		}
+		for i, row := range rows {
+			if len(parseOfcmWaterRects([]any{row}, key)) != 1 {
+				return fmt.Errorf("%s[%d] requires finite x,z and positive sx,sz", name, i)
+			}
+		}
+	}
+	return nil
 }

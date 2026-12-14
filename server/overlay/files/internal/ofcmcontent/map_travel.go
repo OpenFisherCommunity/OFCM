@@ -28,6 +28,9 @@ func ParseMapTravel(props map[string]string, data json.RawMessage) (*MapTravel, 
 	}
 	raw, ok := fields["travel"]
 	if !ok {
+		if _, bound := fields["spotSpawns"]; bound {
+			return nil, fmt.Errorf("spotSpawns requires travel")
+		}
 		return nil, nil
 	}
 	var dest MapTravel
@@ -53,6 +56,37 @@ func ParseMapTravel(props map[string]string, data json.RawMessage) (*MapTravel, 
 	if !travelKey.MatchString(dest.LevelKey) || !travelKey.MatchString(dest.SceneName) ||
 		!travelKey.MatchString(dest.TemplateLevelKey) || strings.EqualFold(dest.LevelKey, dest.TemplateLevelKey) {
 		return nil, fmt.Errorf("map travel requires a separate location key, sceneName and templateLevelKey")
+	}
+	if bindings, ok := fields["spotSpawns"]; ok {
+		var rows []struct {
+			Spot *uint32 `json:"spot"`
+			ID   string  `json:"poiId"`
+		}
+		var points []struct {
+			ID   string `json:"id"`
+			Kind string `json:"kind"`
+		}
+		dec := json.NewDecoder(bytes.NewReader(bindings))
+		dec.DisallowUnknownFields()
+		if dec.Decode(&rows) != nil || rows == nil || len(rows) > 0 && json.Unmarshal(fields["pointsOfInterest"], &points) != nil {
+			return nil, fmt.Errorf("invalid spotSpawns or missing pointsOfInterest")
+		}
+		seen := map[uint32]bool{}
+		for _, row := range rows {
+			matches := 0
+			for _, poi := range points {
+				if strings.EqualFold(poi.ID, row.ID) && poi.Kind == "spawn" {
+					matches++
+				}
+			}
+			if row.Spot == nil || seen[*row.Spot] || strings.TrimSpace(row.ID) == "" || matches != 1 {
+				return nil, fmt.Errorf("invalid or duplicate spotSpawns entry for %q", row.ID)
+			}
+			seen[*row.Spot] = true
+		}
+		if len(rows) > 0 && !seen[dest.DefaultSpot] {
+			return nil, fmt.Errorf("spotSpawns missing defaultSpot %d", dest.DefaultSpot)
+		}
 	}
 	return &dest, nil
 }

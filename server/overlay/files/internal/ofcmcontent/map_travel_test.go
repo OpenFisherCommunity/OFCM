@@ -20,3 +20,22 @@ func TestTravelDeclaration(t *testing.T) {
 		}
 	}
 }
+
+func TestTravelSpotBindings(t *testing.T) {
+	props := map[string]string{"mapKey": "lake", "sceneName": "scene"}
+	for _, tc := range []struct {
+		rows  string
+		valid bool
+	}{
+		{`[{"spot":0,"poiId":"start"}]`, true},
+		{`[{"spot":1,"poiId":"start"}]`, false},
+		{`[{"spot":0,"poiId":"absent"}]`, false},
+		{`[{"spot":0,"poiId":"start"},{"spot":0,"poiId":"start"}]`, false},
+		{`[{"poiId":"start"}]`, false},
+	} {
+		_, err := ParseMapTravel(props, json.RawMessage(`{"travel":{"templateLevelKey":"base"},"pointsOfInterest":[{"id":"start","kind":"spawn"}],"spotSpawns":`+tc.rows+`}`))
+		if (err == nil) != tc.valid {
+			t.Fatalf("%s: %v", tc.rows, err)
+		}
+	}
+}

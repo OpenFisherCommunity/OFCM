@@ -31,6 +31,7 @@ var tests = new (string Name, Action Run)[]
     ("map travel requires a matching server destination", MapTravelConfirmation),
     ("map spots bind explicit POIs and confirmed numbers", MapSpotBindings),
     ("map objects resolve unique anchors and scoped prefabs", SceneObjectBindings),
+    ("map environment validates scoped water and render overrides", MapEnvironmentSettings),
     ("map places select exact spots and page server shops", MapPlacesAndShops),
     ("map previews and minimaps use scoped texture assets", IndependentMapViews),
     ("map arrivals load once and cancel stale placement", MapArrivalSteps),
@@ -436,6 +437,36 @@ static MapContentDefinition ArrivalMap(string? data = null) =>
            {"id":"pier","kind":"spawn","position":[1,2,3],"rotation":[0,1,0,1]}]}
         """);
 
+static void MapEnvironmentSettings()
+{
+    var map = ArrivalMap("""
+        {"travel":{"templateLevelKey":"level_001_lake"},
+         "waterRects":{"LAKE":[{"x":0,"z":-1,"sx":8,"sz":0.5}]},
+         "environment":{"fog":false,"fogDensity":0.03,"ambientIntensity":1.25,"reflectionIntensity":0}}
+        """);
+    var env = MapEnvironment.ForMap(map);
+    AssertEqual("level_001_lake", env.WeatherTemplate);
+    AssertEqual(1, env.WaterRects);
+    AssertTrue(env.HasOverrides && env.Fog == false && env.AmbientIntensity == 1.25f && env.ReflectionIntensity == 0);
+    AssertTrue(!MapEnvironment.ForMap(ArrivalMap()).HasOverrides);
+    AssertEqual(1, MapEnvironment.ForMap(ArrivalMap("""
+        {"waterBounds":[{"x":1,"z":2,"sx":3,"sz":4}]}
+        """)).WaterRects);
+    foreach (var invalid in new[] {
+        """{"waterRects":{"other":[]}}""", """{"waterBounds":[{"z":1,"sx":1,"sz":1}]}""",
+        """{"waterRects":[{"x":1,"z":1,"sx":0,"sz":1}]}""", """{"environment":{"fog":"true"}}""",
+        """{"environment":{"fogDensity":1e90}}""", """{"environment":{"ambientIntensity":-1}}""",
+        """{"environment":{"reflectionIntensity":2}}""", """{"environment":{"fake":2}}""" })
+    {
+        try { MapEnvironment.ForMap(ArrivalMap(invalid)); }
+        catch (InvalidDataException e) when (e.Message.Contains("author.lake")) { continue; }
+        throw new Exception("Accepted invalid environment " + invalid);
+    }
+    try { MapEnvironment.ForMap(new MapContentDefinition("author.b", "b", "B", "b", dataJson: """{"environment":{"fog":true}}""")); }
+    catch (InvalidDataException) { return; }
+    throw new Exception("Allowed render overrides for a built-in scene.");
+}
+
 static void MapPlacesAndShops()
 {
     var map = ArrivalMap();
@@ -563,6 +594,7 @@ static void MapSpotBindings()
     var valid = map.DataJson;
     foreach (var invalid in new[]
     {
+        valid.Replace("\"defaultSpot\":0", "\"defaultSpot\":6"),
         valid.Replace("\"spot\":7", "\"spot\":0"), valid.Replace("\"spot\":7", "\"spot\":-1"),
         valid.Replace("\"poiId\":\"camp\"", "\"poiId\":\"missing\""),
         valid.Replace("\"id\":\"pier\"", "\"id\":\"CAMP\""),

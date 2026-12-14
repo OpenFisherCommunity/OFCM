@@ -155,6 +155,7 @@ internal sealed class ContentRegistry : IContentCatalog
         _ = MapSceneObject.ForMap(map);
         _ = MapViews.ForMap(map);
         _ = MapPlace.List(map);
+        _ = MapEnvironment.ForMap(map);
         if (string.IsNullOrWhiteSpace(map.MapKey) || string.IsNullOrWhiteSpace(map.SceneName))
         {
             throw new ArgumentException("Map key and scene name are required.", nameof(map));

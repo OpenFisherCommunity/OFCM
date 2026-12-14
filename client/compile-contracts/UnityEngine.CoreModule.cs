@@ -71,6 +71,14 @@ namespace UnityEngine
         public static Vector2 zero => throw null;
     }
 
+    public static class RenderSettings
+    {
+        public static bool fog { get; set; }
+        public static float fogDensity { get; set; }
+        public static float ambientIntensity { get; set; }
+        public static float reflectionIntensity { get; set; }
+    }
+
     public static class Resources
     {
         public static T GetBuiltinResource<T>(string name) where T : Object => throw null;
