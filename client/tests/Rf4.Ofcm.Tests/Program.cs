@@ -32,6 +32,9 @@ var tests = new (string Name, Action Run)[]
     ("map travel requires a matching server destination", MapTravelConfirmation),
     ("map spots bind explicit POIs and confirmed numbers", MapSpotBindings),
     ("map objects resolve unique anchors and scoped prefabs", SceneObjectBindings),
+    ("scene media binds typed assets to independent map components", SceneMediaBindings),
+    ("scene media restores only owned values across visits and unload", SceneMediaLifecycle),
+    ("scene media preflights same-name packages, migration and rollback", SceneMediaMigration),
     ("map environment validates scoped water and render overrides", MapEnvironmentSettings),
     ("map places select exact spots and page server shops", MapPlacesAndShops),
     ("map previews and minimaps use scoped texture assets", IndependentMapViews),
@@ -528,6 +531,153 @@ static void IndependentMapViews()
     try { registry.ValidateOwnerReferences("author", id => id != "lib.mask"); }
     catch (InvalidDataException e) when (e.Message.Contains("lib.mask")) { return; }
     throw new Exception("Unresolved mask accepted");
+}
+
+static void SceneMediaBindings()
+{
+    const string audio = """{"id":"theme","assetId":"lib.music","target":"audioSource","anchorPath":"Dock/Speaker","loop":true,"playOnEnter":true}""";
+    const string image = """{"id":"flag","assetId":"lib.badge","target":"image","anchorPath":"Dock/Canvas"}""";
+    const string raw = """{"id":"poster","assetId":"lib.poster","target":"rawImage","anchorPath":"Dock/Sign"}""";
+    static string Data(params string[] rows) => """{"sceneMedia":[""" + string.Join(",", rows) + "]}";
+    var map = ArrivalMap(Data(audio, image, raw));
+    var bindings = MapSceneMedia.ForMap(map);
+    AssertEqual(3, bindings.Count);
+    AssertTrue(bindings[0].Loop == true && bindings[0].PlayOnEnter);
+    AssertTrue(bindings[1].Loop == null && !bindings[1].PlayOnEnter);
+    AssertEqual(AssetContentKind.UiTexture, bindings[2].AssetKind);
+    AssertEqual(0, MapSceneMedia.ForMap(ArrivalMap()).Count);
+
+    static void Reject(Action action, string expected)
+    {
+        try { action(); }
+        catch (InvalidDataException ex) when (ex.Message.Contains(expected)) { return; }
+        throw new Exception("Expected sceneMedia error: " + expected);
+    }
+    foreach (var bad in new[] {
+        Data(audio, audio.Replace("theme", "second")), Data(audio, image.Replace("flag", "THEME")),
+        Data(audio.Replace("Dock/", "../")), Data(audio.Replace("true", "1")),
+        Data(image.Replace("image", "audio")), Data(image.Replace("flag", " ")),
+        Data(image.Replace("{", "{\"loop\":false,")), Data(raw.Replace("anchorPath", "anchor")),
+        Data(raw.Replace("{", "{\"id\":\"duplicate\",")) })
+        Reject(() => MapSceneMedia.ForMap(ArrivalMap(bad)), "sceneMedia");
+    Reject(() => MapSceneMedia.ForMap(new MapContentDefinition("a.m", "m", "M", "m",
+        dataJson: Data(audio))), "independent scene");
+
+    var registry = new ContentRegistry();
+    registry.RegisterMap("author", map);
+    Reject(() => registry.ValidateOwnerReferences("author"), "lib.music");
+    var external = bindings.ToDictionary(m => m.AssetId, m =>
+        new AssetContentDefinition(m.AssetId, m.AssetKind, "shared.bundle", "assets/" + m.Id, map.Properties));
+    registry.ValidateOwnerReferences("author", external.ContainsKey, external);
+    external["lib.music"] = external["lib.poster"];
+    Reject(() => registry.ValidateOwnerReferences("author", external.ContainsKey, external), "AudioClip");
+    external["lib.music"] = new AssetContentDefinition("lib.music", AssetContentKind.AudioClip,
+        "shared.bundle", "music", map.Properties, sourceBundle: "old", sourceAssetId: "music");
+    Reject(() => registry.ValidateOwnerReferences("author", external.ContainsKey, external), "independent");
+}
+
+static void SceneMediaMigration()
+{
+    WithTempRoot(root =>
+    {
+        ContentPreflight Inspect(string? disabled = null) => ContentPreflight.Inspect(new DependencyResolver().Resolve(
+            ModDiscovery.Discover(root).Manifests.Select(m => m.Id == disabled ? m.WithEnabled(false) : m),
+            GameBaseline.Version, OfcmApi.ParsedVersion));
+        var owners = new[] { "author.alpha", "author.beta" };
+        foreach (var owner in owners)
+        {
+            ResourcePackage(root, owner, owner, owner, "CAB-" + owner);
+            var path = Path.Combine(root, owner, "content.json");
+            var doc = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!;
+            var asset = doc["content"]![0]!;
+            asset["id"] = owner + ".media.theme";
+            asset["assetKind"] = "AudioClip";
+            asset["assetPath"] = "assets/theme.ogg";
+            File.WriteAllText(path, doc.ToJsonString());
+        }
+        ResourcePackage(root, "author.map", "world", "world", "CAB-world", null, owners);
+        var file = Path.Combine(root, "author.map", "content.json");
+        var original = File.ReadAllText(file);
+        var oldMap = Inspect().Maps.Single().Map;
+        AssertEqual(0, MapSceneMedia.ForMap(oldMap).Count);
+        var content = System.Text.Json.Nodes.JsonNode.Parse(original)!;
+        content["content"]![0]!["data"] = JsonSerializer.SerializeToNode(new
+        {
+            sceneMedia = owners.Select(owner => new { id = owner + ".media.theme", assetId = owner + ".media.theme",
+                target = "audioSource", anchorPath = "Dock/" + owner })
+        });
+        File.WriteAllText(file, content.ToJsonString());
+        var migrated = Inspect();
+        AssertEqual(0, migrated.Issues.Count);
+        var map = migrated.Maps.Single().Map;
+        AssertEqual(oldMap.Id, map.Id);
+        AssertSequence(owners.Select(o => o + ".media.theme").ToArray(), MapSceneMedia.ForMap(map).Select(m => m.AssetId));
+        var disabled = Inspect(owners[1]);
+        AssertEqual(0, disabled.Maps.Count);
+        AssertEqual(owners[0], disabled.Ordered.Single().Id);
+        AssertEqual(2, MapSceneMedia.ForMap(Inspect().Maps.Single().Map).Count);
+        File.WriteAllText(file, original);
+        var rollback = Inspect();
+        AssertEqual(0, rollback.Issues.Count);
+        AssertEqual(0, MapSceneMedia.ForMap(rollback.Maps.Single().Map).Count);
+    });
+}
+
+static void SceneMediaLifecycle()
+{
+    var map = ArrivalMap("""
+        {"sceneMedia":[
+          {"id":"music","assetId":"a.theme","target":"audioSource","anchorPath":"Dock","playOnEnter":true,"loop":true},
+          {"id":"bad","assetId":"a.flag","target":"image","anchorPath":"Missing"},
+          {"id":"flag","assetId":"a.flag","target":"image","anchorPath":"Dock"},
+          {"id":"poster","assetId":"b.flag","target":"rawImage","anchorPath":"Dock"},
+          {"id":"effect","assetId":"b.theme","target":"audioSource","anchorPath":"FX"}
+        ]}
+        """);
+    var old = new UnityEngine.AudioClip();
+    var music = new UnityEngine.AudioSource { clip = old, isPlaying = true };
+    var fx = new UnityEngine.AudioSource();
+    var flag = new UnityEngine.UI.Image();
+    var poster = new UnityEngine.UI.RawImage();
+    var root = new UnityEngine.GameObject("Dock", music, flag, poster);
+    var effects = new UnityEngine.GameObject("FX", fx);
+    var runtime = new BepInExContentRuntime();
+    var assets = runtime.Assets;
+    assets["a.theme"] = new UnityEngine.AudioClip();
+    assets["b.theme"] = new UnityEngine.AudioClip();
+    assets["a.flag"] = new UnityEngine.Sprite();
+    assets["b.flag"] = new UnityEngine.Texture2D();
+    var previous = UnityEngine.SceneManagement.SceneManager.Active;
+    try
+    {
+        runtime.Enter(map, 101, root, effects);
+        AssertEqual(1, runtime.Warnings.Count);
+        AssertTrue(runtime.Warnings[0].Contains("Missing"));
+        AssertTrue(music.clip == assets["a.theme"] && music.isPlaying && music.loop);
+        AssertTrue(fx.clip == assets["b.theme"] && !fx.isPlaying);
+        AssertTrue(flag.sprite == assets["a.flag"] && poster.texture == assets["b.flag"]);
+        var scriptSprite = flag.sprite = new UnityEngine.Sprite();
+        runtime.Leave(102);
+        AssertTrue(flag.sprite == scriptSprite && poster.texture == null);
+        AssertTrue(music.clip == old && !music.loop && !music.isPlaying && fx.clip == null);
+
+        music.isPlaying = true;
+        runtime.Enter(map, 103, root, effects);
+        AssertTrue(flag.sprite == assets["a.flag"]);
+        var scriptClip = fx.clip = new UnityEngine.AudioClip();
+        runtime.Leave(103);
+        runtime.Leave(103);
+        AssertTrue(flag.sprite == scriptSprite && fx.clip == scriptClip);
+        AssertTrue(music.clip == old && music.isPlaying && !music.loop);
+        AssertEqual(3, music.Starts);
+
+        // A failed binding must not clear an earlier success or pick a random component.
+        runtime.Enter(map, 104, root, new UnityEngine.GameObject("FX", fx, new UnityEngine.AudioSource()));
+        AssertTrue(runtime.Warnings.Last().Contains("found 2"));
+        AssertTrue(fx.clip == scriptClip && music.clip == assets["a.theme"]);
+        runtime.Leave(105);
+    }
+    finally { UnityEngine.SceneManagement.SceneManager.Active = previous; }
 }
 
 static void SceneObjectBindings()
@@ -3704,6 +3854,11 @@ namespace UnityEngine.SceneManagement
 {
     public readonly struct Scene
     {
+        private readonly GameObject[]? _roots;
+        public int handle { get; }
+        public Scene(int id, GameObject[] roots) : this("Map", "Map.unity", -1) => (handle, _roots) = (id, roots);
+        public GameObject[] GetRootGameObjects() => _roots ?? Array.Empty<GameObject>();
+
         public Scene(string name, string path, int buildIndex)
         {
             this.name = name;
@@ -3718,8 +3873,8 @@ namespace UnityEngine.SceneManagement
 
     public static class SceneManager
     {
-        public static Scene GetActiveScene() =>
-            new("OfcmTestScene", "Assets/OfcmTestScene.unity", 7);
+        public static Scene Active { get; set; } = new("OfcmTestScene", "Assets/OfcmTestScene.unity", 7);
+        public static Scene GetActiveScene() => Active;
     }
 }
 internal static class nnfmkefpbdi
@@ -3773,8 +3928,9 @@ internal sealed class TestSession : ISessionContext
 
 namespace UnityEngine
 {
-    public class Object
+    public class Object : Il2CppInterop.Runtime.InteropTypes.Il2CppObjectBase
     {
+        public static implicit operator bool(Object? obj) => obj != null;
         public static Object FindObjectOfType(Type type) =>
             type == typeof(RUILoadIndicator) ? new RUILoadIndicator() : null!;
     }

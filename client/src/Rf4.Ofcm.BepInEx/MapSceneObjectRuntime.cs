@@ -25,12 +25,14 @@ internal sealed partial class BepInExContentRuntime
             // Unity stores RenderSettings per scene. Never write the previous
             // scene's values into the newly active scene.
             _restoreEnvironment = null;
+            ClearSceneMedia();
             ClearSceneObjects();
             _objectSceneHandle = scene.handle;
             if (scene.buildIndex >= 0) return;
             var map = CurrentMap(scene);
             if (map == null) return;
             ApplyEnvironment(scene.handle, map);
+            ApplySceneMedia(scene, map);
             if (MapSceneObject.ForMap(map).Count == 0) return;
             MountSceneObjects(scene, map);
         }

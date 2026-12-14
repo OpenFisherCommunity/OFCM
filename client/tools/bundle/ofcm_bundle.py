@@ -82,6 +82,15 @@ def transform_path(path: str) -> str:
     return path
 
 
+def typed_asset(container, asset_path: str, expected: str):
+    # ContainerHelper indexing drops subassets with the same path. Match LoadAsset<T>.
+    matches = [obj for path, ref in container.items() if path == asset_path
+               and (obj := ref.deref()).type.name == expected]
+    if len(matches) != 1:
+        raise ValueError(f"Expected one {expected} for {asset_path}, found {len(matches)}")
+    return matches[0]
+
+
 def gear_assets(owner: str, local: str, bundle: Path, bundle_file: str, kind: str, item: dict,
                 model: str, icon: str | None = None, material: str | None = None, *,
                 brand_bundle: str | None = None, game_bundle: str | None = None, material_renderer: str | None = None,
@@ -149,7 +158,7 @@ def gear_assets(owner: str, local: str, bundle: Path, bundle_file: str, kind: st
             continue
         if path not in container:
             raise ValueError(f"Missing {role} path: {path}")
-        obj = container[path].deref()
+        obj = typed_asset(container, path, types[0]) if role == "texture" else container[path].deref()
         if obj.type.name not in types:
             raise ValueError(f"Expected {' or '.join(types)} for {path}, got {obj.type.name}")
         if game_bundle is not None:
@@ -176,6 +185,36 @@ def gear_assets(owner: str, local: str, bundle: Path, bundle_file: str, kind: st
         bindings.update({"mount." + part: path for part, path in parts.items()})
     entries.append(gear)
     return {"content": entries}
+
+
+MEDIA_TARGETS = {
+    "audioSource": ("AudioClip", "AudioClip"),
+    "image": ("UiSprite", "Sprite"),
+    "rawImage": ("UiTexture", "Texture2D"),
+}
+
+
+def scene_media(owner: str, local: str, bundle: Path, bundle_file: str, target: str, anchor: str,
+                asset_path: str, *, play_on_enter: bool = False, loop: bool | None = None) -> dict:
+    """Emit a reusable asset definition and a map-local binding, without copying a map."""
+    scoped_name(owner, local)
+    if target not in MEDIA_TARGETS or transform_path(anchor) == ".":
+        raise ValueError("Expected a supported component and a path from a scene root")
+    if target != "audioSource" and (play_on_enter or loop is not None):
+        raise ValueError("Only audioSource accepts --play-on-enter and --loop/--no-loop")
+    relative = relative_bundle_path(bundle_file)
+    container, identity = asset_index(bundle)
+    kind, expected = MEDIA_TARGETS[target]
+    obj = typed_asset(container, asset_path, expected)
+    asset_id = f"{owner}.media.{local}"
+    asset = {"id": asset_id, "kind": "asset", "assetKind": kind, "bundleFile": relative,
+             "assetPath": asset_path, "properties": {**identity, "unityVersion": obj.assets_file.unity_version}}
+    binding = {"id": asset_id, "assetId": asset_id, "anchorPath": anchor, "target": target}
+    if play_on_enter:
+        binding["playOnEnter"] = True
+    if loop is not None:
+        binding["loop"] = loop
+    return {"content": [asset], "sceneMedia": [binding]}
 
 
 def fish_assets(owner: str, local: str, bundle: Path, bundle_file: str, family: str, model: str) -> dict:
@@ -610,6 +649,17 @@ def main() -> int:
     gear.add_argument("--material-slot", type=int, help="zero-based index into sharedMaterials")
     gear.add_argument("--mount", action="append", metavar="PART_ITEM_ID=PATH", help="visual part and socket, repeatable")
 
+    media = sub.add_parser("scene-media", help="emit a map audio or UI asset and its scene binding")
+    media.add_argument("mod_id")
+    media.add_argument("local")
+    media.add_argument("bundle", type=Path)
+    media.add_argument("--bundle-file", required=True)
+    media.add_argument("--asset-path", required=True)
+    media.add_argument("--target", required=True, choices=MEDIA_TARGETS)
+    media.add_argument("--anchor", required=True, help="exact Transform path from a scene root")
+    media.add_argument("--play-on-enter", action="store_true")
+    media.add_argument("--loop", action=argparse.BooleanOptionalAction, default=None)
+
     inspect_parser = sub.add_parser("inspect", help="inspect bundle objects and metadata")
     inspect_parser.add_argument("bundle")
     inspect_parser.add_argument("--json", action="store_true")
@@ -624,7 +674,8 @@ def main() -> int:
     manifest_parser.add_argument("--content-id", required=True)
     manifest_parser.add_argument("--bundle-file", required=True)
     manifest_parser.add_argument("--asset-kind", default="AssetBundle",
-                                 choices=["AssetBundle", "Generic", "ItemModel", "ItemIcon", "ItemMaterial", "ItemTexture", "FishModel", "MapThumbnail"])
+                                 choices=["AssetBundle", "Generic", "ItemModel", "ItemIcon", "ItemMaterial", "ItemTexture", "FishModel", "MapThumbnail",
+                                          "AudioClip", "UiSprite", "UiTexture"])
     manifest_parser.add_argument("--asset-path", help="exact container path (defaults to the first entry)")
     manifest_parser.add_argument("--dependency", action="append", help="required OFCM asset ID, repeat as needed")
     manifest_parser.add_argument("--allow-monobehaviour", action="store_true")
@@ -636,6 +687,11 @@ def main() -> int:
             return 0
         if args.command == "allocate":
             print(json.dumps(allocation(args.mod_id, args.local)))
+            return 0
+        if args.command == "scene-media":
+            result = scene_media(args.mod_id, args.local, args.bundle, args.bundle_file, args.target, args.anchor,
+                                 args.asset_path, play_on_enter=args.play_on_enter, loop=args.loop)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0
         if args.command == "gear":
             item = json.loads(args.item.read_text(encoding="utf-8-sig"))

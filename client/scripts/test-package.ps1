@@ -192,7 +192,7 @@ try {
     } else {
         $fw = $info.framework
         if ($fw.schema -ne 1 -or !$fw.bepInExVersion -or !$fw.unityVersion -or
-            ($fw.requiredInterop -join ',') -cne 'UnityEngine.CoreModule.dll,Assembly-CSharp.dll,Il2Cppmscorlib.dll' -or
+            ($fw.requiredInterop -join ',') -cne 'UnityEngine.CoreModule.dll,Assembly-CSharp.dll,Il2Cppmscorlib.dll,UnityEngine.AudioModule.dll,UnityEngine.UI.dll,UnityEngine.UIModule.dll,UnityEngine.TextRenderingModule.dll' -or
             $fw.interop -cnotin 'local','bundled') { throw 'Invalid framework contract' }
         foreach ($path in 'winhttp.dll','doorstop_config.ini','dotnet/coreclr.dll','BepInEx/core/BepInEx.Unity.IL2CPP.dll',
             'BepInEx/plugins/OFCM/Rf4.Ofcm.Api.dll','BepInEx/plugins/OFCM/Rf4.Ofcm.Core.dll','BepInEx/plugins/OFCM/Rf4.Ofcm.BepInEx.dll') {

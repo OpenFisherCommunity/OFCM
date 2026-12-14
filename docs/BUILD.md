@@ -29,7 +29,7 @@ $env:UnityInteropRoot = 'D:\path\to\interop-rf4-4.0.25034'
 dotnet build .\client\OFCM.sln -c Debug
 ```
 
-`UnityInteropRoot` 必须包含 `UnityEngine.CoreModule.dll`、`Il2Cppmscorlib.dll` 等与目标客户端匹配的 interop。无游戏文件的公开构建可使用下文的 `-CompileContracts`。实际游玩仍需匹配的本地 interop。
+`UnityInteropRoot` 必须包含与目标客户端匹配的 interop，包括音频、UI 和文字模块。完整列表见 [runtime-requirements.json](../client/tools/Rf4.Ofcm.Cli/runtime-requirements.json)。无游戏文件的公开构建可使用下文的 `-CompileContracts`。实际游玩仍需匹配的本地 interop。
 
 ## 生成 interop
 

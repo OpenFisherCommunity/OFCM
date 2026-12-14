@@ -15,7 +15,8 @@ internal sealed partial class BepInExAssetService : IAssetService
         string BundleFile,
         string AssetPath,
         IReadOnlyList<string> Dependencies,
-        AssetBundleMetadata Metadata);
+        AssetBundleMetadata Metadata,
+        AssetContentKind Kind = AssetContentKind.Generic);
 
     private readonly ManualLogSource _log;
     private readonly Dictionary<string, object> _loadedBundles = new(StringComparer.Ordinal);
@@ -73,7 +74,8 @@ internal sealed partial class BepInExAssetService : IAssetService
                 asset.BundleFile,
                 asset.AssetPath,
                 asset.Dependencies,
-                asset.BundleMetadata);
+                asset.BundleMetadata,
+                asset.Kind);
             if (asset.IsAssetOverride)
             {
                 var key = OverrideKey(asset.SourceBundle!, asset.SourceAssetId!);
@@ -770,7 +772,16 @@ internal sealed partial class BepInExAssetService : IAssetService
 
         try
         {
-            var method = FindLoadAssetMethod(bundle.GetType(), spec.AssetPath.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase));
+            // A single container path can expose both a Sprite and its Texture2D.
+            var expected = spec.Kind switch
+            {
+                AssetContentKind.UiSprite => typeof(UnityEngine.Sprite),
+                AssetContentKind.UiTexture or AssetContentKind.ItemTexture => typeof(UnityEngine.Texture2D),
+                AssetContentKind.AudioClip => typeof(UnityEngine.AudioClip),
+                _ when spec.AssetPath.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase) => typeof(UnityEngine.GameObject),
+                _ => null
+            };
+            var method = FindLoadAssetMethod(bundle.GetType(), expected);
             if (method is null)
             {
                 _log.LogWarning($"AssetBundle.LoadAsset method not found for {contentId}.");
@@ -1013,14 +1024,14 @@ internal sealed partial class BepInExAssetService : IAssetService
         return _runtimeUnityVersion;
     }
 
-    private static MethodInfo? FindLoadAssetMethod(Type bundleType, bool prefab)
+    private static MethodInfo? FindLoadAssetMethod(Type bundleType, Type? expected)
     {
         var methods = bundleType.GetMethods(BindingFlags.Public | BindingFlags.Instance)
             .Where(m => m.Name == "LoadAsset" && m.GetParameters() is [{ ParameterType: var t }] && t == typeof(string))
             .ToList();
         var generic = methods.FirstOrDefault(m => m.IsGenericMethodDefinition && m.GetGenericArguments().Length == 1);
-        if (prefab && generic != null && FindType("UnityEngine.GameObject") is { } gameObject)
-            return generic.MakeGenericMethod(gameObject);
+        if (expected != null && generic != null)
+            return generic.MakeGenericMethod(expected);
         return methods.FirstOrDefault(m => !m.IsGenericMethod) ??
             generic?.MakeGenericMethod(FindType("UnityEngine.Object") ?? typeof(object));
     }

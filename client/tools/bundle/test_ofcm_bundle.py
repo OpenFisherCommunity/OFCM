@@ -122,6 +122,50 @@ class NameTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 ofcm_bundle.gear_assets(*engine, mounts=["example.alpha.part=Stem"])
 
+    def test_scene_media_emits_typed_assets_and_bindings(self):
+        def pointer(name):
+            return SimpleNamespace(deref=lambda: SimpleNamespace(type=SimpleNamespace(name=name),
+                                   assets_file=SimpleNamespace(unity_version="2022.3.62f3")))
+        assets = {"music": pointer("AudioClip"), "badge": pointer("Sprite"), "poster": pointer("Texture2D")}
+        args = ("example.alpha", "theme", Path("test"), "assets/media.bundle")
+        with patch.object(ofcm_bundle, "asset_index", return_value=(assets, {"sha256": "a" * 64})):
+            for target, key, kind in (("audioSource", "music", "AudioClip"), ("image", "badge", "UiSprite"),
+                                      ("rawImage", "poster", "UiTexture")):
+                doc = ofcm_bundle.scene_media(*args, target, "Root/Node", key)
+                self.assertEqual(kind, doc["content"][0]["assetKind"])
+                self.assertEqual(doc["content"][0]["id"], doc["sceneMedia"][0]["assetId"])
+                self.assertNotIn("loop", doc["sceneMedia"][0])
+            row = ofcm_bundle.scene_media(*args, "audioSource", "Root", "music",
+                                          play_on_enter=True, loop=False)["sceneMedia"][0]
+            other = ofcm_bundle.scene_media("example.beta", *args[1:], "audioSource", "Root", "music")
+            self.assertNotEqual(row["id"], other["sceneMedia"][0]["id"])
+            self.assertNotEqual(row["assetId"], other["content"][0]["id"])
+            self.assertTrue(row["playOnEnter"])
+            self.assertFalse(row["loop"])
+            for target, anchor, asset in (("audioSource", "Root", "badge"), ("image", "Root", "poster"),
+                                          ("rawImage", ".", "poster"), ("rawImage", "../Root", "poster"),
+                                          ("audioSource", "Root", "missing")):
+                with self.assertRaises(ValueError):
+                    ofcm_bundle.scene_media(*args, target, anchor, asset)
+            with self.assertRaises(ValueError):
+                ofcm_bundle.scene_media(*args, "image", "Root", "badge", loop=False)
+
+    def test_media_subassets_use_path_and_type(self):
+        def entry(name):
+            return "same.png", SimpleNamespace(deref=lambda: SimpleNamespace(type=SimpleNamespace(name=name),
+                                   assets_file=SimpleNamespace(unity_version="2022.3.62f3")))
+        entries = [entry("Sprite"), entry("Texture2D")]
+        index = SimpleNamespace(items=lambda: entries)
+        with patch.object(ofcm_bundle, "asset_index", return_value=(index, {})):
+            def emit(target):
+                return ofcm_bundle.scene_media("example.alpha", "icon", Path("test"), "file.bundle",
+                                               target, "Root", "same.png")["content"][0]["assetKind"]
+            self.assertEqual("UiSprite", emit("image"))
+            self.assertEqual("UiTexture", emit("rawImage"))
+            entries.append(entry("Sprite"))
+            with self.assertRaisesRegex(ValueError, "found 2"):
+                emit("image")
+
     def test_object_allocation(self):
         a = ofcm_bundle.allocation("example.alpha", "model")
         b = ofcm_bundle.allocation("example.beta", "model")

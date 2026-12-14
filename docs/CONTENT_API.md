@@ -198,6 +198,43 @@ OFCM 在真实游戏物品目录中按稳定顺序为所有已启用 Mod 分配�
   收到另一张地图的传送确认时，取消旧放置。普通重登不会重放上一次传送。
 - 已自行在场景回调中放置玩家的 Mod 应省略 `spotSpawns`，防止重复移动。
 
+### 绑定独立场景中的音效、音乐和 UI
+
+在有 `assetBundleFile` 的地图 `data` 中添加 `sceneMedia`。下面给已有的扬声器设置背景音乐，并替换告示牌图片。
+
+```json
+{
+  "sceneMedia": [
+    {
+      "id": "example.harbor.media.theme",
+      "assetId": "example.harbor.media.theme",
+      "anchorPath": "Dock/Speaker",
+      "target": "audioSource",
+      "playOnEnter": true,
+      "loop": true
+    },
+    {
+      "id": "example.harbor.media.poster",
+      "assetId": "example.harbor.media.poster",
+      "anchorPath": "Dock/Canvas/Poster",
+      "target": "rawImage"
+    }
+  ]
+}
+```
+
+| `target` | 已有组件与属性 | 资源 `assetKind` | Unity 对象 |
+| --- | --- | --- | --- |
+| `audioSource` | `AudioSource.clip` | `AudioClip` | AudioClip |
+| `image` | `Image.sprite` | `UiSprite` | Sprite |
+| `rawImage` | `RawImage.texture` | `UiTexture` | Texture2D |
+
+- `id` 在本地图内唯一，忽略大小写。`assetId` 必须指向独立资源，不接受原生替换声明。跨 Mod 使用时在清单中依赖提供方。复用同一资源时给每个挂点单独的 `id`。
+- `anchorPath` 从当前独立场景的根开始，逐级精确匹配。每一级和最终指定的组件都必须唯一。同一条路径的同一种组件只允许一条绑定。组件必须已随场景加载，不能依赖稍后由 `sceneObjects` 挂入的实例。
+- 只有 `audioSource` 可写 `loop` 和 `playOnEnter`。省略 `loop` 时沿用原设置。默认只让原先在播放的音源播放新片段，适合保留由事件触发的音效。背景音乐可指定 `playOnEnter: true`，让已启用的音源在绑定时播放。音量、空间定位和混音器沿用场景配置。
+- 注册时检查声明、引用及类型。进入地图后若组件缺失、重名或实际资源类型不符，客户端记录地图、绑定、路径与资源 ID，跳过该条。切换场景或卸载插件时，仍由 OFCM 控制的值会还原，其他脚本后来换上的资源会保留。离开场景时不重新播放旧音乐。再次进入时重新按场景实例定位。
+- 作用范围限于当前独立地图，不会按名称搜索全局界面、其他场景或常驻音乐播放器。
+
 ### 水域、天气与场景环境
 
 以下字段放在地图的 `data` 中。将 `travel` 和 `waterRects` 同步到服务端，`environment` 只由客户端使用。

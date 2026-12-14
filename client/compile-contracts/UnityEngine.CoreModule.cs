@@ -6,6 +6,10 @@ namespace UnityEngine
     {
         public string name { get; set; }
         public static implicit operator bool(Object value) => throw null;
+        public static bool operator ==(Object left, Object right) => throw null;
+        public static bool operator !=(Object left, Object right) => throw null;
+        public override bool Equals(object value) => throw null;
+        public override int GetHashCode() => throw null;
         public static T Instantiate<T>(T original, Transform parent, bool worldPositionStays) where T : Object => throw null;
         public static Object FindObjectOfType(Il2CppSystem.Type type, bool includeInactive) => throw null;
         public static Il2CppReferenceArray<Object> FindObjectsOfType(Il2CppSystem.Type type, bool includeInactive) => throw null;
@@ -16,6 +20,7 @@ namespace UnityEngine
     public class Component : Object
     {
         public T GetComponent<T>() => throw null;
+        public Il2CppArrayBase<T> GetComponents<T>() => throw null;
     }
     public class Texture : Object { public int width => throw null; public int height => throw null; }
     public class Texture2D : Texture { }
@@ -30,7 +35,7 @@ namespace UnityEngine
     {
         public Il2CppReferenceArray<Material> sharedMaterials { get; set; }
     }
-    public class Behaviour : Component { }
+    public class Behaviour : Component { public bool isActiveAndEnabled => throw null; }
     public class MonoBehaviour : Behaviour { }
     public class GameObject : Object
     {

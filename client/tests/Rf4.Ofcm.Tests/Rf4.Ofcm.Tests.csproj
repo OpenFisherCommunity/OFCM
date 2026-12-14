@@ -11,6 +11,7 @@
     <ProjectReference Include="..\..\src\Rf4.Ofcm.Api\Rf4.Ofcm.Api.csproj" />
     <ProjectReference Include="..\..\src\Rf4.Ofcm.Core\Rf4.Ofcm.Core.csproj" />
     <!-- Exercise the host decisions without loading BepInEx or game assemblies. -->
+    <Compile Include="..\..\src\Rf4.Ofcm.BepInEx\MapSceneMediaRuntime.cs" Link="MapSceneMediaRuntime.cs" />
     <Compile Include="..\..\src\Rf4.Ofcm.BepInEx\MapArrival.cs" Link="MapArrival.cs" />
     <Compile Include="..\..\src\Rf4.Ofcm.BepInEx\ItemTemplateCopier.cs" Link="ItemTemplateCopier.cs" />
   </ItemGroup>

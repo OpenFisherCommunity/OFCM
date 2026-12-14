@@ -184,6 +184,25 @@ $boat | Set-Content -Encoding utf8 boat-gear.json
 
 手写声明需在 `properties` 中同时指定 `textureAssetId`、`textureProperty` 和 `materialRenderer`，并把同 Mod 的 `ItemTexture` 引用加入 `item.assetIds`。在 `validate --json` 的 `gearModels` 下可检查展开后的请求、挂点与贴图属性。
 
+#### 独立场景中的音效、音乐和 UI
+
+将媒体导出到普通资源 Bundle，地图本身使用独立的场景 Bundle。每次用 `scene-media` 生成一条资源和一条组件绑定。以下命令从同一份媒体包读取音乐和告示牌。
+
+~~~powershell
+python tools/bundle/ofcm_bundle.py scene-media example.harbor theme assets/media.bundle --bundle-file assets/media.bundle --asset-path assets/theme.ogg --target audioSource --anchor Dock/Speaker --play-on-enter --loop
+python tools/bundle/ofcm_bundle.py scene-media example.harbor poster assets/media.bundle --bundle-file assets/media.bundle --asset-path assets/poster.png --target rawImage --anchor Dock/Canvas/Poster
+~~~
+
+1. 将输出的 `content` 数组条目加入资源提供方的内容文件。工具读取成品的摘要和内部名称，并按路径与类型检查资源。`image` 需要 Sprite，`rawImage` 需要 Texture2D。同路径有多个同类型对象时请分开导出。
+2. 将 `sceneMedia` 数组条目合并到地图的 `data.sceneMedia`，保留原有其他字段。多个作者可以使用相同局部名，生成的 ID 含提供方 Mod ID。跨包引用要声明依赖。事件音效通常省略 `--play-on-enter`，需要明确关闭循环时用 `--no-loop`。
+3. 运行 `ofcm-dev validate <Mods目录> --json`，检查 `maps[].sceneMedia` 与 `bundles`。场景路径和组件数量需要在游戏内确认，详见[内容 API](CONTENT_API.md#绑定独立场景中的音效音乐和-ui)。
+
+#### 从旧绑定迁移与回退
+
+保留原 Mod ID、物品 `systemId`、地图和服务端配置，备份旧版 Mod 包与配置。将自己的源素材导出到独立 Bundle。迁移同一个目标时停用原替换声明或场景回调，避免两套逻辑同时写入。不要分发修改过的游戏 DLL 或原生资源。
+
+在单独的 Mods 目录中先预检新版，再和其他作者的包一起预检。实机核对进图、切出、返回及停用后重启时的音效、贴图和界面。要撤销场景绑定，移除对应的 `data.sceneMedia` 条目，再删除已无引用的新增资源。要恢复旧版，退出游戏，换回之前可用的 Mod 包和配置并重新预检，保留官方游戏文件原样。
+
 #### 品牌分包、图标与装备外观
 
 以下示例同时生成鱼竿和握把。将上文的 `item.json` 用于鱼竿，另备一个物品对象 `grip.json`，物品 ID 为 `example.alpha.item.grip`，使用自己的系统标识和有效的部件配置。示例中的文件和节点名需替换成导出器实际写入的名称。

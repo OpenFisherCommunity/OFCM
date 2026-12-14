@@ -11,7 +11,10 @@ public enum AssetContentKind
     AssetBundle,
     FishModel,
     ItemMaterial,
-    ItemTexture
+    ItemTexture,
+    AudioClip,
+    UiSprite,
+    UiTexture
 }
 
 public sealed class AssetBundleMetadata

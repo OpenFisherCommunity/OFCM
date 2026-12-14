@@ -134,7 +134,7 @@ function Build-Client {
     if ($CompileContracts) {
         $UnityInteropRoot = New-PackageDirectory "$repo\artifacts\build\$ArtifactName\refs-$([guid]::NewGuid())"
         foreach ($name in 'Il2Cppmscorlib','UnityEngine.CoreModule','UnityEngine.TextRenderingModule',
-            'UnityEngine.UIModule','UnityEngine.UI') {
+            'UnityEngine.AudioModule','UnityEngine.UIModule','UnityEngine.UI') {
             Invoke-BuildStep $dotnet @('build', "$client\compile-contracts\Contracts.csproj", '-c', 'Release',
                 "-p:Contract=$name", "-p:BepInExRoot=$dist", "-p:EngineRefs=$UnityInteropRoot",
                 "-p:BaseIntermediateOutputPath=obj/$name/", '-o', $UnityInteropRoot)
