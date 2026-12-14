@@ -51,14 +51,20 @@ public sealed record MapSceneObject(string Id, string AssetId, string AnchorPath
 
     // A global GameObject.Find could resolve a persistent object from another map.
     public T Resolve<T>(IEnumerable<T> roots, Func<T, string> name, Func<T, IEnumerable<T>> children)
-        where T : class
+        where T : class => TransformPath.Resolve(Id, AnchorPath, roots, name, children);
+}
+
+public static class TransformPath
+{
+    public static T Resolve<T>(string id, string path, IEnumerable<T> roots,
+        Func<T, string> name, Func<T, IEnumerable<T>> children) where T : class
     {
         T? node = null;
-        foreach (var part in AnchorPath.Split('/'))
+        foreach (var part in path.Split('/'))
         {
             var matches = (node == null ? roots : children(node)).Where(t => name(t) == part).Take(2).ToArray();
             if (matches.Length != 1)
-                throw new InvalidDataException($"Object '{Id}' needs one '{part}' in '{AnchorPath}', found {matches.Length}.");
+                throw new InvalidDataException($"Object '{id}' needs one '{part}' in '{path}', found {matches.Length}.");
             node = matches[0];
         }
         return node!;

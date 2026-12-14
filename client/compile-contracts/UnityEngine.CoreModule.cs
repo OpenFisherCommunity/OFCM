@@ -20,7 +20,12 @@ namespace UnityEngine
     public class Texture : Object { public int width => throw null; public int height => throw null; }
     public class Texture2D : Texture { }
     public class Sprite : Object { }
-    public class Material : Object { }
+    public class Material : Object
+    {
+        public Material(Material source) { }
+        public bool HasProperty(string name) => throw null;
+        public void SetTexture(string name, Texture value) { }
+    }
     public class Renderer : Component
     {
         public Il2CppReferenceArray<Material> sharedMaterials { get; set; }

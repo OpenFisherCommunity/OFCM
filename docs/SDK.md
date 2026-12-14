@@ -154,6 +154,8 @@ $gear | Set-Content -Encoding utf8 gear.json
 | bait | baits | BaitAsset |
 | lure | lures | LureAsset |
 | spinnerLure | lures | SpinnerLureAsset |
+| boat | boats | BoatAsset |
+| boatEngine | boats | BoatEngineAsset |
 
 当一个物品继承另一个扩展物品时，`templateSystemId` 填模板的系统标识。引用同一 Mod 的局部名称用 `@名称`，引用其他 Mod 要声明依赖并填写对方展开后的标识。客户端先准备模板再准备派生物品，物品 ID 的字母顺序不影响继承，数字 ID 仍按原规则分配。预检会列出循环引用链。指向游戏原版的模板需要在运行时查询目录，缺失时整批配置会在写入前停止。
 
@@ -162,6 +164,25 @@ $gear | Set-Content -Encoding utf8 gear.json
 手写时，在 `kind: "gear"` 的 `properties` 中填写 `modelAssetId`，按需填写 `iconAssetId` 和 `materialAssetId`。三者分别指向本 Mod 的 ItemModel、ItemIcon 和 ItemMaterial，均须列入 `item.assetIds`，且不能同时声明原生覆盖。仅有旧式物品引用的装备沿用原行为。
 
 在 `validate --json` 的 `gearModels` 中核对物品 ID、展开后的 `systemId`、请求包、组件与资源 ID。运行时以包名和 `systemId` 匹配模型请求，缺少指定组件时记录警告并回退。图标、材质也可由托管 Mod 使用 `IAssetService.LoadAsset` 按 ID 获取。
+
+#### 船体、发动机与皮肤贴图
+
+为船体和发动机分别准备物品配置。示例中的 `engine.json` 必须使用物品 ID `example.harbor.item.engine`，`boat.json` 使用另一个物品 ID，两个物品的 `systemId` 也要不同。船票保留原配置，不要拿船票 ID 注册模型。
+
+~~~powershell
+$engine = python tools/bundle/ofcm_bundle.py gear example.harbor engine assets/harbor.bundle --kind boatEngine --item engine.json --bundle-file assets/harbor.bundle --model assets/engine.prefab
+if ($LASTEXITCODE) { throw "发动机导出失败" }
+$engine | Set-Content -Encoding utf8 engine-gear.json
+$boat = python tools/bundle/ofcm_bundle.py gear example.harbor hull assets/harbor.bundle --kind boat --item boat.json --bundle-file assets/harbor.bundle --model assets/hull.prefab --mount example.harbor.item.engine=Hull/Motor --material-renderer Hull/Mesh --texture assets/blue.png --texture-property _BaseMap
+if ($LASTEXITCODE) { throw "船体导出失败" }
+$boat | Set-Content -Encoding utf8 boat-gear.json
+~~~
+
+把两个输出文件加入客户端 `contentFiles`。同一 Mod 的船体可在指定 Transform 下挂入发动机预制体。若游戏或预制体已有发动机，省略 `--mount`。挂点只装配可视模型，驾驶控制、物理、租赁和票务继续使用游戏及对应 Mod 的配置。`boats` 是请求名，模型仍从作者自己的 Bundle 加载。客户端只在收到相应的组件请求时提供模型，根组件和游戏实际调用仍需在目标版本中确认。
+
+所有已支持的装备类型都可以单独换贴图。`--material-renderer` 指向唯一的相对路径，根节点写 `.`。`--material-slot` 默认为 0。`--texture-property` 填着色器实际使用的贴图属性名，如 `_MainTex` 或 `_BaseMap`。省略 `--material` 时以该槽的原材质为底，提供时以指定材质为底。运行时复制材质后再绑定 Texture2D，保留共享资源原样。路径缺失或重名、槽位越界、属性不存在时会记录具体错误，回退到原加载逻辑。
+
+手写声明需在 `properties` 中同时指定 `textureAssetId`、`textureProperty` 和 `materialRenderer`，并把同 Mod 的 `ItemTexture` 引用加入 `item.assetIds`。在 `validate --json` 的 `gearModels` 下可检查展开后的请求、挂点与贴图属性。
 
 #### 品牌分包、图标与装备外观
 

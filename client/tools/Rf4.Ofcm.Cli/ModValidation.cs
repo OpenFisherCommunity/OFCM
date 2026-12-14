@@ -65,7 +65,7 @@ internal sealed record ModValidation(int Manifests, int Disabled, IReadOnlyList<
                     component = g.Component, brandBundle = g.BrandBundle, materialRenderer = g.MaterialRenderer,
                     materialSlot = g.MaterialSlot, mounts = g.Mounts.Select(m => new { itemId = m.ItemId, path = m.Path }),
                     modelAssetId = g.ModelAssetId, iconAssetId = g.IconAssetId,
-                    materialAssetId = g.MaterialAssetId }),
+                    materialAssetId = g.MaterialAssetId, textureAssetId = g.TextureAssetId, textureProperty = g.TextureProperty }),
                 fish = Fish.Select(row => new { modId = row.ModId, contentId = row.ContentId,
                     fishKey = row.FishKey, modelAssetIds = row.ModelAssetIds }),
                 items = Items.Select(item => new { modId = item.ModId, contentId = item.ContentId, systemId = item.SystemId }),

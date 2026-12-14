@@ -10,7 +10,8 @@ public enum AssetContentKind
     MapThumbnail,
     AssetBundle,
     FishModel,
-    ItemMaterial
+    ItemMaterial,
+    ItemTexture
 }
 
 public sealed class AssetBundleMetadata
@@ -203,6 +204,7 @@ public sealed class GearContentDefinition
     public string? ModelAssetId => Properties.GetValueOrDefault("modelAssetId");
     public string? IconAssetId => Properties.GetValueOrDefault("iconAssetId");
     public string? MaterialAssetId => Properties.GetValueOrDefault("materialAssetId");
+    public string? TextureAssetId => Properties.GetValueOrDefault("textureAssetId");
     public string DisplayName { get; }
     public ItemContentDefinition Item { get; }
     public IReadOnlyList<string> ComponentItemIds { get; }

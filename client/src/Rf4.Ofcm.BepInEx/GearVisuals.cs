@@ -11,6 +11,7 @@ internal sealed partial class BepInExAssetService
     private readonly Dictionary<string, GameObject> _preparedGear = new(StringComparer.Ordinal);
     private IReadOnlyDictionary<string, string>? _shopIcons;
     private GameObject? _gearRoot;
+    private readonly List<Material> _skinMaterials = new();
 
     internal void ClearGearVisuals()
     {
@@ -19,6 +20,8 @@ internal sealed partial class BepInExAssetService
         _preparedGear.Clear();
         if (_gearRoot != null) Object.Destroy(_gearRoot);
         _gearRoot = null;
+        foreach (var material in _skinMaterials) if (material) Object.Destroy(material);
+        _skinMaterials.Clear();
     }
 
     internal Object? LoadGearIcon(string itemId)
@@ -40,14 +43,20 @@ internal sealed partial class BepInExAssetService
         return null;
     }
 
-    private static Transform ResolveTransform(GameObject model, string path) =>
-        path == "." ? model.transform : model.transform.Find(path) ??
-            throw new InvalidDataException($"Missing transform '{path}' on '{model.name}'.");
+    private static Transform ResolveTransform(GameObject model, string path)
+    {
+        static IEnumerable<Transform> Children(Transform root)
+        {
+            for (var i = 0; i < root.childCount; i++) yield return root.GetChild(i);
+        }
+        return path == "." ? model.transform :
+            TransformPath.Resolve(model.name, path, Children(model.transform), t => t.name, Children);
+    }
 
     private GameObject PrepareGearModel(GearModelRoute gear)
     {
-        if (_preparedGear.TryGetValue(gear.ItemId, out var ready)) return ready;
-        if (LoadAsset(gear.ModelAssetId) is not GameObject source)
+        if (_preparedGear.TryGetValue(gear.ItemId, out var ready) && ready) return ready;
+        if (LoadAsset(gear.ModelAssetId) is not Il2CppObjectBase model || model.TryCast<GameObject>() is not { } source)
             throw new InvalidDataException($"Gear '{gear.GearId}' requires a GameObject at '{gear.ModelAssetId}'.");
         if (gear.MaterialRenderer == null && gear.Mounts.Count == 0) return source;
 
@@ -59,6 +68,7 @@ internal sealed partial class BepInExAssetService
             _gearRoot.SetActive(false);
             Object.DontDestroyOnLoad(_gearRoot);
         }
+        Material? skin = null;
         var copy = Object.Instantiate(source, _gearRoot.transform, false);
         try
         {
@@ -70,9 +80,22 @@ internal sealed partial class BepInExAssetService
                 var materials = renderer.sharedMaterials;
                 if (gear.MaterialSlot >= materials.Length)
                     throw new InvalidDataException($"No material slot {gear.MaterialSlot} at '{gear.MaterialRenderer}'.");
-                if (LoadAsset(gear.MaterialAssetId!) is not Il2CppObjectBase value ||
-                    value.TryCast<Material>() is not { } material)
-                    throw new InvalidDataException($"Missing Material '{gear.MaterialAssetId}'.");
+                var material = gear.MaterialAssetId == null ? materials[gear.MaterialSlot] :
+                    (LoadAsset(gear.MaterialAssetId) as Il2CppObjectBase)?.TryCast<Material>();
+                if (material == null)
+                    throw new InvalidDataException($"Missing Material at '{gear.MaterialRenderer}' slot {gear.MaterialSlot}.");
+                if (gear.TextureAssetId is { } textureId)
+                {
+                    var property = gear.TextureProperty!;
+                    if (!material.HasProperty(property))
+                        throw new InvalidDataException($"Material '{material.name}' has no property '{property}'.");
+                    if ((LoadAsset(textureId) as Il2CppObjectBase)?.TryCast<Texture2D>() is not { } texture)
+                        throw new InvalidDataException($"Expected Texture2D at '{textureId}'.");
+                    // The model and other Mods may all share the source material.
+                    skin = new Material(material);
+                    skin.SetTexture(property, texture);
+                    material = skin;
+                }
                 materials[gear.MaterialSlot] = material;
                 renderer.sharedMaterials = materials;
             }
@@ -89,12 +112,14 @@ internal sealed partial class BepInExAssetService
                 var instance = Object.Instantiate(prefab, socket, false);
                 instance.name = prefab.name;
             }
-            _preparedGear.Add(gear.ItemId, copy);
+            _preparedGear[gear.ItemId] = copy;
+            if (skin != null) _skinMaterials.Add(skin);
             return copy;
         }
         catch (Exception ex)
         {
             Object.Destroy(copy);
+            if (skin != null) Object.Destroy(skin);
             throw new InvalidDataException($"Gear '{gear.GearId}' could not prepare '{gear.ModelAssetId}': " +
                 ex.GetBaseException().Message, ex);
         }

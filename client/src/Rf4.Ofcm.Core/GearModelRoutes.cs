@@ -16,6 +16,8 @@ public sealed record GearModelRoute(string ModId, string GearId, string ItemId, 
     public string? BrandBundle { get; init; }
     public string? MaterialRenderer { get; init; }
     public int MaterialSlot { get; init; }
+    public string? TextureAssetId { get; init; }
+    public string? TextureProperty { get; init; }
     public IReadOnlyList<GearMount> Mounts { get; init; } = Array.Empty<GearMount>();
     public IEnumerable<string> RequestBundles
     {
@@ -34,6 +36,8 @@ public static class GearModelRoutes
 {
     private static readonly Dictionary<string, (string Bundle, string Component)> Kinds = new(StringComparer.Ordinal)
     {
+        ["boat"] = ("boats", "BoatAsset"),
+        ["boatEngine"] = ("boats", "BoatEngineAsset"),
         ["rod"] = ("rods", "RodAsset"),
         ["reel"] = ("reels", "ReelAsset"),
         ["line"] = ("lines", "LineAsset"),
@@ -95,8 +99,15 @@ public static class GearModelRoutes
         if (renderer != null)
         {
             ValidatePath(gear.Id, renderer);
-            if (gear.MaterialAssetId == null)
-                throw new InvalidDataException($"Gear '{gear.Id}' materialRenderer requires materialAssetId.");
+            if (gear.MaterialAssetId == null && gear.TextureAssetId == null)
+                throw new InvalidDataException($"Gear '{gear.Id}' materialRenderer requires materialAssetId or textureAssetId.");
+        }
+        var property = props.GetValueOrDefault("textureProperty");
+        if (gear.TextureAssetId != null || property != null)
+        {
+            if (renderer == null || gear.TextureAssetId == null || string.IsNullOrWhiteSpace(property) ||
+                property != property.Trim() || property.Any(char.IsControl))
+                throw new InvalidDataException($"Gear '{gear.Id}' skin requires materialRenderer, textureAssetId and textureProperty.");
         }
         var slot = 0;
         if (props.TryGetValue("materialSlot", out var raw) && (renderer == null ||
@@ -112,14 +123,15 @@ public static class GearModelRoutes
                 throw new InvalidDataException($"Gear '{gear.Id}' mount '{field}' needs a componentItemIds entry and a unique path.");
             mounts.Add(new(id, ValidatePath(gear.Id, path)));
         }
-        return route with { BrandBundle = brand, MaterialRenderer = renderer, MaterialSlot = slot, Mounts = mounts };
+        return route with { BrandBundle = brand, MaterialRenderer = renderer, MaterialSlot = slot,
+            TextureAssetId = gear.TextureAssetId, TextureProperty = property, Mounts = mounts };
     }
 
     public static IReadOnlyList<GearModelRoute> Build(IContentCatalog catalog)
     {
         var routes = new List<GearModelRoute>();
         var gears = catalog.Gears.Where(g => g.ModelAssetId != null || g.IconAssetId != null ||
-            g.MaterialAssetId != null || g.Properties.Keys.Any(k => k is "brandBundle" or "materialRenderer" or
+            g.MaterialAssetId != null || g.TextureAssetId != null || g.Properties.Keys.Any(k => k is "textureProperty" or "brandBundle" or "materialRenderer" or
                 "materialSlot" || k.StartsWith("mount.", StringComparison.Ordinal))).ToArray();
         if (gears.Length == 0) return routes;
 
@@ -155,6 +167,7 @@ public static class GearModelRoutes
                 throw new InvalidDataException($"Gear '{gear.Id}' cannot use gameBundle '{original}' for {gear.GearKind}.");
             if (gear.IconAssetId != null) Require("iconAssetId", gear.IconAssetId, AssetContentKind.ItemIcon);
             if (gear.MaterialAssetId != null) Require("materialAssetId", gear.MaterialAssetId, AssetContentKind.ItemMaterial);
+            if (gear.TextureAssetId != null) Require("textureAssetId", gear.TextureAssetId, AssetContentKind.ItemTexture);
 
             var route = BindVisuals(gear, new(entry.OwnerModId, gear.Id, item.Id, item.SystemId, gear.GearKind,
                 target.Bundle, target.Component, gear.ModelAssetId!, gear.IconAssetId, gear.MaterialAssetId));
@@ -174,7 +187,7 @@ public static class GearModelRoutes
         {
             if (!byItem.TryGetValue(mount.ItemId, out var child) || parent.ModId != child.ModId ||
                 (parent.GearKind, child.GearKind) is not (("rod", "rodBlank" or "rodGrip" or "rodRingSet") or
-                    ("reel", "reelSpool")))
+                    ("reel", "reelSpool") or ("boat", "boatEngine")))
                 throw new InvalidDataException($"Gear '{parent.GearId}' cannot mount '{mount.ItemId}'. " +
                     "Use a compatible part item with its own model in the same Mod.");
         }
