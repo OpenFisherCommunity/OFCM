@@ -175,7 +175,7 @@ $rod | Set-Content -Encoding utf8 gear.json
 把 `grip-gear.json` 和 `gear.json` 同时加入客户端的 `contentFiles`。以下设置均可省略。
 
 - **品牌请求**　`properties.brandBundle` 填游戏请求的确切包名，如 `rods_example`。只接受对应基础包的 `rods_` 或 `reels_` 前缀，后缀由小写英文字母、数字或下划线组成。原基础包仍可请求，两条路径都按物品的 `systemId` 检查冲突。磁盘上的 `bundleFile` 无需改名。
-- **商店图标**　OFCM 商店的 `data.items[].id` 与装备物品的完整内容 ID 一致时，购买按钮会尝试显示该物品的图标。示例为 `example.alpha.item.starter`。图标不可用时继续显示文字。此功能只作用于 OFCM 面板。
+- **商店图标**　OFCM 商店从 `data.items[]` 中依次取 `itemId`、`systemId`、`id` 的第一个非空值，用完整物品内容 ID 或展开后的系统标识匹配图标。例子中可写 `{"id":"offer_1","itemId":"example.alpha.item.starter"}`，购买时仍提交 `offer_1`。装备间标识有歧义或图标不可用时继续显示文字。此功能只作用于 OFCM 面板。
 - **材质**　`properties.materialRenderer` 是从预制体根节点到 Renderer 的相对路径，根节点写 `.`。指定此路径时必须提供 `materialAssetId`。从 0 计数的 `properties.materialSlot` 默认是 0。仅声明材质资源不会改动模型。
 - **部件**　每个 `--mount` 生成一条 `componentItemIds` 记录和一项 `properties["mount.<部件物品内容 ID>"]`。路径指向预制体中预留的空挂点。用斜杠分隔节点，不含根对象名称。鱼竿可挂竿坯、握把和导环组，渔轮可挂线杯。部件须在同一 Mod 声明独立模型。每个部件物品和挂点在同一父件上各用一次。挂接保留部件预制体的局部变换，不会删除父件已有的网格。
 

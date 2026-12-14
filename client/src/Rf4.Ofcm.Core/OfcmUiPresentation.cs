@@ -21,11 +21,13 @@ public sealed class OfcmShopItemPresentation
     public OfcmShopItemPresentation(string id, string title, string detail)
     {
         Id = id;
+        IconItemId = id;
         Title = title;
         Detail = detail;
     }
 
     public string Id { get; }
+    public string IconItemId { get; init; }
     public string Title { get; }
     public string Detail { get; }
 }
@@ -107,10 +109,15 @@ public static class OfcmUiPresentationParser
                 {
                     detail += $"\n{description}";
                 }
+                // Match the server shelf lookup without replacing the purchase row ID.
+                var iconItemId = ReadString(item, "itemId");
+                if (iconItemId.Length == 0) iconItemId = ReadString(item, "systemId");
+                if (iconItemId.Length == 0) iconItemId = itemId;
                 items.Add(new OfcmShopItemPresentation(
                     Truncate(string.IsNullOrWhiteSpace(itemId) ? itemName : itemId, 128),
                     Truncate(itemName, 96),
-                    Truncate(string.IsNullOrWhiteSpace(detail) ? "No description." : detail, 512)));
+                    Truncate(string.IsNullOrWhiteSpace(detail) ? "No description." : detail, 512))
+                    { IconItemId = iconItemId });
             }
         }
         return new OfcmShopPresentation(id, title, items);

@@ -700,6 +700,12 @@ static void StandaloneGear()
         var routes = GearModelRoutes.Build(host.Content);
         AssertEqual(6, routes.Count);
         AssertEqual(6, routes.Select(r => r.SystemId).Distinct().Count());
+        var icons = GearModelRoutes.ShopIcons(routes, host.Content.Items);
+        AssertEqual(routes[0].IconAssetId, icons[routes[0].ItemId]);
+        AssertEqual(routes[0].IconAssetId, icons[routes[0].SystemId]);
+        var unrelated = new ItemContentDefinition("other.item", routes[0].ItemId, "Other", 1);
+        var overlap = GearModelRoutes.ShopIcons(routes, host.Content.Items.Append(unrelated));
+        AssertTrue(!overlap.ContainsKey(routes[0].ItemId));
         AssertSequence(new[] { "bobbers", "hooks", "lines", "reels", "rods", "rods" },
             routes.Select(r => r.Bundle).OrderBy(b => b, StringComparer.Ordinal));
         var ids = ItemNumericIdAllocator.Allocate(root, host.Content.Items, Array.Empty<int>(), new Dictionary<string, int>());
@@ -2288,6 +2294,14 @@ static void OfcmUiPresentationParsesServerPayloads()
     AssertEqual("Bait Shop", shop!.Title);
     AssertEqual(1, shop.Items.Count);
     AssertTrue(shop.Items[0].Detail.Contains("12", StringComparison.Ordinal));
+    AssertEqual("worm", shop.Items[0].IconItemId);
+    var shelf = OfcmUiPresentationParser.ParseShop("""
+        {"shopId":"gear","data":{"items":[{"id":"row1","itemId":"alpha.rod","systemId":"rod"},
+            {"id":"row2","itemId":" ","systemId":"other_rod"}]}}
+        """)!;
+    AssertEqual("row1", shelf.Items[0].Id);
+    AssertEqual("alpha.rod", shelf.Items[0].IconItemId);
+    AssertEqual("other_rod", shelf.Items[1].IconItemId);
 
     var prompt = OfcmUiPresentationParser.ParseInteraction(
         """{"mapId":"community.map.lake","poiId":"dock","kind":"shop","interaction":"community.shop.dock","properties":{"displayName":"Dock Shop","prompt":"Press E to trade"}}""");

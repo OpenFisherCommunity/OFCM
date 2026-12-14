@@ -37,6 +37,27 @@ public static class GearModelRoutes
         ["reelSpool"] = ("reels", "ReelSpoolAsset")
     };
 
+    // System IDs and content IDs occupy different namespaces. Never guess if they overlap.
+    public static IReadOnlyDictionary<string, string> ShopIcons(IEnumerable<GearModelRoute> routes,
+        IEnumerable<ItemContentDefinition> items)
+    {
+        var icons = routes.Where(g => g.IconAssetId != null)
+            .ToDictionary(g => g.ItemId, g => g.IconAssetId!, StringComparer.Ordinal);
+        if (icons.Count == 0) return icons;
+
+        var result = new Dictionary<string, string>(StringComparer.Ordinal);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var item in items)
+        {
+            foreach (var key in new[] { item.Id, item.SystemId }.Distinct(StringComparer.Ordinal))
+            {
+                if (!seen.Add(key)) result.Remove(key);
+                else if (icons.TryGetValue(item.Id, out var icon)) result.Add(key, icon);
+            }
+        }
+        return result;
+    }
+
     public static string? BundleForComponent(string component) =>
         Kinds.Values.FirstOrDefault(v => v.Component == component).Bundle;
 
