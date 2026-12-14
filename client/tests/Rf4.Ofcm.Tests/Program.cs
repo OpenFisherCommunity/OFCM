@@ -26,6 +26,8 @@ var tests = new (string Name, Action Run)[]
     ("failed content registration rolls back", FailedContentRegistrationRollsBack),
     ("asset override conflicts are rejected", AssetOverrideConflictsAreRejected),
     ("map identity conflicts are rejected", MapIdentityConflictsAreRejected),
+    ("independent maps resolve one streamed scene", MapSceneSelection),
+    ("map aliases are shared across lookup and preflight", MapAliasClaims),
     ("templates precede derived items without changing allocations", TemplateOrder),
     ("template cycles isolate only involved mods and dependents", TemplateCycles),
     ("items inherit concrete template properties without sharing mutable parts", ItemTemplateInheritance),
@@ -325,6 +327,67 @@ static void MapIdentityConflictsAreRejected()
     }
 
     AssertTrue(threw);
+}
+
+static void MapSceneSelection()
+{
+    var north = new MapContentDefinition("a.north", "port", "North", "north", "world.bundle",
+        @"Assets\North\Lake.unity", serverLocationKey: "north_server");
+    var south = new MapContentDefinition("b.south", "pier", "South", "lake", "world.bundle",
+        "Assets/South/Lake.unity");
+    var maps = new[] { north, south };
+    var paths = new[] { "Assets/South/Lake.unity", "Assets/North/Lake.unity" };
+    AssertEqual(paths[1], MapRoutes.SelectScenePath(north, paths));
+    AssertEqual(paths[0], MapRoutes.SelectScenePath(south, paths.Reverse()));
+    AssertTrue(MapRoutes.Find(maps, " NORTH_SERVER ") == north);
+    AssertTrue(MapRoutes.Find(maps, "assets/north/lake.unity") == north);
+    AssertTrue(MapRoutes.ForScene(maps, new SceneSnapshot("Lake", paths[1], -1)) == north);
+    AssertTrue(MapRoutes.ForScene(maps, new SceneSnapshot("Lake", "Assets/Other/Lake.unity", -1)) == null);
+    AssertTrue(MapRoutes.ForScene(maps, new SceneSnapshot("north", "", -1)) == north);
+
+    var implicitPath = new MapContentDefinition("a.lake", "lake", "Lake", "lake", "world.bundle");
+    AssertEqual(paths[0], MapRoutes.SelectScenePath(implicitPath, new[] { "Assets/Other.unity", paths[0] }));
+    Reject(implicitPath, paths);
+    Reject(north, new[] { paths[0] });
+    Reject(north, Array.Empty<string>());
+    static void Reject(MapContentDefinition map, string[] paths)
+    {
+        try { MapRoutes.SelectScenePath(map, paths); }
+        catch (InvalidDataException e) when (e.Message.Contains(map.Id) && e.Message.Contains("sceneAssetPath")) { return; }
+        throw new Exception($"Unexpected scene match for {map.Id}");
+    }
+}
+
+static void MapAliasClaims()
+{
+    var registry = new ContentRegistry();
+    var first = new MapContentDefinition("author.a.world", "port", "Port", "port");
+    var other = new MapContentDefinition("author.a.river", "free", "River", "river", serverLocationKey: "AUTHOR.A.WORLD");
+    registry.RegisterMap("author.a", first);
+    var rejected = false;
+    try { registry.RegisterMap("author.a", other); }
+    catch (InvalidOperationException e) { rejected = e.Message.Contains(first.Id) && e.Message.Contains(other.Id); }
+    AssertTrue(rejected);
+    registry.RegisterMap("author.b", new MapContentDefinition("author.b.free", "free", "Free", "river"));
+    registry.RemoveAllByOwner("author.a");
+    registry.RegisterMap("author.a", first);
+
+    WithTempRoot(root =>
+    {
+        ContentPreflight Inspect() => ContentPreflight.Inspect(new DependencyResolver().Resolve(
+            ModDiscovery.Discover(root).Manifests, GameBaseline.Version, OfcmApi.ParsedVersion));
+        ResourcePackage(root, "author.map", "world", "map_world", "CAB-world");
+        AssertEqual("author.map.world", Inspect().Maps.Single().Map.Id);
+        ResourcePackage(root, "author.b", "lib", "library", "CAB-library", new object[] {
+            new { id = "author.b.map", kind = "map", sceneName = "pier", mapKey = "port",
+                sceneAssetPath = @"assets\LAKE.unity" } });
+        ResourcePackage(root, "author.c", "extra", "extra", "CAB-extra", null, "author.b");
+        var blocked = Inspect();
+        AssertEqual(0, blocked.Maps.Count);
+        AssertEqual(0, blocked.Ordered.Count);
+        AssertTrue(blocked.Issues.Any(i => i.Message.Contains("author.b.map") && i.Message.Contains("author.map.world")));
+        AssertTrue(blocked.Issues.Any(i => i.Stage == "dependency" && i.ModId == "author.c"));
+    });
 }
 
 static void TemplateOrder()

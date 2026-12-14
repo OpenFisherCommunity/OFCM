@@ -447,6 +447,7 @@ func normalizeContent(values []ContentDefinition) ([]ContentDefinition, error) {
 		return nil, fmt.Errorf("too_many_content_definitions")
 	}
 	out := make([]ContentDefinition, 0, len(values))
+	mapAliases := make(map[string]string)
 	seen := make(map[string]struct{}, len(values))
 	for _, value := range values {
 		id := strings.TrimSpace(value.ID)
@@ -479,6 +480,11 @@ func normalizeContent(values []ContentDefinition) ([]ContentDefinition, error) {
 			}
 			properties[key] = val
 		}
+		if strings.EqualFold(kind, "map") {
+			if err := claimMapAliases(mapAliases, id, properties, data); err != nil {
+				return nil, err
+			}
+		}
 		out = append(out, ContentDefinition{
 			ID:          id,
 			OwnerModID:  strings.TrimSpace(value.OwnerModID),
@@ -490,6 +496,51 @@ func normalizeContent(values []ContentDefinition) ([]ContentDefinition, error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, nil
+}
+
+// Keep one map per alias in the active content set, including legacy data fields.
+func claimMapAliases(owners map[string]string, id string, properties map[string]string, raw json.RawMessage) error {
+	var data map[string]any
+	if err := json.Unmarshal(raw, &data); err != nil {
+		return err
+	}
+	aliases := []string{id}
+	for _, field := range []struct{ name, legacy string }{
+		{"mapKey", "map_key"}, {"sceneName", "scene_name"},
+		{"serverLocationKey", "server_location_key"}, {"sceneAssetPath", "scene_asset_path"},
+	} {
+		var chosen string
+		for _, key := range []string{field.name, field.legacy} {
+			for _, candidate := range []any{properties[key], data[key]} {
+				if candidate == nil {
+					continue
+				}
+				value, ok := candidate.(string)
+				if !ok {
+					return fmt.Errorf("invalid_map_field:%s:%s", id, key)
+				}
+				value = strings.TrimSpace(value)
+				if value == "" {
+					continue
+				}
+				if chosen != "" && chosen != value {
+					return fmt.Errorf("conflicting_map_field:%s:%s", id, field.name)
+				}
+				chosen = value
+			}
+		}
+		if chosen != "" {
+			aliases = append(aliases, chosen)
+		}
+	}
+	for _, alias := range aliases {
+		key := strings.ToLower(strings.ReplaceAll(alias, "\\", "/"))
+		if previous := owners[key]; previous != "" && previous != id {
+			return fmt.Errorf("map_alias_conflict:%s:%s:%s", alias, previous, id)
+		}
+		owners[key] = id
+	}
+	return nil
 }
 
 func normalizeItems(values []ItemDefinition) ([]ItemDefinition, error) {

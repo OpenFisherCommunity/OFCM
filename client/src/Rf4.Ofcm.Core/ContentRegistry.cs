@@ -14,7 +14,7 @@ internal sealed class ContentRegistry : IContentCatalog
     private readonly Dictionary<string, TypedEntry<FishContentDefinition>> _fish = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _itemSystemOwners = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _fishKeyOwners = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, string> _mapKeyOwners = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _mapIdsByAlias = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _assetOverrideOwners = new(StringComparer.OrdinalIgnoreCase);
 
     public IReadOnlyList<ContentDefinition> All => Snapshot(_entries.Values.Select(entry => entry.Definition));
@@ -163,12 +163,11 @@ internal sealed class ContentRegistry : IContentCatalog
 
         lock (_gate)
         {
-            ReserveUnique(_mapKeyOwners, map.MapKey, owner, "map key");
-            ReserveUnique(_mapKeyOwners, map.SceneName, owner, "map scene");
-            if (!string.IsNullOrWhiteSpace(map.ServerLocationKey))
-            {
-                ReserveUnique(_mapKeyOwners, map.ServerLocationKey, owner, "map server location");
-            }
+            var aliases = MapRoutes.Aliases(map).ToArray();
+            foreach (var alias in aliases)
+                if (_mapIdsByAlias.TryGetValue(alias, out var existing))
+                    throw new InvalidOperationException(
+                        $"OFCM map key conflict: '{alias}' identifies both '{existing}' and '{map.Id}'.");
             AddEntry(owner, new ContentDefinition(
                 owner,
                 map.Id,
@@ -177,6 +176,7 @@ internal sealed class ContentRegistry : IContentCatalog
                 BuildMapProperties(map),
                 map.DataJson));
             AddTypedEntry(_maps, owner, map.Id, map);
+            foreach (var alias in aliases) _mapIdsByAlias.Add(alias, map.Id);
             if (planned != null) _bundles.Add(map.Id, planned);
         }
     }
@@ -396,7 +396,8 @@ internal sealed class ContentRegistry : IContentCatalog
             RemoveOwned(_fish, ownerModId);
             RemoveOwnedKeys(_itemSystemOwners, ownerModId);
             RemoveOwnedKeys(_fishKeyOwners, ownerModId);
-            RemoveOwnedKeys(_mapKeyOwners, ownerModId);
+            foreach (var key in _mapIdsByAlias.Where(pair => !_maps.ContainsKey(pair.Value)).Select(pair => pair.Key).ToList())
+                _mapIdsByAlias.Remove(key);
             RemoveOwnedKeys(_assetOverrideOwners, ownerModId);
         }
     }

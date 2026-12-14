@@ -197,10 +197,7 @@ internal sealed class BepInExContentRuntime : IDisposable
         }
 
         var query = context.Arguments[0];
-        var map = _host.Content.Maps.FirstOrDefault(candidate =>
-            string.Equals(candidate.Id, query, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(candidate.MapKey, query, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(candidate.SceneName, query, StringComparison.OrdinalIgnoreCase));
+        var map = MapRoutes.Find(_host.Content.Maps, query);
         if (map is null)
         {
             return ChatCommandResult.HandledLocal($"Map not found: {query}");
@@ -467,10 +464,7 @@ internal sealed class BepInExContentRuntime : IDisposable
 
     public bool TryLoadScene(string sceneName)
     {
-        var map = _host.Content.Maps.FirstOrDefault(candidate =>
-            string.Equals(candidate.SceneName, sceneName, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(candidate.MapKey, sceneName, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(candidate.SceneAssetPath, sceneName, StringComparison.Ordinal));
+        var map = MapRoutes.Find(_host.Content.Maps, sceneName);
         return map is not null
             ? TryLoadUnityScene(map)
             : TryLoadUnityScene(sceneName);

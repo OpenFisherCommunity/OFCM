@@ -162,6 +162,20 @@ func parseOfcmFishDefinition(
 	}, nil
 }
 
+// MapLocationKey resolves the same level for authoritative travel and fish rosters.
+func (m OfcmContentMatch) MapLocationKey() string {
+	return mapLocationKey(parseOfcmJSONObject(m.DataJSON), parseOfcmJSONObject(m.PropertiesJSON))
+}
+
+func mapLocationKey(data, properties map[string]any) string {
+	for _, keys := range [][]string{{"serverLocationKey", "server_location_key"}, {"mapKey", "map_key"}, {"sceneName", "scene_name"}} {
+		if key := firstOfcmString(data, properties, keys...); key != "" {
+			return key
+		}
+	}
+	return ""
+}
+
 func indexOfcmMapFishRoster(
 	ctx context.Context,
 	tx *sql.Tx,
@@ -171,7 +185,7 @@ func indexOfcmMapFishRoster(
 ) error {
 	properties := parseOfcmJSONObject(definition.PropertiesJSON)
 	data := parseOfcmJSONObject(definition.DataJSON)
-	mapKey := firstOfcmString(data, properties, "serverLocationKey", "server_location_key", "mapKey", "map_key")
+	mapKey := mapLocationKey(data, properties)
 	if mapKey == "" {
 		mapKey = definition.ContentID
 	}

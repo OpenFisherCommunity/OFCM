@@ -97,7 +97,9 @@ $verified | Select-Object id, version, clientRuntime, serverRuntime, dependencie
 
 三个命令都报告 `dependencies` 和 `loadAfter` 的清单声明，组合加载顺序由 `validate` 计算。`clientRuntime`、`serverRuntime` 表示对应端的运行方式，未启用时为 null。`none` 表示无代码入口，该端仍可能声明内容。
 
-组合检查使用 `& $dev validate .\Mods --json`。返回 `schema=1`、`ok`、`manifests`、`disabled`、可加载的 Mod ID 顺序 `order`，以及 `items`、`gearModels`、`fish`、`bundles`、`nativeFiles` 和 `issues`。每条物品记录包含 `modId`、`contentId` 与解析后的 `systemId`。数字 ID 需要实际游戏目录，静态检查不会写入分配结果。每条问题包含 `stage`、`modId`、`message`。发现问题时退出码为 1。
+组合检查使用 `& $dev validate .\Mods --json`。返回 `schema=1`、`ok`、`manifests`、`disabled`、可加载的 Mod ID 顺序 `order`，以及 `items`、`gearModels`、`fish`、`maps`、`bundles`、`gameBundles`、`nativeFiles` 和 `issues`。每条物品记录包含 `modId`、`contentId` 与解析后的 `systemId`。数字 ID 需要实际游戏目录，静态检查不会写入分配结果。每条问题包含 `stage`、`modId`、`message`。发现问题时退出码为 1。
+
+`maps` 按地图 ID 列出通过预检的声明，包含所属 Mod、地图键、场景名、场景路径、Bundle 文件、服务端位置键、缩略图 ID 和资源依赖。`pointsOfInterest` 与 `fishRoster` 分别给出兴趣点和鱼种名册的条目数。冲突的地图和依赖它们的 Mod 会在 `issues` 中列出。包内场景路径在运行时由 Unity 确认。详见[多张地图共存](CONTENT_API.md#多张地图共存)。
 
 静态检查覆盖声明的内容 ID、物品、鱼种、地图标识、资源替换目标、原生文件和场景。发现冲突时，全部冲突方及依赖它们的 Mod 都从加载计划中移除。单包完整性仍用 `check` 检查，补丁基线用玩家端 `native plan` 检查。动态注册的内容只能在执行时校验。
 

@@ -8,6 +8,27 @@ import (
 
 const testHash = "3211c7f4a109ab41ac2b9884adea1a140f770e979d38ed697da2972c0abd3de5"
 
+func TestMapAliases(t *testing.T) {
+	first := ContentDefinition{ID: "a.map", Kind: "map", Properties: map[string]string{
+		"mapKey": "lake", "sceneName": "lake", "sceneAssetPath": "Assets/North.unity",
+	}, Data: json.RawMessage(`{"serverLocationKey":"level_north"}`)}
+	second := ContentDefinition{ID: "b.map", Kind: "map", Properties: map[string]string{"mapKey": "south"}}
+	if _, err := NormalizeContent([]ContentDefinition{first, second}); err != nil {
+		t.Fatal(err)
+	}
+	for _, alias := range []string{"A.MAP", "LAKE", "level_north", `assets\North.unity`} {
+		second.Properties["mapKey"] = alias
+		if _, err := NormalizeContent([]ContentDefinition{first, second}); err == nil ||
+			!strings.Contains(err.Error(), "a.map:b.map") {
+			t.Fatalf("expected conflict for %s, got %v", alias, err)
+		}
+	}
+	first.Properties["serverLocationKey"] = "wrong"
+	if _, err := NormalizeContent([]ContentDefinition{first}); err == nil || !strings.Contains(err.Error(), "conflicting_map_field") {
+		t.Fatalf("accepted inconsistent map fields: %v", err)
+	}
+}
+
 func TestNormalizeRequestSortsAndDeduplicates(t *testing.T) {
 	req, err := NormalizeRequest(HandshakeRequest{
 		APIVersion:   APIVersion,

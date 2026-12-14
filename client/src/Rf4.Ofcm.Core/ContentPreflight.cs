@@ -10,6 +10,7 @@ public sealed class ContentPreflight
     public IReadOnlyList<PlannedItem> Items { get; }
     public IReadOnlyList<PlannedFish> Fish { get; }
 
+    public IReadOnlyList<PlannedMap> Maps { get; private init; } = Array.Empty<PlannedMap>();
     public IReadOnlyList<GearModelRoute> GearModels { get; private init; } = Array.Empty<GearModelRoute>();
     public IReadOnlyList<PlannedBundle> Bundles { get; private init; } = Array.Empty<PlannedBundle>();
 
@@ -83,9 +84,8 @@ public sealed class ContentPreflight
             }
             foreach (var map in registry.Maps)
             {
-                foreach (var key in new[] { map.MapKey, map.SceneName, map.ServerLocationKey })
-                    if (!string.IsNullOrWhiteSpace(key))
-                        claims.Add(new Claim("map identity", key, mod.Id, map.Id));
+                foreach (var key in MapRoutes.Aliases(map))
+                    claims.Add(new Claim("map identity", key, mod.Id, map.Id));
             }
             foreach (var asset in registry.Assets.Where(asset => asset.IsAssetOverride))
                 claims.Add(new Claim("asset override",
@@ -112,6 +112,11 @@ public sealed class ContentPreflight
             }
         }
 
+        // A native scene and its map declaration can belong to the same Mod.
+        // Other Mods must not claim either the scene name or the Unity path.
+        claims.AddRange(claims.Where(c => c.Kind is "scene name" or "scene path")
+            .Select(c => c with { Kind = "map identity", Key = MapRoutes.Normalize(c.Key) }).ToArray());
+
         // Multiple readers can share a pristine archive, but even one native writer invalidates its identity.
         foreach (var group in bundles.Where(b => b.GameBundle != null).GroupBy(b => b.GameBundle!))
         {
@@ -135,6 +140,8 @@ public sealed class ContentPreflight
             foreach (var group in kind.GroupBy(c => c.Key, comparer))
             {
                 // A map may intentionally use the same key for several roles.
+                if (kind.Key == "map identity" && (group.All(c => c.Native) ||
+                    group.Select(c => c.Mod).Distinct(StringComparer.Ordinal).Count() == 1)) continue;
                 var owners = group.DistinctBy(c => (c.Mod, c.Id)).ToList();
                 if (owners.Count < 2 || CanCompose(owners)) continue;
                 var names = string.Join(", ", owners.Select(c => $"{c.Mod} ({c.Id})"));
@@ -206,6 +213,8 @@ public sealed class ContentPreflight
         species.Sort((a, b) => StringComparer.Ordinal.Compare(a.ContentId, b.ContentId));
         return new ContentPreflight(ordered, issues, items, species)
         {
+            Maps = ordered.SelectMany(mod => registries[mod.Id].Maps.Select(map => new PlannedMap(mod.Id, map)))
+                .OrderBy(row => row.Map.Id, StringComparer.Ordinal).ToArray(),
             GearModels = gearModels.Where(g => !blocked.Contains(g.ModId))
                 .OrderBy(g => g.GearId, StringComparer.Ordinal).ToArray(),
             Bundles = bundles.Where(b => !blocked.Contains(b.ModId))

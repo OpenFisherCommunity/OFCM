@@ -29,8 +29,7 @@ func (s *Server) OfcmTeleportBound(ctx context.Context, uid int64) bool {
 }
 
 // TeleportOfcmPlayer 把玩家权威地移动到指定地图/钓点（免旅费）。
-// 服务端只提交位置与游程状态，不主动推送切图响应体；客户端由场景加载后的
-// 1/13 登录恢复流程（GetPlayerLocation）自动同步到新位置。
+// 提交位置与游程状态后向在线会话推送切图响应体。
 // levelKey 为空时使用玩家当前所在地图（同图换钓点）。
 func (s *Server) TeleportOfcmPlayer(ctx context.Context, userID int64, levelKey string, spot int64) (OfcmTeleportResult, error) {
 	var result OfcmTeleportResult
@@ -49,8 +48,10 @@ func (s *Server) TeleportOfcmPlayer(ctx context.Context, userID int64, levelKey 
 		if key == "" {
 			key = travelLevelKey("")
 		}
-	} else {
-		key = travelLevelKey(key)
+	} else if !validLevelKey(key) {
+		// travelLevelKey silently substitutes the spawn level for an unknown key.
+		// A named Mod destination must never commit travel to a different map.
+		return result, fmt.Errorf("level_invalid: unknown OFCM destination %q", key)
 	}
 	scene := sceneForLevel(key)
 	nowUnix := time.Now().Unix()

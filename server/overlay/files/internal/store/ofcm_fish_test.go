@@ -10,6 +10,20 @@ import (
 	"rf4server/internal/ofcmschema"
 )
 
+func TestMapLocationKey(t *testing.T) {
+	for _, tc := range []struct{ properties, data, want string }{
+		{`{"serverLocationKey":"north"}`, `{"mapKey":"lake"}`, "north"},
+		{`{"mapKey":"lake"}`, `{"server_location_key":"north"}`, "north"},
+		{`{"sceneName":"scene"}`, `{"mapKey":"lake"}`, "lake"},
+		{`{"sceneName":"scene"}`, "{}", "scene"},
+	} {
+		m := OfcmContentMatch{PropertiesJSON: tc.properties, DataJSON: tc.data}
+		if got := m.MapLocationKey(); got != tc.want {
+			t.Fatalf("got %q, want %q", got, tc.want)
+		}
+	}
+}
+
 func TestOfcmFishRosterAndDefinitionsArePlayerScoped(t *testing.T) {
 	db, err := Open(filepath.Join(t.TempDir(), "ofcm-fish.db"))
 	if err != nil {
