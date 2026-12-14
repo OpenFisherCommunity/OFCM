@@ -16,6 +16,12 @@ internal sealed record ModValidation(int Manifests, int Disabled, IReadOnlyList<
             discovery.Issues.Concat(resolution.Issues).ToList(), resolution.Items, resolution.Fish, resolution.Bundles, resolution.GearModels, resolution.Maps);
     }
 
+    private static object DescribeEnvironment(MapEnvironment env) => new {
+        weatherTemplate = env.WeatherTemplate, oceanRenderer = env.OceanRenderer, waterRects = env.WaterRects,
+        fog = env.Fog, fogDensity = env.FogDensity, ambientIntensity = env.AmbientIntensity,
+        reflectionIntensity = env.ReflectionIntensity
+    };
+
     public void Print(bool json = false)
     {
         if (json)
@@ -41,6 +47,7 @@ internal sealed record ModValidation(int Manifests, int Disabled, IReadOnlyList<
                     mapKey = row.Map.MapKey, sceneName = row.Map.SceneName, sceneAssetPath = row.Map.SceneAssetPath,
                     assetBundleFile = row.Map.AssetBundleFile, serverLocationKey = row.Map.ServerLocationKey,
                     serverTravel = MapRoutes.UsesServerTravel(row.Map),
+                    environment = DescribeEnvironment(MapEnvironment.ForMap(row.Map)),
                     mapViews = new { previewAssetId = MapViews.ForMap(row.Map).PreviewAssetId,
                         minimapAssetId = MapViews.ForMap(row.Map).MinimapAssetId, maskAssetId = MapViews.ForMap(row.Map).MaskAssetId },
                     sceneObjects = MapSceneObject.ForMap(row.Map).Select(obj =>

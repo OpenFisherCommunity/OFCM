@@ -9,6 +9,7 @@
 *.md text eol=lf
 *.yml text eol=lf
 *.yaml text eol=lf
-*.patch text eol=lf
+# Unified context lines add a space before the source indentation.
+*.patch text eol=lf whitespace=-space-before-tab
 *.csproj text eol=lf
 *.sln text eol=crlf

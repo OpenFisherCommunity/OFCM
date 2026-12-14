@@ -9,24 +9,29 @@ namespace Rf4.Ofcm.BepInEx;
 
 internal sealed partial class BepInExContentRuntime
 {
-    private readonly bool _hasSceneObjects;
+    private readonly bool _hasSceneBindings;
     private readonly List<GameObject> _sceneInstances = new();
     private int? _objectSceneHandle;
     private long _nextSceneCheck;
 
     private void TickSceneObjects()
     {
-        if (!_hasSceneObjects || Environment.TickCount64 < _nextSceneCheck) return;
+        if (!_hasSceneBindings || Environment.TickCount64 < _nextSceneCheck) return;
         _nextSceneCheck = Environment.TickCount64 + 500;
         try
         {
             var scene = SceneManager.GetActiveScene();
             if (!scene.IsValid() || !scene.isLoaded || scene.handle == _objectSceneHandle) return;
+            // Unity stores RenderSettings per scene. Never write the previous
+            // scene's values into the newly active scene.
+            _restoreEnvironment = null;
             ClearSceneObjects();
             _objectSceneHandle = scene.handle;
             if (scene.buildIndex >= 0) return;
             var map = CurrentMap(scene);
-            if (map == null || MapSceneObject.ForMap(map).Count == 0) return;
+            if (map == null) return;
+            ApplyEnvironment(scene.handle, map);
+            if (MapSceneObject.ForMap(map).Count == 0) return;
             MountSceneObjects(scene, map);
         }
         catch (Exception ex)

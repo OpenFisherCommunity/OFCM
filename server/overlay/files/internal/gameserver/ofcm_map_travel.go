@@ -62,3 +62,15 @@ func requestedMap(ctx *Ctx, key string) (store.OfcmMapTravel, bool) {
 	}
 	return dest, true
 }
+
+// Fishing reports a scene name on some clients. Weather and map rosters
+// are stored under the server location key.
+func (s *Server) ofcmFishingLevel(uid int64, loc string) string {
+	if s == nil || s.DB == nil || uid <= 0 || validLevelKey(loc) {
+		return loc
+	}
+	if dest, ok, err := s.mapDestination(uid, loc); err == nil && ok {
+		return dest.LevelKey
+	}
+	return loc
+}

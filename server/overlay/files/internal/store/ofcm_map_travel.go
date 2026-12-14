@@ -79,3 +79,23 @@ func (d *DB) OfcmMapRegistered(ctx context.Context, key string) (bool, error) {
 	}
 	return exists, err
 }
+
+// CheckOfcmSpot runs inside the settlement transaction. Only the installed
+// definition can constrain a route. Older maps without bindings stay open.
+func CheckOfcmSpot(ctx context.Context, tx *sql.Tx, dest OfcmMapTravel, spot int64) error {
+	var restricted, found bool
+	err := tx.QueryRowContext(ctx, `SELECT COUNT(*)>0,COUNT(*) FILTER (WHERE json_extract(s.value,'$.spot')=?)>0
+        FROM ofcm_content_definition d
+        JOIN ofcm_mod_install mi ON mi.mod_id=d.mod_id AND mi.enabled=1
+        JOIN json_each(d.data_json,'$.spotSpawns') s
+        WHERE d.mod_id=? AND d.content_id=? AND lower(d.kind)='map'
+          AND d.content_hash=COALESCE(NULLIF(mi.contract_hash,''),mi.server_hash)`,
+		spot, dest.ModID, dest.MapID).Scan(&restricted, &found)
+	if err != nil {
+		return err
+	}
+	if restricted && !found {
+		return fmt.Errorf("map_spot_unknown:%s:%d", dest.MapID, spot)
+	}
+	return nil
+}

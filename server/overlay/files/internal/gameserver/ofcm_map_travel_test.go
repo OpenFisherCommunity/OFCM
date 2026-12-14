@@ -36,6 +36,15 @@ func TestOfcmIndependentTravelAndRestore(t *testing.T) {
 	if _, found, err := store.OfcmMapDestination(ctx, db.SQL, uid+1, "lake_a"); err != nil || found {
 		t.Fatalf("unbound player: %v %v", found, err)
 	}
+	exec(`UPDATE ofcm_mod_install SET server_hash='maps-a' WHERE mod_id='author.a'`)
+	if err := db.SaveOfcmContentDefinitions(ctx, "maps-a", []store.OfcmContentDefinition{{
+		ModID: "author.a", ContentID: "author.a.lake", Kind: "map",
+		PropertiesJSON: `{"serverLocationKey":"lake_a","sceneName":"scene_a"}`,
+		DataJSON: `{"fishRoster":[{"fishKey":"perch","weight":3}],"waterRects":{"lake_a":[{"x":10,"z":20,"sx":5,"sz":4}]},
+            "spotSpawns":[{"spot":4,"poiId":"camp"},{"spot":7,"poiId":"pier"},{"spot":9,"poiId":"home"}]}`,
+	}}); err != nil {
+		t.Fatal(err)
+	}
 	srv := newLocationTestServer(t, db)
 	sess := locationTestSession(srv, uid)
 	srv.sessions[sess.ID] = sess
@@ -45,6 +54,22 @@ func TestOfcmIndependentTravelAndRestore(t *testing.T) {
 	result, err := srv.TeleportOfcmMap(ctx, uid, "lake_a", 4, "author.a", "author.a.lake")
 	if err != nil || result.Level != "lake_a" || result.Scene != "scene_a" || result.Spot != 4 || srv.currentLevel(uid) != "lake_a" {
 		t.Fatalf("teleport: %+v %v", result, err)
+	}
+	now := time.Now()
+	if want, got := sess.weatherAt("lake_a", now), sess.weatherAt("scene_a", now); !want.known || got != want {
+		t.Fatalf("weather alias: %+v, %+v", want, got)
+	}
+	if key := srv.cachedResolveStatLoc(ctx, fishRollContext{uid: uid, cache: newFishingRollCache()}, "scene_a"); key != "lake_a" {
+		t.Fatalf("roster alias: %s", key)
+	}
+	if near, ok := srv.waterWithinForOfcm(ctx, uid, "scene_a", 10, 20, 1); !ok || !near {
+		t.Fatal("water alias")
+	}
+	if _, err := srv.TeleportOfcmMap(ctx, uid, "lake_a", 99, "author.a", "author.a.lake"); err == nil || err.Error() != "map_spot_unknown:author.a.lake:99" {
+		t.Fatalf("unknown spot accepted: %v", err)
+	}
+	if loc, err := db.GetPlayerLocation(ctx, uid); err != nil || loc == nil || loc.Spot != 4 {
+		t.Fatalf("unknown spot changed saved location: %+v", loc)
 	}
 	enter := func(s *Server, key, want, scene string) {
 		t.Helper()

@@ -375,7 +375,7 @@ index 4c3cc0f..127a7fc 100644
  		}
  		if !errors.Is(err, sql.ErrNoRows) {
 diff --git a/internal/gameserver/fishing_roll_cache.go b/internal/gameserver/fishing_roll_cache.go
-index f00cdf0..65ee6b9 100644
+index f00cdf0..d37c4a1 100644
 --- a/internal/gameserver/fishing_roll_cache.go
 +++ b/internal/gameserver/fishing_roll_cache.go
 @@ -110,7 +110,9 @@ func (s *Server) cachedSpeciesMinG(ctx context.Context, c fishRollContext, key s
@@ -389,30 +389,36 @@ index f00cdf0..65ee6b9 100644
  		`SELECT COALESCE(min_g,0) FROM species_weight WHERE fish_key=?`, key).Scan(&v); err != nil {
  		v = 0
  	}
-@@ -129,7 +131,11 @@ func (s *Server) cachedResolveStatLoc(ctx context.Context, c fishRollContext, lo
+@@ -129,7 +131,14 @@ func (s *Server) cachedResolveStatLoc(ctx context.Context, c fishRollContext, lo
  	}
  	cache := rollCache(c)
  	if cache == nil {
 -		return s.DB.ResolveStatLoc(ctx, loc)
 +		value := s.DB.ResolveStatLoc(ctx, loc)
-+		if value == "" && s.DB.OfcmMapRosterExists(ctx, c.uid, loc) {
-+			value = loc
++		if value == "" {
++			level := s.ofcmFishingLevel(c.uid, loc)
++			if s.DB.OfcmMapRosterExists(ctx, c.uid, level) {
++				value = level
++			}
 +		}
 +		return value
  	}
  	cache.mu.Lock()
  	if value, ok := cache.statLocs[loc]; ok {
-@@ -138,6 +144,9 @@ func (s *Server) cachedResolveStatLoc(ctx context.Context, c fishRollContext, lo
+@@ -138,6 +147,12 @@ func (s *Server) cachedResolveStatLoc(ctx context.Context, c fishRollContext, lo
  	}
  	cache.mu.Unlock()
  	value := s.DB.ResolveStatLoc(ctx, loc)
-+	if value == "" && s.DB.OfcmMapRosterExists(ctx, c.uid, loc) {
-+		value = loc
++	if value == "" {
++		level := s.ofcmFishingLevel(c.uid, loc)
++		if s.DB.OfcmMapRosterExists(ctx, c.uid, level) {
++			value = level
++		}
 +	}
  	cache.mu.Lock()
  	cache.statLocs[loc] = value
  	cache.mu.Unlock()
-@@ -150,7 +159,7 @@ func (s *Server) cachedLocRoster(ctx context.Context, c fishRollContext, statLoc
+@@ -150,7 +165,7 @@ func (s *Server) cachedLocRoster(ctx context.Context, c fishRollContext, statLoc
  	}
  	cache := rollCache(c)
  	if cache == nil {
@@ -421,7 +427,7 @@ index f00cdf0..65ee6b9 100644
  	}
  	cache.mu.Lock()
  	if rows, ok := cache.rosters[statLoc]; ok {
-@@ -158,7 +167,7 @@ func (s *Server) cachedLocRoster(ctx context.Context, c fishRollContext, statLoc
+@@ -158,7 +173,7 @@ func (s *Server) cachedLocRoster(ctx context.Context, c fishRollContext, statLoc
  		return rows, nil
  	}
  	cache.mu.Unlock()
@@ -430,7 +436,7 @@ index f00cdf0..65ee6b9 100644
  	if err != nil {
  		return nil, err
  	}
-@@ -174,6 +183,12 @@ func (s *Server) cachedGradeLines(ctx context.Context, c fishRollContext, key st
+@@ -174,6 +189,12 @@ func (s *Server) cachedGradeLines(ctx context.Context, c fishRollContext, key st
  	}
  	cache := rollCache(c)
  	if cache == nil {
@@ -443,7 +449,7 @@ index f00cdf0..65ee6b9 100644
  		val, trophy, blue := s.DB.GradeLines(ctx, key)
  		return cachedGradeLines{val: val, trophy: trophy, blue: blue}
  	}
-@@ -183,7 +198,13 @@ func (s *Server) cachedGradeLines(ctx context.Context, c fishRollContext, key st
+@@ -183,7 +204,13 @@ func (s *Server) cachedGradeLines(ctx context.Context, c fishRollContext, key st
  		return lines
  	}
  	cache.mu.Unlock()
@@ -458,7 +464,7 @@ index f00cdf0..65ee6b9 100644
  	lines := cachedGradeLines{val: val, trophy: trophy, blue: blue}
  	cache.mu.Lock()
  	cache.gradeLines[key] = lines
-@@ -197,6 +218,9 @@ func (s *Server) cachedSpeciesLengthKP(ctx context.Context, c fishRollContext, k
+@@ -197,6 +224,9 @@ func (s *Server) cachedSpeciesLengthKP(ctx context.Context, c fishRollContext, k
  	}
  	cache := rollCache(c)
  	if cache == nil {
@@ -468,7 +474,7 @@ index f00cdf0..65ee6b9 100644
  		k, p := s.DB.SpeciesLengthKP(ctx, key)
  		return calibratedLengthKP(key, k, p)
  	}
-@@ -206,7 +230,12 @@ func (s *Server) cachedSpeciesLengthKP(ctx context.Context, c fishRollContext, k
+@@ -206,7 +236,12 @@ func (s *Server) cachedSpeciesLengthKP(ctx context.Context, c fishRollContext, k
  		return values[0], values[1]
  	}
  	cache.mu.Unlock()
@@ -482,7 +488,7 @@ index f00cdf0..65ee6b9 100644
  	k, p = calibratedLengthKP(key, k, p)
  	cache.mu.Lock()
  	cache.lengthKP[key] = [2]float64{k, p}
-@@ -338,6 +367,9 @@ func (s *Server) cachedLocalBaitEvidence(ctx context.Context, c fishRollContext,
+@@ -338,6 +373,9 @@ func (s *Server) cachedLocalBaitEvidence(ctx context.Context, c fishRollContext,
  func (s *Server) cachedSettleStatics(ctx context.Context, c fishRollContext, key string) [6]int64 {
  	cache := rollCache(c)
  	if cache == nil {
@@ -492,7 +498,7 @@ index f00cdf0..65ee6b9 100644
  		return s.settleStatics(ctx, key)
  	}
  	cache.mu.Lock()
-@@ -346,7 +378,12 @@ func (s *Server) cachedSettleStatics(ctx context.Context, c fishRollContext, key
+@@ -346,7 +384,12 @@ func (s *Server) cachedSettleStatics(ctx context.Context, c fishRollContext, key
  		return values
  	}
  	cache.mu.Unlock()
@@ -506,7 +512,7 @@ index f00cdf0..65ee6b9 100644
  	cache.mu.Lock()
  	cache.settleStatics[key] = values
  	cache.mu.Unlock()
-@@ -356,7 +393,12 @@ func (s *Server) cachedSettleStatics(ctx context.Context, c fishRollContext, key
+@@ -356,7 +399,12 @@ func (s *Server) cachedSettleStatics(ctx context.Context, c fishRollContext, key
  func (s *Server) cachedFishEcology(ctx context.Context, c fishRollContext, key string) fishEcologyProfile {
  	cache := rollCache(c)
  	if cache == nil {
@@ -520,7 +526,7 @@ index f00cdf0..65ee6b9 100644
  	}
  	cache.mu.Lock()
  	if cache.fishEcologyLoaded[key] {
-@@ -366,6 +408,10 @@ func (s *Server) cachedFishEcology(ctx context.Context, c fishRollContext, key s
+@@ -366,6 +414,10 @@ func (s *Server) cachedFishEcology(ctx context.Context, c fishRollContext, key s
  	}
  	cache.mu.Unlock()
  	profile := s.fishEcology(ctx, key)
@@ -556,7 +562,7 @@ index d5af306..906e059 100644
  	if row.ItemID != "" {
  		return s.DB.GetItemDefByItemID(ctx, row.ItemID)
 diff --git a/internal/gameserver/handlers_game.go b/internal/gameserver/handlers_game.go
-index fd9826a..6d18923 100644
+index fd9826a..5645bc2 100644
 --- a/internal/gameserver/handlers_game.go
 +++ b/internal/gameserver/handlers_game.go
 @@ -482,7 +482,16 @@ func hPlace(ctx *Ctx) ([]byte, bool) {
@@ -577,7 +583,7 @@ index fd9826a..6d18923 100644
  	nowUnix := time.Now().Unix()
  	body, err := ctx.Sess.Srv.buildMapDobBody(ctx.Sess.Userid, key, nowUnix)
  	if err != nil {
-@@ -501,79 +510,90 @@ func hPlace(ctx *Ctx) ([]byte, bool) {
+@@ -501,79 +510,93 @@ func hPlace(ctx *Ctx) ([]byte, bool) {
  // 时已回业务错误，调用方必须中止切图。事务内先取得 profile 写锁再读当前地图，
  // 并发的重复切图因此串行执行，后一个请求能看到前一个已提交的位置而不重复扣款。
  func settleTravel(ctx *Ctx, level, scene string, spot int64, charge bool) (charged, ok bool) {
@@ -665,6 +671,9 @@ index fd9826a..6d18923 100644
  		}
 -		if !free {
 -			if err := applyWalletTx(cctx, tx, uid, -cost, 0,
++		if err := store.CheckOfcmSpot(ctx, tx, dest, spot); err != nil {
++			return false, err
++		}
 +	}
 +	sameLevel := current == level
 +
@@ -703,17 +712,17 @@ index fd9826a..6d18923 100644
 -		ctx.Log.Warn("切图事务提交失败，扣款已回滚", "level", level, "err", err)
 -		ctx.ReplyFailure("System.InvalidOperationException", "切图结算失败，请重试")
 -		return false, false
--	}
--	if charged {
--		ctx.Log.Info("切图扣银币", "level", level, "silver", -cost)
 +		return false, fmt.Errorf("commit: %w", err)
  	}
+-	if charged {
+-		ctx.Log.Info("切图扣银币", "level", level, "silver", -cost)
+-	}
 -	return charged, true
 +	return charged, nil
  }
  
  // hTravel 处理 1/14 切图，返回 [dob(205), 护网快照(800), 玩家档案(307), null]。
-@@ -589,7 +609,11 @@ func hTravel(ctx *Ctx) ([]byte, bool) {
+@@ -589,7 +612,11 @@ func hTravel(ctx *Ctx) ([]byte, bool) {
  			key = v
  		}
  	}
@@ -726,7 +735,7 @@ index fd9826a..6d18923 100644
  	sess := ctx.Sess
  	oldLevel := sess.Srv.currentLevel(sess.Userid)
  	// 凭证地图不再在入口一律拒绝：settleTravel 在同一事务内判断有效
-@@ -602,8 +626,7 @@ func hTravel(ctx *Ctx) ([]byte, bool) {
+@@ -602,8 +629,7 @@ func hTravel(ctx *Ctx) ([]byte, bool) {
  		ctx.Log.Warn("1/14 travel 构造失败", "level", key, "err", err)
  		return nil, false
  	}
@@ -736,7 +745,7 @@ index fd9826a..6d18923 100644
  	if ints := treeIntsDeep(ctx.Tree); len(ints) > 0 {
  		spot = int64(ints[0])
  	}
-@@ -651,23 +674,33 @@ func hEnterMap(ctx *Ctx) ([]byte, bool) {
+@@ -651,23 +677,33 @@ func hEnterMap(ctx *Ctx) ([]byte, bool) {
  	}
  
  	level, scene, spot := spawnLevelKey, sceneForLevel(spawnLevelKey), int64(0)
@@ -785,7 +794,7 @@ index fd9826a..6d18923 100644
  	}
  	// 空请求只恢复上次位置；银币票停留没有 access 记录，不能直接用
  	// tripLevelLocked 判断。只有上次地图明确依赖已到期钓鱼游且之后没有
-@@ -684,6 +717,11 @@ func hEnterMap(ctx *Ctx) ([]byte, bool) {
+@@ -684,6 +720,11 @@ func hEnterMap(ctx *Ctx) ([]byte, bool) {
  		ctx.Log.Warn("1/13 出生点定位构造失败", "level", level, "err", err)
  		return nil, false
  	}
@@ -797,7 +806,7 @@ index fd9826a..6d18923 100644
  	charged, ok := settleTravel(ctx, level, scene, spot, charge)
  	if !ok {
  		return nil, true
-@@ -1062,7 +1100,7 @@ func hCast(ctx *Ctx) ([]byte, bool) {
+@@ -1062,7 +1103,7 @@ func hCast(ctx *Ctx) ([]byte, bool) {
  	scheduled := false
  	if hasPos {
  		const waterReachM = 15.0
@@ -1926,7 +1935,7 @@ index 4bed64b..3c75c74 100644
  	}
  	return spawnLevelKey
 diff --git a/internal/gameserver/fishing_weather_context.go b/internal/gameserver/fishing_weather_context.go
-index 4095ab6..fb717d8 100644
+index 4095ab6..6238b40 100644
 --- a/internal/gameserver/fishing_weather_context.go
 +++ b/internal/gameserver/fishing_weather_context.go
 @@ -1,7 +1,6 @@
@@ -1959,3 +1968,16 @@ index 4095ab6..fb717d8 100644
  	sess.weatherMu.Lock()
  	if sess.weatherPlans == nil {
  		sess.weatherPlans = make(map[string]fishingWeatherPlan)
+@@ -116,7 +107,11 @@ func (sess *Session) weatherAt(loc string, now time.Time) fishingWeather {
+ 	sess.weatherMu.RUnlock()
+ 	if !ok && sess.Srv != nil && sess.Srv.DB != nil {
+ 		// 钓鱼上报场景名，沿用公共地点解析；未知场景不回退出生地图。
+-		if level := sess.Srv.DB.ResolveLevelKey(sess.Srv.dbCtx(), loc); level != "" {
++		level := sess.Srv.DB.ResolveLevelKey(sess.Srv.dbCtx(), loc)
++		if level == "" {
++			level = sess.Srv.ofcmFishingLevel(sess.Userid, loc)
++		}
++		if level != "" {
+ 			sess.weatherMu.RLock()
+ 			plan, ok = sess.weatherPlans[level]
+ 			sess.weatherMu.RUnlock()
