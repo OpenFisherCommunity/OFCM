@@ -148,6 +148,7 @@ internal sealed class ContentRegistry : IContentCatalog
             map = new MapContentDefinition(map.Id, map.MapKey, map.DisplayName, map.SceneName, map.AssetBundleFile,
                 map.SceneAssetPath, map.ThumbnailAssetId, map.ServerLocationKey, map.Properties, map.Dependencies, data.ToJsonString());
         }
+        _ = MapRoutes.UsesServerTravel(map);
         if (string.IsNullOrWhiteSpace(map.MapKey) || string.IsNullOrWhiteSpace(map.SceneName))
         {
             throw new ArgumentException("Map key and scene name are required.", nameof(map));

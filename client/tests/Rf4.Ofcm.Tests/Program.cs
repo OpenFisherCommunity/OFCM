@@ -27,6 +27,7 @@ var tests = new (string Name, Action Run)[]
     ("asset override conflicts are rejected", AssetOverrideConflictsAreRejected),
     ("map identity conflicts are rejected", MapIdentityConflictsAreRejected),
     ("independent maps resolve one streamed scene", MapSceneSelection),
+    ("map travel requires a matching server destination", MapTravelConfirmation),
     ("map aliases are shared across lookup and preflight", MapAliasClaims),
     ("templates precede derived items without changing allocations", TemplateOrder),
     ("template cycles isolate only involved mods and dependents", TemplateCycles),
@@ -356,6 +357,62 @@ static void MapSceneSelection()
         catch (InvalidDataException e) when (e.Message.Contains(map.Id) && e.Message.Contains("sceneAssetPath")) { return; }
         throw new Exception($"Unexpected scene match for {map.Id}");
     }
+}
+
+static void MapTravelConfirmation()
+{
+    static MapContentDefinition Map(string data, string? location = "lake.server", string scene = "lake_scene") =>
+        new("author.lake", "lake", "Lake", scene, serverLocationKey: location, dataJson: data);
+
+    const string travel = """{"travel":{"templateLevelKey":"level_001_lake","defaultSpot":0}}""";
+    var map = Map(travel);
+    AssertTrue(MapRoutes.UsesServerTravel(map));
+    AssertTrue(MapRoutes.UsesServerTravel(Map("""{"travel":{"templateLevelKey":"lake_2"}}""", null)));
+    AssertEqual("lake", MapRoutes.LocationKey(Map(travel, null)));
+    AssertTrue(!MapRoutes.UsesServerTravel(Map("{}")));
+    AssertTrue(!MapRoutes.UsesServerTravel(Map("legacy")));
+    foreach (var bad in new[]
+    {
+        Map("""{"travel":null}"""), Map("""{"travel":{}}"""),
+        Map(travel.Replace("level_001_lake", "LAKE.server")),
+        Map(travel.Replace("level_001_lake", "../lake")),
+        Map(travel.Replace("defaultSpot", "defaultSpots")),
+        Map(travel.Replace(":0", ":-1")), Map(travel.Replace(":0", ":4294967296")),
+        Map(travel.Replace(":0", ":1.2")), Map(travel.Replace(":0", ":null")),
+        Map(travel, "/lake"), Map(travel, scene: "x/y")
+    })
+    {
+        try { new ContentRegistry().RegisterMap("author", bad); }
+        catch (InvalidDataException ex) when (ex.Message.Contains("data.travel")) { continue; }
+        throw new Exception($"Invalid travel route accepted for {bad.Id}: {bad.DataJson}");
+    }
+
+    const string result = """{"level":"lake.server","scene":"lake_scene","spot":0}""";
+    const string confirmation = """{"mapId":"author.lake","teleported":true,"result":""" + result + "}";
+    AssertTrue(MapRoutes.MatchesTravelResult(map, result, false));
+    AssertTrue(MapRoutes.MatchesTravelResult(map, confirmation, true));
+    foreach (var invalid in new[]
+    {
+        confirmation.Replace("author.lake", "other.lake"), confirmation.Replace("true", "false"),
+        confirmation.Replace("lake.server", "lake"), confirmation.Replace("lake_scene", "wrong_scene"),
+        """{"mapId":"author.lake"}""", """{"mapId":"author.lake","teleported":true}""", result, "{"
+    })
+        AssertTrue(!MapRoutes.MatchesTravelResult(map, invalid, true));
+
+    var registry = new ContentRegistry();
+    registry.RegisterMap("author", map);
+    registry.RegisterMap("author", new MapContentDefinition("author.old", "old", "Old", "old"));
+    var logger = new CollectingOfcmLogger();
+    using var transport = new FakeStateTransport();
+    using var service = new MapRuntimeService(registry, new GameEventBus(logger), logger, transport);
+    transport.TeleportResult = new ModRpcResult(true, """{"queued":true}""", httpStatusCode: 200);
+    AssertTrue(service.TeleportAsync("old").GetAwaiter().GetResult().Ok);
+    var rejected = service.TeleportAsync("lake").GetAwaiter().GetResult();
+    AssertTrue(!rejected.Ok && rejected.HttpStatusCode == 200);
+    transport.TeleportResult = new ModRpcResult(true, result);
+    AssertTrue(service.TeleportAsync("lake.server").GetAwaiter().GetResult().Ok);
+    transport.TeleportResult = new ModRpcResult(false, "{}", "level_invalid");
+    AssertEqual("level_invalid", service.TeleportAsync("lake").GetAwaiter().GetResult().Error);
 }
 
 static void MapAliasClaims()
@@ -3523,6 +3580,7 @@ internal sealed class FakeNativePanelInterop : IGameInteropApi
 internal sealed class FakeStateTransport : IModRpcTransport, IDisposable
 {
     private readonly List<(string EventName, Action<ModRpcEvent> Handler)> _subscriptions = new();
+    public ModRpcResult? TeleportResult { get; set; }
     public string LastStateSetPayload { get; private set; } = string.Empty;
 
     public Task<ModRpcResult> CallAsync(
@@ -3531,6 +3589,7 @@ internal sealed class FakeStateTransport : IModRpcTransport, IDisposable
         string payloadJson,
         CancellationToken cancellationToken)
     {
+        if (method == "ofcm.map.teleport" && TeleportResult != null) return Task.FromResult(TeleportResult);
         if (string.Equals(method, "ofcm.state.get", StringComparison.Ordinal))
         {
             return Task.FromResult(new ModRpcResult(

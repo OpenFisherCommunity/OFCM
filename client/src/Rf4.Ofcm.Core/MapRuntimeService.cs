@@ -57,7 +57,7 @@ internal sealed class MapRuntimeService : IMapRuntimeService, IDisposable
         CancellationToken cancellationToken = default) =>
         InteractAsAsync(string.Empty, mapIdOrKey, pointOfInterestId, cancellationToken);
 
-    internal Task<ModRpcResult> TeleportAsAsync(
+    internal async Task<ModRpcResult> TeleportAsAsync(
         string modId,
         string mapIdOrKey,
         CancellationToken cancellationToken)
@@ -65,10 +65,17 @@ internal sealed class MapRuntimeService : IMapRuntimeService, IDisposable
         var map = FindMap(mapIdOrKey);
         if (map is null)
         {
-            return Task.FromResult(new ModRpcResult(false, "{}", $"Map not found: {mapIdOrKey}"));
+            return new ModRpcResult(false, "{}", $"Map not found: {mapIdOrKey}");
         }
         var payload = JsonSerializer.Serialize(new { mapId = map.Id });
-        return _rpcTransport.CallAsync(modId, "ofcm.map.teleport", payload, cancellationToken);
+        var result = await _rpcTransport.CallAsync(modId, "ofcm.map.teleport", payload, cancellationToken)
+            .ConfigureAwait(false);
+        if (result.Ok && MapRoutes.UsesServerTravel(map) &&
+            !MapRoutes.MatchesTravelResult(map, result.ResultJson, eventPayload: false))
+            return new ModRpcResult(false, result.ResultJson,
+                $"Server did not confirm map '{map.Id}'. Check the server package and Overlay.",
+                result.HttpStatusCode, result.RetryAfter);
+        return result;
     }
 
     internal Task<ModRpcResult> InteractAsAsync(

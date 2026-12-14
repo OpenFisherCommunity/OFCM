@@ -173,6 +173,13 @@ internal sealed class BepInExRpcEventBridge : IDisposable
             _log.LogWarning($"OFCM map teleport ignored: map not registered on client: {mapId}");
             return;
         }
+        _contentRuntime.FinishMapRequest(map);
+        if (MapRoutes.UsesServerTravel(map) && !MapRoutes.MatchesTravelResult(map, value.PayloadJson, eventPayload: true))
+        {
+            _log.LogWarning($"OFCM map event ignored: no matching server location for {map.Id}.");
+            _contentRuntime.ShowTravelMessage($"Server did not confirm travel to {map.DisplayName}.");
+            return;
+        }
         if (string.IsNullOrWhiteSpace(map.AssetBundleFile))
         {
             // vanilla 场景（无 OFCM AssetBundle）：不在 build settings 里，
@@ -187,6 +194,7 @@ internal sealed class BepInExRpcEventBridge : IDisposable
         var sceneName = string.IsNullOrWhiteSpace(map.SceneName) ? map.MapKey : map.SceneName;
         if (string.IsNullOrWhiteSpace(sceneName) || !_contentRuntime.TryLoadScene(map))
         {
+            _contentRuntime.ShowTravelMessage($"Map scene unavailable: {map.DisplayName} ({sceneName}).");
             _log.LogWarning($"OFCM map teleport failed: scene unavailable for {map.Id} ({sceneName}).");
             return;
         }

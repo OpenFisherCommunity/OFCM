@@ -40,6 +40,7 @@ internal sealed record ModValidation(int Manifests, int Disabled, IReadOnlyList<
                 maps = Maps.Select(row => new { modId = row.ModId, contentId = row.Map.Id,
                     mapKey = row.Map.MapKey, sceneName = row.Map.SceneName, sceneAssetPath = row.Map.SceneAssetPath,
                     assetBundleFile = row.Map.AssetBundleFile, serverLocationKey = row.Map.ServerLocationKey,
+                    serverTravel = MapRoutes.UsesServerTravel(row.Map),
                     thumbnailAssetId = row.Map.ThumbnailAssetId, dependencies = row.Map.Dependencies,
                     pointsOfInterest = row.Map.PointsOfInterest.Count, fishRoster = row.Map.FishRoster.Count }),
                 gearModels = GearModels.Select(g => new { modId = g.ModId, gearId = g.GearId,

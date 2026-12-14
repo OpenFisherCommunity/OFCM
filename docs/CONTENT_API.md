@@ -105,7 +105,9 @@ OFCM 在真实游戏物品目录中按稳定顺序为所有已启用 Mod 分配�
 
 ### 登记独立旅行地点
 
-在服务端内容文件的地图 `data` 里加入上例的 `travel`，重新安装服务端包。
+在客户端和服务端的地图 `data` 里加入相同的 `travel`，重新安装服务端包。
+服务端需要声明 `content.maps` 能力。地点键、场景名和模板键长度为 1 到 128，
+首字符可用英文字母、数字或下划线，其余字符还可用点和连字符。
 服务端只从已安装的包登记地点。客户端握手或单独提供场景 Bundle 无法新增旅行地点。
 没有 `travel` 的地图仍可用于原版地点扩展或单独加载场景。
 
@@ -354,7 +356,22 @@ OFCM 握手并包含在玩家内容绑定中。
   在事务内免旅费落位（写位置 + 游程状态），并回推带 `teleported:true` 的
   SSE；客户端宿主完成场景切换后由 mod 在 `SceneChangedEvent` 里写落点坐标。
   参考样例 `client/samples/Rf4.Ofcm.MapTeleportSample`。
-- 不带 `spot`：保持既有语义（校验地图内容后回推场景切换事件）。
+- 不带 `spot` 时，已登记的旅行地点使用服务端的 `defaultSpot` 走上述流程。
+  未登记的地图仅回推场景请求，返回 `{"queued":true}`。对客户端声明了
+  `data.travel` 的地图，这种回显会让 `TeleportAsync` 返回 `Ok=false`。
+
+在聊天框输入 `!map` 或 `!ofcm maps` 打开 OFCM 地图面板，每页 6 张。
+关闭 `EnableDefaultOverlay` 或面板不可用时，命令改为输出文字列表。
+也可直接输入 `!map <地图 ID 或地图键>`。面板和命令使用同一套规则。
+
+- `Server` 表示客户端声明了 `data.travel`。客户端先检查场景包，再请求传送。
+  只有收到 `teleported:true` 且地图 ID、地点键和场景名都匹配的事件后，
+  OFCM 才加载独立场景。若服务端已确认位置但 15 秒内仍没有事件，
+  客户端提示重新连接以同步位置。
+- `Local` 表示没有旅行声明，命令只在本地请求加载场景，不会写入服务端位置。
+- `thumbnailAssetId` 可引用 Sprite、Texture2D 或带有
+  `PaperMapAsset.texturePapermap` 的预制体。只读取当前页的图片。
+  图片无法显示时仍可用文字按钮选择地图。
 
 服务端 Mod 可以声明 `player.teleport` 能力（写入 `server.capabilities`）：
 绑定该 Mod 的玩家在原版 1/14 切图时跨湖免旅费（`settleTravelTx` 免旅费通行）。

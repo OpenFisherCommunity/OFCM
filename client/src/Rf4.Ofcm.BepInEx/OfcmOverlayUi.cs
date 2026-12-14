@@ -5,7 +5,7 @@ using UnityEngine.UI;
 
 namespace Rf4.Ofcm.BepInEx;
 
-public sealed class OfcmOverlayUi : MonoBehaviour
+public sealed partial class OfcmOverlayUi : MonoBehaviour
 {
     private sealed class ToastView
     {
@@ -50,6 +50,7 @@ public sealed class OfcmOverlayUi : MonoBehaviour
         {
             return;
         }
+        ClearMapMenu();
         _shop = shop;
         _panelExpiresAt = Time.realtimeSinceStartup + 30f;
         OwnCursor();
@@ -78,6 +79,7 @@ public sealed class OfcmOverlayUi : MonoBehaviour
     // 确认面板：用户点"确认"在主线程回调 onConfirmed；超时/取消不回调。
     public void ShowConfirm(string title, string message, Action onConfirmed, float timeoutSeconds)
     {
+        ClearMapMenu();
         _confirm = new ConfirmRequest(title, message, onConfirmed, Time.realtimeSinceStartup + timeoutSeconds);
         _panelExpiresAt = Mathf.Max(_panelExpiresAt, _confirm.ExpiresAt);
         OwnCursor();
@@ -139,6 +141,7 @@ public sealed class OfcmOverlayUi : MonoBehaviour
         {
             return;
         }
+        if (_mapHeading != null) ClosePanel();
         _prompt = prompt;
         _promptExpiresAt = Time.realtimeSinceStartup + (float)prompt.DurationSeconds;
         _panelExpiresAt = Mathf.Max(_panelExpiresAt, _promptExpiresAt);
@@ -185,13 +188,9 @@ public sealed class OfcmOverlayUi : MonoBehaviour
 
     public void ClearPanels()
     {
-        _shop = null;
-        _prompt = null;
+        ClosePanel();
         _toasts.Clear();
-        DestroyPurchaseButtons();
-        HidePanel();
         HideToast();
-        ReleaseCursor();
     }
 
     private void OnDestroy()
@@ -221,13 +220,12 @@ public sealed class OfcmOverlayUi : MonoBehaviour
             _confirm = null;
             DestroyConfirmButtons();
         }
-        if ((_shop is not null || _prompt is not null) && now >= _panelExpiresAt)
+        if ((_shop is not null || _prompt is not null || _mapHeading != null) && now >= _panelExpiresAt)
         {
-            _shop = null;
-            _prompt = null;
+            ClosePanel();
         }
         _toasts.RemoveAll(toast => now >= toast.ExpiresAt);
-        if (_shop is null && _confirm is null)
+        if (_shop is null && _confirm is null && _mapHeading == null)
         {
             ReleaseCursor();
         }
@@ -250,6 +248,7 @@ public sealed class OfcmOverlayUi : MonoBehaviour
             }
 
             var lines = new List<string>();
+            if (_mapHeading != null) lines.Add(_mapHeading);
             if (_shop is not null)
             {
                 lines.Add(_shop.Title);
@@ -312,7 +311,7 @@ public sealed class OfcmOverlayUi : MonoBehaviour
         catch (Exception exception)
         {
             _uiFailed = true;
-            HidePanel();
+            ClosePanel();
             HideToast();
             Debug.LogWarning($"OFCM native overlay failed: {exception}");
         }
@@ -468,6 +467,9 @@ public sealed class OfcmOverlayUi : MonoBehaviour
     {
         _shop = null;
         _prompt = null;
+        _confirm = null;
+        DestroyConfirmButtons();
+        ClearMapMenu();
         DestroyPurchaseButtons();
         HidePanel();
         ReleaseCursor();
@@ -488,9 +490,10 @@ public sealed class OfcmOverlayUi : MonoBehaviour
         for (var index = 0; index < items.Count; index++)
         {
             var item = items[index];
+            var label = $"Buy {item.Title}";
             var button = CreateActionButton(
                 _panelRoot,
-                $"Buy {item.Title}",
+                label.Length <= 34 ? label : Truncate(label, 31),
                 new Vector2(20f, 16f + index * 38f),
                 new Vector2(260f, 32f),
                 () => PurchaseRequested?.Invoke(item.Id),
@@ -575,14 +578,15 @@ public sealed class OfcmOverlayUi : MonoBehaviour
             catch (Exception ex)
             {
                 Destroy(iconObject);
-                Debug.LogWarning($"OFCM shop icon unavailable: {ex.GetBaseException().Message}");
+                Debug.LogWarning($"OFCM icon unavailable: {ex.GetBaseException().Message}");
             }
         }
         label.font = LoadFont();
         label.fontSize = 15;
         label.color = Color.white;
         label.alignment = TextAnchor.MiddleCenter;
-        label.text = labelText.Length <= 34 ? labelText : labelText[..31] + "...";
+        label.supportRichText = false;
+        label.text = labelText;
         label.raycastTarget = false;
         return buttonObject;
     }

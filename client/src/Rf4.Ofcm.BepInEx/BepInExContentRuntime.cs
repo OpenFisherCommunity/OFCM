@@ -29,6 +29,10 @@ internal sealed class BepInExContentRuntime : IDisposable
 
     internal Action<IReadOnlyDictionary<string, int>>? ItemBindingsReady { get; set; }
     internal Action? ShowUiDemo { get; set; }
+    private MapContentDefinition? _pendingMap;
+    private Task<ModRpcResult>? _travelRequest;
+    private DateTime _eventDeadline;
+    internal OfcmOverlayUi? MapMenu { get; set; }
     internal Func<string, string, int, Task<ModRpcResult>>? PurchaseRequested { get; set; }
     internal Func<string, Task<ModRpcResult>>? ChatSendRequested { get; set; }
 
@@ -92,7 +96,7 @@ internal sealed class BepInExContentRuntime : IDisposable
             "" => ChatCommandResult.HandledLocal(
                 $"OFCM: {Describe()}. Commands: !ofcm mods, items, maps, commands, ui, chat, buy."),
             "items" => ChatCommandResult.HandledLocal(DescribeItems()),
-            "maps" => ChatCommandResult.HandledLocal(DescribeMaps()),
+            "maps" => ChatCommandResult.HandledLocal(ShowMapList()),
             "mods" => ChatCommandResult.HandledLocal(DescribeMods()),
             "commands" => ChatCommandResult.HandledLocal(DescribeCommands()),
             "ui" => ShowUiDemoResult(),
@@ -193,7 +197,7 @@ internal sealed class BepInExContentRuntime : IDisposable
     {
         if (context.Arguments.Count == 0)
         {
-            return ChatCommandResult.HandledLocal("Usage: !map <map-id-or-key>");
+            return ChatCommandResult.HandledLocal(ShowMapList());
         }
 
         var query = context.Arguments[0];
@@ -203,12 +207,74 @@ internal sealed class BepInExContentRuntime : IDisposable
             return ChatCommandResult.HandledLocal($"Map not found: {query}");
         }
 
-        if (!TryLoadUnityScene(map))
-        {
-            return ChatCommandResult.HandledLocal($"Failed to load map scene: {map.SceneName}");
-        }
+        return ChatCommandResult.HandledLocal(RequestMap(map));
+    }
 
-        return ChatCommandResult.HandledLocal($"Loading map: {map.DisplayName} ({map.SceneName})");
+    private string ShowMapList()
+    {
+        var maps = _host.Content.Maps.OrderBy(m => m.DisplayName, StringComparer.CurrentCultureIgnoreCase)
+            .ThenBy(m => m.Id, StringComparer.Ordinal).ToArray();
+        if (maps.Length == 0 || MapMenu == null ||
+            !MapMenu.ShowMaps(maps, map => ShowTravelMessage(RequestMap(map)), _assetService.LoadMapThumbnail))
+            return DescribeMaps();
+        return $"OFCM maps: {maps.Length}";
+    }
+
+    internal void ShowTravelMessage(string message)
+    {
+        if (MapMenu?.IsAvailable == true) MapMenu.ShowNotification(message, 5);
+        else BepInExChatCommandBridge.TryShowLocalMessage(_log, message);
+    }
+
+    private string RequestMap(MapContentDefinition map)
+    {
+        if (_pendingMap != null) return "A map request is already in progress.";
+        if (!MapRoutes.UsesServerTravel(map))
+            return TryLoadUnityScene(map) ? $"Loading map: {map.DisplayName} ({map.SceneName})"
+                : $"Failed to load map scene: {map.SceneName}";
+        if (!_assetService.TryPrepareMapScene(map.Id)) return $"Map scene unavailable: {map.SceneName}";
+        _pendingMap = map;
+        _travelRequest = _host.Maps.TeleportAsync(map.Id);
+        return $"Requesting travel to {map.DisplayName}…";
+    }
+
+    // Both the command and RPC event bridge run on Unity's main thread. An event
+    // can arrive before its HTTP reply. Only the matching event triggers loading.
+    internal void FinishMapRequest(MapContentDefinition map)
+    {
+        if (_pendingMap?.Id != map.Id) return;
+        _pendingMap = null;
+        _travelRequest = null;
+    }
+
+    internal void TickMapTravel()
+    {
+        if (_pendingMap is not { } map) return;
+        if (_travelRequest is { } request)
+        {
+            if (!request.IsCompleted) return;
+            _travelRequest = null;
+            try
+            {
+                var result = request.GetAwaiter().GetResult();
+                if (result.Ok)
+                {
+                    _eventDeadline = DateTime.UtcNow.AddSeconds(15);
+                    return;
+                }
+                ShowTravelMessage($"Travel to {map.DisplayName} failed: {result.Error}");
+            }
+            catch (Exception exception)
+            {
+                ShowTravelMessage($"Travel to {map.DisplayName} failed: {exception.GetBaseException().Message}");
+            }
+        }
+        else
+        {
+            if (DateTime.UtcNow < _eventDeadline) return;
+            ShowTravelMessage($"No scene event for {map.DisplayName}. Reconnect to sync your location.");
+        }
+        FinishMapRequest(map);
     }
 
     public void Dispose()
