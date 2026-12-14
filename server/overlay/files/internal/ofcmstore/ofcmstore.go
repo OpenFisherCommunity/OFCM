@@ -67,6 +67,12 @@ func (r *Repository) InstallPackage(ctx context.Context, pkg ofcmmod.Package) er
 	if contentHash == "" {
 		return fmt.Errorf("package %s has no server/contract hash", pkg.Manifest.ID)
 	}
+	shops := make(map[string]ofcmcontent.ContentDefinition)
+	for _, d := range content.Definitions {
+		if strings.EqualFold(d.Kind, "shop") {
+			shops[d.ID] = d
+		}
+	}
 	travel := make(map[string]*ofcmcontent.MapTravel)
 	for _, definition := range content.Definitions {
 		if strings.EqualFold(definition.Kind, "map") {
@@ -75,6 +81,9 @@ func (r *Repository) InstallPackage(ctx context.Context, pkg ofcmmod.Package) er
 			}
 			dest, err := validateMapTravel(definition)
 			if err != nil {
+				return err
+			}
+			if err := validateMapServices(definition, dest != nil, shops); err != nil {
 				return err
 			}
 			if dest != nil {
@@ -314,7 +323,7 @@ func (r *Repository) ListShops(ctx context.Context, userID int64, modID string) 
 		    ON d.content_hash=s.content_hash AND d.content_id=s.shop_id AND lower(d.kind)='shop'
 		  LEFT JOIN current b ON 1=1
 		  LEFT JOIN ofcm_mod_install mi ON mi.mod_id=d.mod_id
-		 WHERE s.mod_id=?
+		 WHERE s.mod_id=? AND `+store.ActiveMapContentSQL+`
 		   AND (
 		     COALESCE(mi.enabled,1)=1
 		     AND lower(COALESCE(json_extract(mi.manifest_json,'$.scope'),'player'))='global'
