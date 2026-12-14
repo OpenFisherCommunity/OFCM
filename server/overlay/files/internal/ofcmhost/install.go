@@ -51,6 +51,9 @@ func InstallServerMods(
 	installed := make([]ofcmmod.Package, 0, len(scan.Packages))
 	for _, pkg := range scan.Packages {
 		if disabled[pkg.Manifest.ID] || pkg.Manifest.Server == nil || !pkg.Manifest.Server.Enabled {
+			if _, err := db.SQL.ExecContext(ctx, "UPDATE ofcm_mod_install SET enabled=0 WHERE mod_id=?", pkg.Manifest.ID); err != nil {
+				return nil, fmt.Errorf("disable %s: %w", pkg.Manifest.ID, err)
+			}
 			continue
 		}
 		if err := repo.InstallPackage(ctx, pkg); err != nil {

@@ -191,6 +191,7 @@ public sealed class ContentPreflight
                 var registry = registries[mod.Id];
                 try
                 {
+                    registry.ValidateFishProviders(mod, registries);
                     registry.ValidateOwnerReferences(mod.Id, id => available.ContainsKey(id) ||
                         managed.Any(prefix => id.StartsWith(prefix, StringComparison.Ordinal)), available);
                 }

@@ -157,11 +157,15 @@ public sealed class OfcmHost : IDisposable
                     _nativePanels,
                     _ui);
                 ContentFileLoader.Load(_contentRegistry, manifest);
+                _contentRegistry.ValidateFishProviders(manifest);
                 _contentRegistry.ValidateOwnerReferences(manifest.Id);
                 var instance = ModEntryLoader.LoadInstance(manifest, context);
                 instance?.OnLoad(context);
                 if (instance != null)
+                {
                     _contentRegistry.ValidateOwnerReferences(manifest.Id);
+                    _contentRegistry.ValidateFishProviders(manifest);
+                }
                 _loaded.Add(new LoadedMod(manifest, instance, context));
                 _logger.Info($"[{manifest.Id}] loaded {manifest.Version}.");
             }

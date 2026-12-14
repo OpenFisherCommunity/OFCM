@@ -140,7 +140,7 @@ internal sealed class ContentRegistry : IContentCatalog
                 if (roster[i] is System.Text.Json.Nodes.JsonObject row)
                 {
                     if (row["fishKey"] is System.Text.Json.Nodes.JsonValue value && value.TryGetValue<string>(out var id))
-                        row["fishKey"] = ResolveSystemId(owner, id);
+                        row["fishKey"] = ResolveSystemId(row["providerModId"]?.GetValue<string>().Trim() ?? owner, id);
                 }
                 else if (roster[i] is System.Text.Json.Nodes.JsonValue value && value.TryGetValue<string>(out var id))
                     roster[i] = ResolveSystemId(owner, id);
@@ -148,6 +148,9 @@ internal sealed class ContentRegistry : IContentCatalog
             map = new MapContentDefinition(map.Id, map.MapKey, map.DisplayName, map.SceneName, map.AssetBundleFile,
                 map.SceneAssetPath, map.ThumbnailAssetId, map.ServerLocationKey, map.Properties, map.Dependencies, data.ToJsonString());
         }
+        foreach (var group in map.FishRoster.GroupBy(row => row.FishKey))
+            if (group.Any(row => row.ProviderModId != null) && group.Count() > 1)
+                throw new InvalidDataException($"Map '{map.Id}' repeats imported fish '{group.Key}'.");
         _ = MapRoutes.UsesServerTravel(map);
         _ = MapSceneObject.ForMap(map);
         _ = MapViews.ForMap(map);
@@ -244,9 +247,9 @@ internal sealed class ContentRegistry : IContentCatalog
         {
             throw new ArgumentException("Fish key is required.", nameof(fish));
         }
-        if (fish.MapKeys.Count == 0)
+        if (fish.MapKeys.Count == 0 && !ExportsFish(fish))
         {
-            throw new ArgumentException("Fish definitions require at least one map key.", nameof(fish));
+            throw new ArgumentException("Fish definitions require a map key or properties.exportFish=true.", nameof(fish));
         }
 
         lock (_gate)
@@ -279,6 +282,27 @@ internal sealed class ContentRegistry : IContentCatalog
     }
 
     internal IEnumerable<PlannedBundle> Bundles() => _bundles.Values;
+
+    private static bool ExportsFish(FishContentDefinition fish) =>
+        fish.Properties.GetValueOrDefault("exportFish") == "true";
+
+    internal void ValidateFishProviders(ModManifest manifest,
+        IReadOnlyDictionary<string, ContentRegistry>? registries = null, bool singlePackage = false)
+    {
+        foreach (var entry in _maps.Values.Where(m => m.OwnerModId == manifest.Id))
+        foreach (var row in entry.Definition.FishRoster)
+        {
+            if (row.ProviderModId is not { } provider) continue;
+            var label = $"Map '{entry.Definition.Id}' fish '{row.FishKey}'";
+            if (provider == manifest.Id || !manifest.Dependencies.Contains(provider, StringComparer.Ordinal))
+                throw new InvalidDataException($"{label} requires a direct dependency on '{provider}'.");
+            if (singlePackage) continue;
+            var source = registries == null ? this : registries.GetValueOrDefault(provider);
+            if (source == null || !source._fish.Values.Any(f => f.OwnerModId == provider &&
+                f.Definition.FishKey == row.FishKey && ExportsFish(f.Definition)))
+                throw new InvalidDataException($"{label} is not exported by '{provider}' (properties.exportFish).");
+        }
+    }
 
     public void ValidateOwnerReferences(string ownerModId, Func<string, bool>? externalAsset = null,
         IReadOnlyDictionary<string, AssetContentDefinition>? providers = null)

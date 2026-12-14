@@ -249,6 +249,23 @@ OFCM 在真实游戏物品目录中按稳定顺序为所有已启用 Mod 分配�
 }
 ```
 
+### 引用其他作者的鱼包
+
+供方在客户端和服务端鱼种定义里设置 `"properties":{"exportFish":"true"}`。仅供其他地图选用的鱼可以省略 `mapKeys`。例如供方 Mod `author.fish` 声明 `fishKey` 为 `@silver`，地图作者在 `mod.json` 顶层的 `dependencies` 数组加入 `author.fish`，再在两端地图的 `data` 中声明以下名册。
+
+```json
+{
+  "fishRoster": [
+    { "providerModId": "author.fish", "fishKey": "@silver", "weight": 2.5 },
+    { "fishKey": "perch", "weight": 1 }
+  ]
+}
+```
+
+`@silver` 按供方的 Mod ID 展开。省略 `providerModId` 时，局部名称仍按地图作者展开，原有完整键和字符串写法保持兼容。不要重复列出导入的鱼种。显式导入要求正数权重，省略时为 1。显式地图权重优先于鱼包的 `mapKeys` 默认权重。
+
+整套预检、实际加载及服务器安装都会检查导出。服务器按当前安装版本和玩家可用范围取名册，客户端握手内容仅对本次绑定的摘要生效。玩家缺少地图指定的供方时，旅行会返回 `map_fish_provider_unavailable`、供方 ID 和鱼种键。服务端更新时请应用 OFCM 迁移 0010，并重新加载两端对应的包。
+
 ## AssetBundle
 
 Bundle 必须带有完整性属性：

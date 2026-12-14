@@ -220,7 +220,7 @@ python tools/bundle/ofcm_bundle.py allocate example.alpha fish_model
 
 #### 制作独立鱼包
 
-将鱼种定义和模型声明放在同一 Mod 下的两个 contentFiles 文件中。新鱼的 fishKey 可写 @silver，地图 data.fishRoster 中的同名局部键按地图所属的 Mod 展开。跨 Mod 引用要使用完整鱼种键。既有鱼种可保留原键。客户端和 Server Overlay 需同步升级。
+将鱼种定义和模型声明放在同一 Mod 下的两个 contentFiles 文件中。新鱼的 fishKey 可写 @silver，地图 data.fishRoster 中的同名局部键按地图所属的 Mod 展开。跨作者可在名册条目指定 `providerModId`、`fishKey` 和正数 `weight`，并在清单声明直接依赖。供方用 `properties.exportFish` 字符串 `"true"` 开放对应鱼种。预检的 `maps[].roster` 列出展开后的键、提供方和权重。详见[引用其他作者的鱼包](CONTENT_API.md#引用其他作者的鱼包)。既有鱼种可保留原键。客户端和 Server Overlay 需同步升级。
 
 ~~~powershell
 python tools/bundle/ofcm_bundle.py name example.alpha silver
