@@ -411,6 +411,7 @@ func newRPCService(cfg config.OFCM, db *Persistence, tokens TokenStore, log *slo
 		var payload struct {
 			MapID string `json:"mapId"`
 			POIID string `json:"poiId"`
+			Page  int    `json:"page"`
 		}
 		if err := json.Unmarshal(value, &payload); err != nil || strings.TrimSpace(payload.MapID) == "" || strings.TrimSpace(payload.POIID) == "" {
 			return nil, fmt.Errorf("mapId and poiId are required")
@@ -421,6 +422,31 @@ func newRPCService(cfg config.OFCM, db *Persistence, tokens TokenStore, log *slo
 		}
 		if rpcCtx.Request.ModID != "" && !strings.EqualFold(rpcCtx.Request.ModID, poi.ModID) {
 			return nil, fmt.Errorf("content_mod_mismatch")
+		}
+		if poi.Kind == "shop" || poi.Kind == "npc" {
+			var options struct {
+				ShopID string `json:"shopId"`
+				OnMap  bool   `json:"onMap"`
+			}
+			if err := json.Unmarshal(normalizedJSONObject(poi.PropertiesJSON), &options); err != nil {
+				return nil, fmt.Errorf("invalid_poi_properties")
+			}
+			if options.OnMap || options.ShopID != "" {
+				loc, err := service.db.db.GetPlayerLocation(ctx, rpcCtx.UserID)
+				if err != nil || loc == nil {
+					return nil, fmt.Errorf("poi_location_unavailable")
+				}
+				dest, ok, err := store.OfcmMapDestination(ctx, service.db.db.SQL, rpcCtx.UserID, loc.LevelKey)
+				if err != nil {
+					return nil, err
+				}
+				if !ok || dest.MapID != poi.MapID || dest.ModID != poi.ModID || dest.SceneName != loc.Scene {
+					return nil, fmt.Errorf("poi_wrong_location")
+				}
+			}
+			if poi.Kind == "shop" && options.ShopID != "" {
+				return service.openMapShop(ctx, rpcCtx, poi, options.ShopID, payload.Page)
+			}
 		}
 		eventPayload, err := json.Marshal(struct {
 			MapID       string          `json:"mapId"`

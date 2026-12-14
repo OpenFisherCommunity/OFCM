@@ -30,6 +30,7 @@ internal sealed partial class BepInExContentRuntime : IDisposable
     internal Action<IReadOnlyDictionary<string, int>>? ItemBindingsReady { get; set; }
     internal Action? ShowUiDemo { get; set; }
     private MapContentDefinition? _pendingMap;
+    private uint? _pendingSpot;
     private Task<ModRpcResult>? _travelRequest;
     private DateTime _eventDeadline;
     internal OfcmOverlayUi? MapMenu { get; set; }
@@ -95,15 +96,16 @@ internal sealed partial class BepInExContentRuntime : IDisposable
         return topic switch
         {
             "" => ChatCommandResult.HandledLocal(
-                $"OFCM: {Describe()}. Commands: !ofcm mods, items, maps, commands, ui, chat, buy."),
+                $"OFCM: {Describe()}. Commands: !ofcm mods, items, maps, places, commands, ui, chat, buy."),
             "items" => ChatCommandResult.HandledLocal(DescribeItems()),
             "maps" => ChatCommandResult.HandledLocal(ShowMapList()),
+            "places" => ChatCommandResult.HandledLocal(ShowPlaces(context.Arguments)),
             "mods" => ChatCommandResult.HandledLocal(DescribeMods()),
             "commands" => ChatCommandResult.HandledLocal(DescribeCommands()),
             "ui" => ShowUiDemoResult(),
             "chat" => SendChatCommand(context.Arguments),
             "buy" => SendBuyCommand(context.Arguments),
-            _ => ChatCommandResult.HandledLocal("Usage: !ofcm [mods|items|maps|commands|ui|chat|buy]")
+            _ => ChatCommandResult.HandledLocal("Usage: !ofcm [mods|items|maps|places|commands|ui|chat|buy]")
         };
     }
 
@@ -208,7 +210,10 @@ internal sealed partial class BepInExContentRuntime : IDisposable
             return ChatCommandResult.HandledLocal($"Map not found: {query}");
         }
 
-        return ChatCommandResult.HandledLocal(RequestMap(map));
+        if (context.Arguments.Count == 1) return ChatCommandResult.HandledLocal(RequestMap(map));
+        if (context.Arguments.Count == 2 && uint.TryParse(context.Arguments[1], out var spot))
+            return ChatCommandResult.HandledLocal(RequestMap(map, spot));
+        return ChatCommandResult.HandledLocal("Usage: !map <map-key> [spot]");
     }
 
     private string ShowMapList()
@@ -228,24 +233,32 @@ internal sealed partial class BepInExContentRuntime : IDisposable
         else BepInExChatCommandBridge.TryShowLocalMessage(_log, message);
     }
 
-    private string RequestMap(MapContentDefinition map)
+    private string RequestMap(MapContentDefinition map, uint? spot = null)
     {
-        if (_pendingMap != null || _arrival != null) return "A map request is already in progress.";
+        if (_pendingMap != null || _arrival != null || _placeRequest != null) return "A map request is already in progress.";
+        if (spot.HasValue && !MapRoutes.SpotSpawns(map).ContainsKey(spot.Value))
+            return $"No spawn for spot {spot} on {map.DisplayName}.";
         if (!MapRoutes.UsesServerTravel(map))
             return TryLoadUnityScene(map) ? $"Loading map: {map.DisplayName} ({map.SceneName})"
                 : $"Failed to load map scene: {map.SceneName}";
         if (!_assetService.TryPrepareMapScene(map.Id)) return $"Map scene unavailable: {map.SceneName}";
         _pendingMap = map;
-        _travelRequest = _host.Maps.TeleportAsync(map.Id);
+        _pendingSpot = spot;
+        _travelRequest = spot.HasValue ? _host.Maps.TeleportToSpotAsync(map.Id, spot.Value)
+            : _host.Maps.TeleportAsync(map.Id);
         return $"Requesting travel to {map.DisplayName}…";
     }
 
     // Both the command and RPC event bridge run on Unity's main thread. An event
     // can arrive before its HTTP reply. Only the matching event triggers loading.
+    internal bool AcceptsMapSpot(MapContentDefinition map, uint? spot) =>
+        _pendingMap?.Id != map.Id || !_pendingSpot.HasValue || _pendingSpot == spot;
+
     internal void FinishMapRequest(MapContentDefinition map)
     {
         if (_pendingMap?.Id != map.Id) return;
         _pendingMap = null;
+        _pendingSpot = null;
         _travelRequest = null;
     }
 
@@ -253,6 +266,7 @@ internal sealed partial class BepInExContentRuntime : IDisposable
     {
         TickArrival();
         TickSceneObjects();
+        TickPlaceRequest();
         if (_pendingMap is not { } map) return;
         if (_travelRequest is { } request)
         {

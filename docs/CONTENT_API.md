@@ -436,7 +436,18 @@ OFCM 握手并包含在玩家内容绑定中。
 
 在聊天框输入 `!map` 或 `!ofcm maps` 打开 OFCM 地图面板，每页 6 张。
 关闭 `EnableDefaultOverlay` 或面板不可用时，命令改为输出文字列表。
-也可直接输入 `!map <地图 ID 或地图键>`。面板和命令使用同一套规则。
+也可直接输入 `!map <地图 ID 或地图键> [spot]`。指定编号必须已在目标图的 `spotSpawns` 中绑定，编号 0 有效。SDK 使用 `Maps.TeleportToSpotAsync(mapId, spot)`。服务端返回的编号必须与请求一致。
+
+进入独立地图后，输入 `!ofcm places` 查看当前场景的地点。先按声明顺序列出 NPC、商店和有交互的兴趣点，再按编号列出传送点。也可以用 `!ofcm places <序号> [商店页码]`，序号和页码从 1 开始。以下条目放在客户端和服务端同一地图的 `data.pointsOfInterest` 中。
+
+```json
+[
+  {"id":"guide","kind":"npc","properties":{"onMap":true,"displayName":"向导","prompt":"从码头可前往营地。"}},
+  {"id":"dock","kind":"shop","properties":{"displayName":"码头商店","shopId":"author.lake.shop.dock"}}
+]
+```
+
+`onMap: true` 和带 `shopId` 的商店会校验服务端保存的地图、所属 Mod 和场景。这里提供地图级服务，不检查玩家与物件的距离。商店需 `content.items` 和本 Mod 的服务端 shop 定义。服务端从兴趣点读取货架 ID，每页返回四件商品。关闭默认 UI 时可在聊天框查看并用 `!ofcm buy <shopId> <商品行 ID> [数量]` 购买。购买沿用独立的服务端交易规则。没有 `shopId` 的旧兴趣点继续发送交互提示。
 
 - `Server` 表示客户端声明了 `data.travel`。客户端先检查场景包，再请求传送。
   只有收到 `teleported:true` 且地图 ID、地点键和场景名都匹配的事件后，

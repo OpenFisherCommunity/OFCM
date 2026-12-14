@@ -35,6 +35,7 @@ public sealed partial class OfcmOverlayUi : MonoBehaviour
     private readonly List<GameObject> _confirmButtons = new();
     private bool _uiFailed;
 
+    internal Action<string, string, int>? ShopPageRequested { get; set; }
     public Action<string>? PurchaseRequested { get; set; }
     internal Func<string, UnityEngine.Object?>? GearIcon { get; set; }
 
@@ -251,7 +252,7 @@ public sealed partial class OfcmOverlayUi : MonoBehaviour
             if (_mapHeading != null) lines.Add(_mapHeading);
             if (_shop is not null)
             {
-                lines.Add(_shop.Title);
+                lines.Add(_shop.Heading);
                 lines.Add($"OFCM shop: {_shop.Id}");
                 if (_shop.Items.Count == 0)
                 {
@@ -261,7 +262,9 @@ public sealed partial class OfcmOverlayUi : MonoBehaviour
                 {
                     foreach (var item in _shop.Items.Take(8))
                     {
-                        lines.Add($"• {item.Title}\n  {item.Detail}");
+                        lines.Add(_shop.MapId.Length > 0
+                            ? $"• {Truncate(item.Title, 36)}   {Truncate(item.Detail.Split('\n')[0], 32)}"
+                            : $"• {item.Title}\n  {item.Detail}");
                     }
                 }
                 lines.Add("Purchase handling is supplied by the Mod or server adapter.");
@@ -482,6 +485,13 @@ public sealed partial class OfcmOverlayUi : MonoBehaviour
         {
             return;
         }
+        var shop = _shop;
+        if (shop.Page > 0) _purchaseButtons.Add(CreateActionButton(_panelRoot, "Previous",
+            new Vector2(310, 16), new Vector2(110, 32),
+            () => ShopPageRequested?.Invoke(shop.MapId, shop.PoiId, shop.Page - 1)));
+        if (shop.Page + 1 < shop.Pages) _purchaseButtons.Add(CreateActionButton(_panelRoot, "Next",
+            new Vector2(435, 16), new Vector2(110, 32),
+            () => ShopPageRequested?.Invoke(shop.MapId, shop.PoiId, shop.Page + 1)));
         var items = _shop.Items
             .Where(item => !string.IsNullOrWhiteSpace(item.Id) &&
                            !item.Id.StartsWith("preview_", StringComparison.OrdinalIgnoreCase))

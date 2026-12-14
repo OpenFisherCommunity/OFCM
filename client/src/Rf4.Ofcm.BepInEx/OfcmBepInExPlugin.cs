@@ -241,6 +241,8 @@ public sealed class OfcmBepInExPlugin : BasePlugin
                 _ofcmOverlayUi = AddComponent<OfcmOverlayUi>();
                 _ofcmOverlayUi.GearIcon = _assetService.LoadGearIcon;
                 _contentRuntime.MapMenu = _ofcmOverlayUi;
+                _ofcmOverlayUi.ShopPageRequested = (map, poi, page) =>
+                    _contentRuntime.ShowTravelMessage(_contentRuntime.RequestPlace(map, poi, page));
                 _ofcmUiService.AttachOverlay(_ofcmOverlayUi);
                 _ofcmUiAdapter = new BepInExOfcmUiAdapter(
                     _ofcmOverlayUi,
@@ -364,6 +366,7 @@ public sealed class OfcmBepInExPlugin : BasePlugin
             _contentRuntime.PurchaseRequested = null;
             _contentRuntime.ChatSendRequested = null;
             _contentRuntime.ShowUiDemo = null;
+            if (_ofcmOverlayUi != null) _ofcmOverlayUi.ShopPageRequested = null;
             _contentRuntime.MapMenu = null;
         }
         _rpcEventBridge?.Dispose();
@@ -1244,12 +1247,12 @@ public sealed class OfcmBepInExPlugin : BasePlugin
             "ofcm",
             contentRuntime.ExecuteOfcmCommand,
             "List OFCM content and commands.",
-            usage: "!ofcm [items|maps|commands]");
+            usage: "!ofcm [items|maps|places|commands]");
         _host.Chat.Register(
             "map",
             contentRuntime.ExecuteMapCommand,
             "Browse OFCM maps or travel by map ID or key.",
-            usage: "!map [map-id-or-key]");
+            usage: "!map [map-id-or-key] [spot]");
     }
 
     private void OnProcessExit(object? sender, EventArgs eventArgs)
