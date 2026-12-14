@@ -64,11 +64,21 @@ def asset_index(bundle: Path):
     return env.container, {**identity, "sha256": sha256_file(bundle)}
 
 
-GEAR_KINDS = ("rod", "reel", "line", "float", "hook")
+GEAR_KINDS = ("rod", "reel", "line", "float", "hook", "rodBlank", "rodGrip", "rodRingSet", "reelSpool")
+
+
+def transform_path(path: str) -> str:
+    if path != "." and ("\\" in path or any(not part or part != part.strip() or part in (".", "..")
+                                           or any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in part)
+                                           for part in path.split("/"))):
+        raise ValueError(f"Expected a relative transform path, got {path!r}")
+    return path
 
 
 def gear_assets(owner: str, local: str, bundle: Path, bundle_file: str, kind: str, item: dict,
-                model: str, icon: str | None = None, material: str | None = None) -> dict:
+                model: str, icon: str | None = None, material: str | None = None, *,
+                brand_bundle: str | None = None, material_renderer: str | None = None,
+                material_slot: int | None = None, mounts: list[str] | None = None) -> dict:
     """Bind an existing item configuration without rewriting a published identity."""
     scoped_name(owner, local)
     relative = relative_bundle_path(bundle_file)
@@ -89,10 +99,31 @@ def gear_assets(owner: str, local: str, bundle: Path, bundle_file: str, kind: st
         raise ValueError("Expected item.assetIds to be an array of content IDs")
     if not model.lower().endswith(".prefab"):
         raise ValueError("Expected a .prefab model path")
+    bindings = {}
+    if brand_bundle is not None:
+        prefix = {"rod": "rods", "rodBlank": "rods", "rodGrip": "rods",
+                  "reel": "reels", "reelSpool": "reels"}.get(kind)
+        if not prefix or not re.fullmatch(prefix + "_[a-z0-9_]+", brand_bundle):
+            raise ValueError(f"Invalid brand bundle {brand_bundle} for {kind}")
+        bindings["brandBundle"] = brand_bundle
+    if material_renderer is not None:
+        if not material:
+            raise ValueError("--material-renderer requires --material")
+        bindings["materialRenderer"] = transform_path(material_renderer)
+    if material_slot is not None:
+        if material_renderer is None or not 0 <= material_slot <= 2147483647:
+            raise ValueError("--material-slot requires --material-renderer and a non-negative Int32")
+        bindings["materialSlot"] = str(material_slot)
+    parts = {}
+    for mount in mounts or []:
+        part, sep, path = mount.partition("=")
+        if kind not in ("rod", "reel") or not sep or not part.startswith(owner + ".") or part == item_id or (
+                not part[len(owner)+1:].strip() or part in parts or path in parts.values()):
+            raise ValueError(f"Invalid or duplicate mount {mount}, expected a local part item ID and unique socket")
+        parts[part] = transform_path(path)
     container, identity = asset_index(bundle)
     gear_id = f"{owner}.gear.{local}"
     entries = []
-    bindings = {}
     for role, path, types in (("model", model, ("GameObject",)), ("icon", icon, ("Sprite", "Texture2D")),
                               ("material", material, ("Material",))):
         if path is None:
@@ -107,11 +138,16 @@ def gear_assets(owner: str, local: str, bundle: Path, bundle_file: str, kind: st
         entries.append({"id": key, "kind": "asset", "assetKind": "Item" + role.title(),
                         "bundleFile": relative, "assetPath": path,
                         "properties": {**identity, "unityVersion": obj.assets_file.unity_version}})
-    if item_id in (gear_id, *bindings.values()):
+    generated_ids = [row["id"] for row in entries]
+    if item_id in (gear_id, *generated_ids):
         raise ValueError(f"Generated gear content conflicts with item ID {item_id}")
-    bound = {**item, "assetIds": list(dict.fromkeys([*refs, *bindings.values()]))}
-    entries.append({"id": gear_id, "kind": "gear", "gearKind": kind, "displayName": item.get("displayName") or item_id,
-                    "item": bound, "properties": bindings})
+    bound = {**item, "assetIds": list(dict.fromkeys([*refs, *generated_ids]))}
+    gear = {"id": gear_id, "kind": "gear", "gearKind": kind, "displayName": item.get("displayName") or item_id,
+            "item": bound, "properties": bindings}
+    if parts:
+        gear["componentItemIds"] = list(parts)
+        bindings.update({"mount." + part: path for part, path in parts.items()})
+    entries.append(gear)
     return {"content": entries}
 
 
@@ -539,6 +575,10 @@ def main() -> int:
     gear.add_argument("--model", required=True)
     gear.add_argument("--icon")
     gear.add_argument("--material")
+    gear.add_argument("--brand-bundle", help="exact branded request bundle in addition to the base request")
+    gear.add_argument("--material-renderer", help="renderer transform path relative to the model, or . for root")
+    gear.add_argument("--material-slot", type=int, help="zero-based index into sharedMaterials")
+    gear.add_argument("--mount", action="append", metavar="PART_ITEM_ID=PATH", help="visual part and socket, repeatable")
 
     inspect_parser = sub.add_parser("inspect", help="inspect bundle objects and metadata")
     inspect_parser.add_argument("bundle")
@@ -570,7 +610,9 @@ def main() -> int:
         if args.command == "gear":
             item = json.loads(args.item.read_text(encoding="utf-8-sig"))
             result = gear_assets(args.mod_id, args.local, args.bundle, args.bundle_file, args.kind, item,
-                                 args.model, args.icon, args.material)
+                                 args.model, args.icon, args.material, brand_bundle=args.brand_bundle,
+                                 material_renderer=args.material_renderer, material_slot=args.material_slot,
+                                 mounts=args.mount)
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0
         if args.command == "fish":

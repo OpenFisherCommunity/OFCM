@@ -54,6 +54,28 @@ class NameTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     ofcm_bundle.gear_assets(*args, *paths)
 
+    def test_visual_binding_metadata_is_not_an_asset_reference(self):
+        def pointer(name):
+            return SimpleNamespace(deref=lambda: SimpleNamespace(type=SimpleNamespace(name=name),
+                                   assets_file=SimpleNamespace(unity_version="2022.3.62f3")))
+        container = {"rod.prefab": pointer("GameObject"), "mat": pointer("Material")}
+        item = {"id": "example.alpha.rod", "systemId": "@starter", "categoryId": 3}
+        args = ("example.alpha", "starter", Path("test"), "models", "rod", item, "rod.prefab")
+        with patch.object(ofcm_bundle, "asset_index", return_value=(container, {})):
+            rows = ofcm_bundle.gear_assets(*args, material="mat", material_renderer="Body", material_slot=1,
+                                          brand_bundle="rods_example", mounts=["example.alpha.grip=Body/Grip"])["content"]
+            gear = rows[-1]
+            self.assertEqual([row["id"] for row in rows[:-1]], gear["item"]["assetIds"])
+            self.assertEqual(["example.alpha.grip"], gear["componentItemIds"])
+            self.assertEqual("Body/Grip", gear["properties"]["mount.example.alpha.grip"])
+            self.assertEqual("1", gear["properties"]["materialSlot"])
+            self.assertEqual("rods_example", gear["properties"]["brandBundle"])
+            for kwargs in [dict(brand_bundle="reels_example"), dict(material_renderer="Body"),
+                           dict(material_slot=1), dict(mounts=["example.alpha.grip=../Grip"]),
+                           dict(mounts=["example.alpha.grip=Grip", "example.alpha.rodBlank=Grip"])]:
+                with self.assertRaises(ValueError):
+                    ofcm_bundle.gear_assets(*args, **kwargs)
+
     def test_object_allocation(self):
         a = ofcm_bundle.allocation("example.alpha", "model")
         b = ofcm_bundle.allocation("example.beta", "model")

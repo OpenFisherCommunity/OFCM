@@ -36,6 +36,7 @@ public sealed class OfcmOverlayUi : MonoBehaviour
     private bool _uiFailed;
 
     public Action<string>? PurchaseRequested { get; set; }
+    internal Func<string, UnityEngine.Object?>? GearIcon { get; set; }
 
     public bool IsAvailable => !_uiFailed;
     private bool _cursorOwned;
@@ -492,7 +493,8 @@ public sealed class OfcmOverlayUi : MonoBehaviour
                 $"Buy {item.Title}",
                 new Vector2(20f, 16f + index * 38f),
                 new Vector2(260f, 32f),
-                () => PurchaseRequested?.Invoke(item.Id));
+                () => PurchaseRequested?.Invoke(item.Id),
+                GearIcon?.Invoke(item.Id));
             _purchaseButtons.Add(button);
         }
     }
@@ -514,7 +516,8 @@ public sealed class OfcmOverlayUi : MonoBehaviour
         string labelText,
         Vector2 position,
         Vector2 size,
-        Action action)
+        Action action,
+        UnityEngine.Object? icon = null)
     {
         var buttonObject = new GameObject("Action");
         buttonObject.AddComponent<RectTransform>();
@@ -543,6 +546,38 @@ public sealed class OfcmOverlayUi : MonoBehaviour
         labelRect.anchorMax = Vector2.one;
         labelRect.offsetMin = Vector2.zero;
         labelRect.offsetMax = Vector2.zero;
+        if (icon != null)
+        {
+            var iconObject = new GameObject("GearIcon");
+            try
+            {
+                var iconRect = iconObject.AddComponent<RectTransform>();
+                iconRect.SetParent(buttonObject.transform, false);
+                iconRect.anchorMin = iconRect.anchorMax = new Vector2(0f, 0.5f);
+                iconRect.anchoredPosition = new Vector2(18f, 0f);
+                iconRect.sizeDelta = new Vector2(26f, 26f);
+                iconObject.AddComponent<CanvasRenderer>();
+                if (icon is Sprite sprite)
+                {
+                    var view = iconObject.AddComponent<Image>();
+                    view.raycastTarget = false;
+                    view.preserveAspect = true;
+                    view.sprite = sprite;
+                }
+                else if (icon is Texture2D texture)
+                {
+                    var view = iconObject.AddComponent<RawImage>();
+                    view.raycastTarget = false;
+                    view.texture = texture;
+                }
+                labelRect.offsetMin = new Vector2(34f, 0f);
+            }
+            catch (Exception ex)
+            {
+                Destroy(iconObject);
+                Debug.LogWarning($"OFCM shop icon unavailable: {ex.GetBaseException().Message}");
+            }
+        }
         label.font = LoadFont();
         label.fontSize = 15;
         label.color = Color.white;

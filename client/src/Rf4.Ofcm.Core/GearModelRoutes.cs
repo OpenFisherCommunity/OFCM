@@ -3,7 +3,23 @@ using Rf4.Ofcm.Api;
 namespace Rf4.Ofcm.Core;
 
 public sealed record GearModelRoute(string ModId, string GearId, string ItemId, string SystemId,
-    string GearKind, string Bundle, string Component, string ModelAssetId, string? IconAssetId, string? MaterialAssetId);
+    string GearKind, string Bundle, string Component, string ModelAssetId, string? IconAssetId, string? MaterialAssetId)
+{
+    public string? BrandBundle { get; init; }
+    public string? MaterialRenderer { get; init; }
+    public int MaterialSlot { get; init; }
+    public IReadOnlyList<GearMount> Mounts { get; init; } = Array.Empty<GearMount>();
+    public IEnumerable<string> RequestBundles
+    {
+        get
+        {
+            yield return Bundle;
+            if (BrandBundle != null) yield return BrandBundle;
+        }
+    }
+}
+
+public sealed record GearMount(string ItemId, string Path);
 
 /// <summary>Map an opted-in gear item to one typed request without replacing a game bundle.</summary>
 public static class GearModelRoutes
@@ -14,17 +30,65 @@ public static class GearModelRoutes
         ["reel"] = ("reels", "ReelAsset"),
         ["line"] = ("lines", "LineAsset"),
         ["float"] = ("bobbers", "BobberAsset"),
-        ["hook"] = ("hooks", "HookAsset")
+        ["hook"] = ("hooks", "HookAsset"),
+        ["rodBlank"] = ("rods", "RodBlankAsset"),
+        ["rodGrip"] = ("rods", "RodGripAsset"),
+        ["rodRingSet"] = ("rod_rings", "RodRingSetAsset"),
+        ["reelSpool"] = ("reels", "ReelSpoolAsset")
     };
 
     public static string? BundleForComponent(string component) =>
         Kinds.Values.FirstOrDefault(v => v.Component == component).Bundle;
 
+    private static string ValidatePath(string gearId, string path)
+    {
+        if (path != "." && (path.Contains('\\') || path.Split('/').Any(p =>
+            string.IsNullOrWhiteSpace(p) || p is "." or ".." || p != p.Trim() || p.Any(char.IsControl))))
+            throw new InvalidDataException($"Gear '{gearId}' needs a relative transform path, got '{path}'.");
+        return path;
+    }
+
+    private static GearModelRoute BindVisuals(GearContentDefinition gear, GearModelRoute route)
+    {
+        var props = gear.Properties;
+        if (props.TryGetValue("brandBundle", out var brand))
+        {
+            var prefix = route.Bundle + "_";
+            if (route.Bundle is not ("rods" or "reels") || !brand.StartsWith(prefix, StringComparison.Ordinal)
+                || brand.Length == prefix.Length || brand[prefix.Length..].Any(c =>
+                    !(c is >= 'a' and <= 'z' or >= '0' and <= '9' or '_')))
+                throw new InvalidDataException($"Gear '{gear.Id}' has invalid brandBundle '{brand}' for {route.Bundle}.");
+        }
+        var renderer = props.GetValueOrDefault("materialRenderer");
+        if (renderer != null)
+        {
+            ValidatePath(gear.Id, renderer);
+            if (gear.MaterialAssetId == null)
+                throw new InvalidDataException($"Gear '{gear.Id}' materialRenderer requires materialAssetId.");
+        }
+        var slot = 0;
+        if (props.TryGetValue("materialSlot", out var raw) && (renderer == null ||
+            !int.TryParse(raw, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out slot)))
+            throw new InvalidDataException($"Gear '{gear.Id}' needs materialRenderer and a non-negative materialSlot.");
+
+        var mounts = new List<GearMount>();
+        foreach (var (field, path) in props.Where(p => p.Key.StartsWith("mount.", StringComparison.Ordinal))
+                     .OrderBy(p => p.Key, StringComparer.Ordinal))
+        {
+            var id = field["mount.".Length..];
+            if (!gear.ComponentItemIds.Contains(id, StringComparer.Ordinal) || mounts.Any(m => m.Path == path))
+                throw new InvalidDataException($"Gear '{gear.Id}' mount '{field}' needs a componentItemIds entry and a unique path.");
+            mounts.Add(new(id, ValidatePath(gear.Id, path)));
+        }
+        return route with { BrandBundle = brand, MaterialRenderer = renderer, MaterialSlot = slot, Mounts = mounts };
+    }
+
     public static IReadOnlyList<GearModelRoute> Build(IContentCatalog catalog)
     {
         var routes = new List<GearModelRoute>();
         var gears = catalog.Gears.Where(g => g.ModelAssetId != null || g.IconAssetId != null ||
-            g.MaterialAssetId != null).ToArray();
+            g.MaterialAssetId != null || g.Properties.Keys.Any(k => k is "brandBundle" or "materialRenderer" or
+                "materialSlot" || k.StartsWith("mount.", StringComparison.Ordinal))).ToArray();
         if (gears.Length == 0) return routes;
 
         var assets = catalog.Assets.ToDictionary(a => a.Id, StringComparer.Ordinal);
@@ -58,11 +122,27 @@ public static class GearModelRoutes
             if (gear.IconAssetId != null) Require("iconAssetId", gear.IconAssetId, AssetContentKind.ItemIcon);
             if (gear.MaterialAssetId != null) Require("materialAssetId", gear.MaterialAssetId, AssetContentKind.ItemMaterial);
 
-            var key = ContentRegistry.NormalizeResourceKey(target.Bundle, item.SystemId);
-            if (!requests.TryAdd(key, gear.Id))
-                throw new InvalidDataException($"Gear '{gear.Id}' request '{key}' conflicts with '{requests[key]}'.");
-            routes.Add(new(entry.OwnerModId, gear.Id, item.Id, item.SystemId, gear.GearKind, target.Bundle,
-                target.Component, gear.ModelAssetId!, gear.IconAssetId, gear.MaterialAssetId));
+            var route = BindVisuals(gear, new(entry.OwnerModId, gear.Id, item.Id, item.SystemId, gear.GearKind,
+                target.Bundle, target.Component, gear.ModelAssetId!, gear.IconAssetId, gear.MaterialAssetId));
+            foreach (var bundle in route.RequestBundles)
+            {
+                var key = ContentRegistry.NormalizeResourceKey(bundle, item.SystemId);
+                if (!requests.TryAdd(key, gear.Id))
+                    throw new InvalidDataException($"Gear '{gear.Id}' request '{key}' conflicts with '{requests[key]}'.");
+            }
+            routes.Add(route);
+        }
+
+        // Only leaf parts can be mounted. A shared part can be used by several parents.
+        var byItem = routes.ToDictionary(r => r.ItemId, StringComparer.Ordinal);
+        foreach (var parent in routes)
+        foreach (var mount in parent.Mounts)
+        {
+            if (!byItem.TryGetValue(mount.ItemId, out var child) || parent.ModId != child.ModId ||
+                (parent.GearKind, child.GearKind) is not (("rod", "rodBlank" or "rodGrip" or "rodRingSet") or
+                    ("reel", "reelSpool")))
+                throw new InvalidDataException($"Gear '{parent.GearId}' cannot mount '{mount.ItemId}'. " +
+                    "Use a compatible part item with its own model in the same Mod.");
         }
         return routes;
     }
