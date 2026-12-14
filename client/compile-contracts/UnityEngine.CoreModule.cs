@@ -17,7 +17,7 @@ namespace UnityEngine
     {
         public T GetComponent<T>() => throw null;
     }
-    public class Texture : Object { }
+    public class Texture : Object { public int width => throw null; public int height => throw null; }
     public class Texture2D : Texture { }
     public class Sprite : Object { }
     public class Material : Object { }

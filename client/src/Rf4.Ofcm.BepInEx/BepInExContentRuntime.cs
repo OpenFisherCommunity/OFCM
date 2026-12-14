@@ -216,7 +216,8 @@ internal sealed partial class BepInExContentRuntime : IDisposable
         var maps = _host.Content.Maps.OrderBy(m => m.DisplayName, StringComparer.CurrentCultureIgnoreCase)
             .ThenBy(m => m.Id, StringComparer.Ordinal).ToArray();
         if (maps.Length == 0 || MapMenu == null ||
-            !MapMenu.ShowMaps(maps, map => ShowTravelMessage(RequestMap(map)), _assetService.LoadMapThumbnail))
+            !MapMenu.ShowMaps(maps, map => ShowTravelMessage(RequestMap(map)), _assetService.LoadMapThumbnail,
+                _assetService.LoadMapPreview))
             return DescribeMaps();
         return $"OFCM maps: {maps.Length}";
     }

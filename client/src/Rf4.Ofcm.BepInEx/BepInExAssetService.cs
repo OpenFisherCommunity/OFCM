@@ -55,6 +55,7 @@ internal sealed partial class BepInExAssetService : IAssetService
         _gearModels.Clear();
         _originalBundles.Clear();
         ClearGearVisuals();
+        ClearMapViews();
         _singleAssets.Clear();
         _mapsByScene.Clear();
         _scenePaths.Clear();
@@ -169,6 +170,9 @@ internal sealed partial class BepInExAssetService : IAssetService
             string.IsNullOrWhiteSpace(sourceBundle) ||
             string.IsNullOrWhiteSpace(sourceAssetId))
             return null;
+
+        if (componentType.FullName == "MapAsset" && sourceBundle.Equals("maps", StringComparison.OrdinalIgnoreCase) &&
+            TryGetMinimap(sourceAssetId, componentType) is { } minimap) return minimap;
 
         var key = OverrideKey(sourceBundle, sourceAssetId);
         string? contentId;

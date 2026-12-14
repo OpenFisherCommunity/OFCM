@@ -101,6 +101,13 @@ internal static class OfcmAssetOverridePatch
             ref __result);
     }
 
+    internal static bool MapLoadPrefix<T>(string __0, ref T __result)
+    {
+        if (Service?.TryGetMinimap(__0, typeof(T)) is not T map) return true;
+        __result = map;
+        return false;
+    }
+
     [HarmonyPrefix]
     internal static bool ResourcesLoadPrefix<T>(string __0, ref T __result)
     {

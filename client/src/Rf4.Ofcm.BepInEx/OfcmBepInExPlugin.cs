@@ -393,6 +393,7 @@ public sealed class OfcmBepInExPlugin : BasePlugin
         _contentRuntime?.Dispose();
         _contentRuntime = null;
         _assetService?.ClearGearVisuals();
+        _assetService?.ClearMapViews();
         _assetService = null;
         _host?.Dispose();
         _host = null;
@@ -568,6 +569,22 @@ public sealed class OfcmBepInExPlugin : BasePlugin
                 parameterCount: 2,
                 nameof(OfcmAssetOverridePatch.AsyncByMetaNonGenericPrefix),
                 prefix: true);
+            try
+            {
+                var mapType = FindLoadedType("MapAsset", "Assembly-CSharp");
+                var loader = mapType?.GetMethod("Load", new[] { typeof(string) });
+                if (loader != null && loader.IsStatic && loader.ReturnType == mapType)
+                {
+                    var prefix = AccessTools.Method(typeof(OfcmAssetOverridePatch),
+                        nameof(OfcmAssetOverridePatch.MapLoadPrefix)).MakeGenericMethod(mapType!);
+                    _assetOverrideHarmony.Patch(loader, prefix: new HarmonyMethod(prefix));
+                    patched++;
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.LogWarning($"OFCM minimap loader unavailable: {ex.GetBaseException().Message}");
+            }
             var resourcesType = FindLoadedType("Resources", "UnityEngine.CoreModule");
             if (resourcesType is not null)
             {
