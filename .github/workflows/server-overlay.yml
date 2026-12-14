@@ -25,6 +25,21 @@ jobs:
           git -C /tmp/rf4_server_simulator apply --check "$GITHUB_WORKSPACE/server/overlay/patches/core.patch"
           git -C /tmp/rf4_server_simulator apply --3way "$GITHUB_WORKSPACE/server/overlay/patches/core.patch"
           cp -R server/overlay/files/. /tmp/rf4_server_simulator/
+      - name: Download pinned Go dependencies
+        working-directory: /tmp/rf4_server_simulator
+        shell: bash
+        run: |
+          # A failed module transfer can be retried without re-running any tests.
+          for attempt in 1 2 3; do
+            if timeout 180s go mod download; then
+              exit 0
+            fi
+            if (( attempt == 3 )); then
+              exit 1
+            fi
+            echo "::warning::Go dependency download failed on attempt $attempt. Retrying."
+            sleep "$((attempt * 5))"
+          done
       - name: Run all Go tests
         working-directory: /tmp/rf4_server_simulator
         # Several suites start temporary SQLite stores at once on shared runners.
