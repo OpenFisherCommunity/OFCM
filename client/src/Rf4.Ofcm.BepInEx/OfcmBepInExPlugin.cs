@@ -240,6 +240,7 @@ public sealed class OfcmBepInExPlugin : BasePlugin
             {
                 _ofcmOverlayUi = AddComponent<OfcmOverlayUi>();
                 _ofcmOverlayUi.GearIcon = _assetService.LoadGearIcon;
+                _contentRuntime.MapMenu = _ofcmOverlayUi;
                 _ofcmUiService.AttachOverlay(_ofcmOverlayUi);
                 _ofcmUiAdapter = new BepInExOfcmUiAdapter(
                     _ofcmOverlayUi,
@@ -363,6 +364,7 @@ public sealed class OfcmBepInExPlugin : BasePlugin
             _contentRuntime.PurchaseRequested = null;
             _contentRuntime.ChatSendRequested = null;
             _contentRuntime.ShowUiDemo = null;
+            _contentRuntime.MapMenu = null;
         }
         _rpcEventBridge?.Dispose();
         _rpcEventBridge = null;
@@ -919,6 +921,7 @@ public sealed class OfcmBepInExPlugin : BasePlugin
     {
         _negotiationRunner?.RefreshTokenCache();
         _rpcEventBridge?.DrainMainThread();
+        _contentRuntime?.TickMapTravel();
         _nativePanelService?.DrainMainThread();
         _ofcmUiService?.DrainMainThread();
         try
@@ -1228,8 +1231,8 @@ public sealed class OfcmBepInExPlugin : BasePlugin
         _host.Chat.Register(
             "map",
             contentRuntime.ExecuteMapCommand,
-            "Load a OFCM map by id or key.",
-            usage: "!map <map-id-or-key>");
+            "Browse OFCM maps or travel by map ID or key.",
+            usage: "!map [map-id-or-key]");
     }
 
     private void OnProcessExit(object? sender, EventArgs eventArgs)

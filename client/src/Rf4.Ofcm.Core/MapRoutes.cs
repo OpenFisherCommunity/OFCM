@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using Rf4.Ofcm.Api;
 
 namespace Rf4.Ofcm.Core;
@@ -33,6 +35,53 @@ public static class MapRoutes
         if (candidate == null || path.Length == 0 || string.IsNullOrWhiteSpace(candidate.SceneAssetPath))
             return candidate;
         return null;
+    }
+
+    public static string LocationKey(MapContentDefinition map) =>
+        string.IsNullOrWhiteSpace(map.ServerLocationKey) ? map.MapKey : map.ServerLocationKey;
+
+    public static bool UsesServerTravel(MapContentDefinition map)
+    {
+        // Programmatic maps historically allowed opaque, non-JSON metadata.
+        if (!map.DataJson.AsSpan().TrimStart().StartsWith("{")) return false;
+        using var doc = JsonDocument.Parse(map.DataJson);
+        if (doc.RootElement.ValueKind != JsonValueKind.Object ||
+            !doc.RootElement.TryGetProperty("travel", out var travel)) return false;
+        if (travel.ValueKind != JsonValueKind.Object ||
+            !travel.TryGetProperty("templateLevelKey", out var template) ||
+            template.ValueKind != JsonValueKind.String || !ValidKey(template.GetString()!) ||
+            !ValidKey(LocationKey(map)) || !ValidKey(map.SceneName) ||
+            string.Equals(template.GetString(), LocationKey(map), StringComparison.OrdinalIgnoreCase) ||
+            (travel.TryGetProperty("defaultSpot", out var spot) &&
+                (spot.ValueKind != JsonValueKind.Number || !spot.TryGetUInt32(out _))) ||
+            travel.EnumerateObject().Any(p => p.Name is not ("templateLevelKey" or "defaultSpot")))
+            throw new InvalidDataException($"Map '{map.Id}' requires valid location and scene keys, a distinct data.travel.templateLevelKey and an optional uint32 defaultSpot.");
+        return true;
+
+        static bool ValidKey(string key) => Regex.IsMatch(key, @"\A[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}\z");
+    }
+
+    public static bool MatchesTravelResult(MapContentDefinition map, string json, bool eventPayload)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var result = doc.RootElement;
+            if (result.ValueKind != JsonValueKind.Object) return false;
+            if (eventPayload)
+            {
+                if (!result.TryGetProperty("teleported", out var flag) || flag.ValueKind != JsonValueKind.True ||
+                    !result.TryGetProperty("mapId", out var id) || id.ValueKind != JsonValueKind.String ||
+                    id.GetString() != map.Id || !result.TryGetProperty("result", out var nested)) return false;
+                result = nested;
+            }
+            return result.ValueKind == JsonValueKind.Object &&
+                result.TryGetProperty("level", out var level) && level.ValueKind == JsonValueKind.String &&
+                string.Equals(level.GetString(), LocationKey(map), StringComparison.OrdinalIgnoreCase) &&
+                result.TryGetProperty("scene", out var scene) && scene.ValueKind == JsonValueKind.String &&
+                string.Equals(scene.GetString(), map.SceneName, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (JsonException) { return false; }
     }
 
     public static string SelectScenePath(MapContentDefinition map, IEnumerable<string> paths)
