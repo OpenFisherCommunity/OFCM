@@ -620,7 +620,8 @@ public sealed class OfcmBepInExPlugin : BasePlugin
         // Harmony needs a concrete signature. Only bind the asset types this service handles.
         var types = generic
             ? (assetLoaderType.Name == "Resources" ? new[] { "MapAsset", "PaperMapAsset" }
-                : new[] { "FishFamilyAsset", "FishAsset", "PaperMapAsset" })
+                : new[] { "FishFamilyAsset", "FishAsset", "PaperMapAsset" }
+                    .Concat(_assetService!.GearComponents).ToArray())
             : new[] { string.Empty };
         var installed = 0;
         foreach (var name in types)
@@ -628,7 +629,11 @@ public sealed class OfcmBepInExPlugin : BasePlugin
             try
             {
                 var type = generic ? FindLoadedType(name, "Assembly-CSharp") : null;
-                if (generic && type == null) continue;
+                if (generic && type == null)
+                {
+                    Log.LogWarning($"OFCM asset override: missing component type {name} for {methodName}.");
+                    continue;
+                }
                 var method = generic ? target.MakeGenericMethod(type!) : target;
                 var patch = generic ? patchMethod.MakeGenericMethod(type!) : patchMethod;
                 var harmonyMethod = new HarmonyMethod(patch);

@@ -21,9 +21,12 @@ internal sealed class BepInExAssetService : IAssetService
     private readonly Dictionary<string, object> _loadedBundlesByHash = new(StringComparer.Ordinal);
     private readonly Dictionary<string, BundleSpec> _specs = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _assetOverrides = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, GearModelRoute> _gearModels = new(StringComparer.OrdinalIgnoreCase);
+    internal IEnumerable<string> GearComponents => _gearModels.Values.Select(g => g.Component).Distinct();
     private readonly Dictionary<string, MapContentDefinition> _mapsById = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, MapContentDefinition> _mapsByScene = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _loading = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, object> _singleAssets = new(StringComparer.Ordinal);
     private readonly Dictionary<string, IReadOnlyList<object>> _assetCache = new(StringComparer.Ordinal);
     private readonly HashSet<string> _fishModels = new(StringComparer.Ordinal);
     private readonly HashSet<(string Path, string Hash, string? Unity, string? Runtime)> _verifiedBundles = new();
@@ -48,6 +51,8 @@ internal sealed class BepInExAssetService : IAssetService
         _host = host;
         _specs.Clear();
         _assetOverrides.Clear();
+        _gearModels.Clear();
+        _singleAssets.Clear();
         _mapsById.Clear();
         _mapsByScene.Clear();
         _loadedBundles.Clear();
@@ -75,6 +80,8 @@ internal sealed class BepInExAssetService : IAssetService
                 }
             }
         }
+        foreach (var gear in GearModelRoutes.Build(host.Content))
+            _gearModels.Add(OverrideKey(gear.Bundle, gear.SystemId), gear);
         foreach (var route in FishModelRoutes.Build(host.Content.Fish, host.Content.Assets))
         {
             _assetOverrides.Add(OverrideKey("fishes", route.RequestId), route.AssetId);
@@ -164,7 +171,7 @@ internal sealed class BepInExAssetService : IAssetService
         {
             "FishAsset" or "FishFamilyAsset" => "fishes",
             "PaperMapAsset" or "MapAsset" => "maps",
-            _ => null
+            _ => GearModelRoutes.BundleForComponent(type.Name)
         };
     }
 
@@ -177,8 +184,17 @@ internal sealed class BepInExAssetService : IAssetService
     {
         if (componentType is null ||
             string.IsNullOrWhiteSpace(sourceBundle) ||
-            string.IsNullOrWhiteSpace(sourceAssetId) ||
-            !_assetOverrides.TryGetValue(OverrideKey(sourceBundle, sourceAssetId), out var contentId))
+            string.IsNullOrWhiteSpace(sourceAssetId))
+            return null;
+
+        var key = OverrideKey(sourceBundle, sourceAssetId);
+        string? contentId;
+        if (_gearModels.TryGetValue(key, out var gear))
+        {
+            if (componentType.Name != gear.Component) return null;
+            contentId = gear.ModelAssetId;
+        }
+        else if (!_assetOverrides.TryGetValue(key, out contentId))
         {
             return null;
         }
@@ -215,6 +231,11 @@ internal sealed class BepInExAssetService : IAssetService
                 _log.LogInfo(
                     $"OFCM asset override resolved: {sourceBundle}/{sourceAssetId} -> " +
                     $"{contentId}/{componentType.Name}.");
+            }
+            else if (gear != null)
+            {
+                _log.LogWarning($"OFCM gear '{gear.GearId}' ({gear.SystemId}) needs {gear.Component} " +
+                    $"on the root of '{contentId}' ({_specs[contentId].AssetPath}).");
             }
             return component;
         }
@@ -796,10 +817,9 @@ internal sealed class BepInExAssetService : IAssetService
             return null;
         }
 
-        if (_assetCache.TryGetValue(contentId, out var cached) && cached.Count > 0)
-        {
-            return cached[0];
-        }
+        // LoadAllAssets can return a different object first, e.g. a material instead of the prefab.
+        if (_singleAssets.TryGetValue(contentId, out var cached))
+            return cached;
 
         if (!TryGetBundle(contentId, out var bundle) || bundle is null)
         {
@@ -822,7 +842,7 @@ internal sealed class BepInExAssetService : IAssetService
                 return null;
             }
 
-            _assetCache[contentId] = new[] { value };
+            _singleAssets[contentId] = value;
             return value;
         }
         catch (Exception exception)

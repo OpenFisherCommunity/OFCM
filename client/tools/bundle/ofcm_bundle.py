@@ -51,12 +51,7 @@ def relative_bundle_path(value: str) -> str:
     return relative
 
 
-def fish_assets(owner: str, local: str, bundle: Path, bundle_file: str, family: str, model: str) -> dict:
-    """Generate model declarations after the author has exported the scoped prefabs."""
-    key = scoped_name(owner, local)
-    relative = relative_bundle_path(bundle_file)
-    if family.casefold() == model.casefold():
-        raise ValueError("Family and model prefabs must differ")
+def asset_index(bundle: Path):
     env = UnityPy.load(str(bundle))
     files = list(env.files.values())
     if len(files) != 1 or not hasattr(files[0], "files"):
@@ -66,8 +61,67 @@ def fish_assets(owner: str, local: str, bundle: Path, bundle_file: str, family: 
         raise ValueError("Expected one AssetBundle metadata object")
     index = indexes[0]
     identity = bundle_identity(index.get("m_AssetBundleName") or index.get("m_Name"), list(files[0].files))
-    container = env.container
-    digest = sha256_file(bundle)
+    return env.container, {**identity, "sha256": sha256_file(bundle)}
+
+
+GEAR_KINDS = ("rod", "reel", "line", "float", "hook")
+
+
+def gear_assets(owner: str, local: str, bundle: Path, bundle_file: str, kind: str, item: dict,
+                model: str, icon: str | None = None, material: str | None = None) -> dict:
+    """Bind an existing item configuration without rewriting a published identity."""
+    scoped_name(owner, local)
+    relative = relative_bundle_path(bundle_file)
+    if kind not in GEAR_KINDS:
+        raise ValueError(f"Unsupported gear kind: {kind}")
+    if not isinstance(item, dict) or item.get("kind", "item") != "item":
+        raise ValueError("Expected one item object")
+    item_id = item.get("id")
+    if not isinstance(item_id, str) or not item_id.startswith(owner + ".") or not item_id[len(owner)+1:].strip():
+        raise ValueError(f"Expected an item ID under {owner}.")
+    system_id = item.get("systemId")
+    if not isinstance(system_id, str) or not system_id.strip() or type(item.get("categoryId")) is not int:
+        raise ValueError("Expected item systemId and integer categoryId")
+    if system_id.strip().startswith("@"):
+        scoped_name(owner, system_id.strip()[1:])
+    refs = item.get("assetIds", [])
+    if not isinstance(refs, list) or any(not isinstance(r, str) or not r.strip() for r in refs):
+        raise ValueError("Expected item.assetIds to be an array of content IDs")
+    if not model.lower().endswith(".prefab"):
+        raise ValueError("Expected a .prefab model path")
+    container, identity = asset_index(bundle)
+    gear_id = f"{owner}.gear.{local}"
+    entries = []
+    bindings = {}
+    for role, path, types in (("model", model, ("GameObject",)), ("icon", icon, ("Sprite", "Texture2D")),
+                              ("material", material, ("Material",))):
+        if path is None:
+            continue
+        if path not in container:
+            raise ValueError(f"Missing {role} path: {path}")
+        obj = container[path].deref()
+        if obj.type.name not in types:
+            raise ValueError(f"Expected {' or '.join(types)} for {path}, got {obj.type.name}")
+        key = f"{gear_id}.{role}"
+        bindings[role + "AssetId"] = key
+        entries.append({"id": key, "kind": "asset", "assetKind": "Item" + role.title(),
+                        "bundleFile": relative, "assetPath": path,
+                        "properties": {**identity, "unityVersion": obj.assets_file.unity_version}})
+    if item_id in (gear_id, *bindings.values()):
+        raise ValueError(f"Generated gear content conflicts with item ID {item_id}")
+    bound = {**item, "assetIds": list(dict.fromkeys([*refs, *bindings.values()]))}
+    entries.append({"id": gear_id, "kind": "gear", "gearKind": kind, "displayName": item.get("displayName") or item_id,
+                    "item": bound, "properties": bindings})
+    return {"content": entries}
+
+
+def fish_assets(owner: str, local: str, bundle: Path, bundle_file: str, family: str, model: str) -> dict:
+    """Generate model declarations after the author has exported the scoped prefabs."""
+    key = scoped_name(owner, local)
+    relative = relative_bundle_path(bundle_file)
+    if family.casefold() == model.casefold():
+        raise ValueError("Family and model prefabs must differ")
+    container, identity = asset_index(bundle)
     entries = []
     for role, path in (("family", family), ("model", model)):
         if path not in container:
@@ -78,7 +132,7 @@ def fish_assets(owner: str, local: str, bundle: Path, bundle_file: str, family: 
         entries.append({
             "id": f"{owner}.fish.{local}.{role}", "kind": "asset", "assetKind": "FishModel",
             "bundleFile": relative, "assetPath": path,
-            "properties": {**identity, "fishRole": role, "sha256": digest, "unityVersion": obj.assets_file.unity_version},
+            "properties": {**identity, "fishRole": role, "unityVersion": obj.assets_file.unity_version},
         })
     return {"fishKey": key, "modelAssetIds": [entry["id"] for entry in entries], "content": entries}
 
@@ -475,6 +529,17 @@ def main() -> int:
     for option in ("bundle-file", "family", "model"):
         fish.add_argument("--" + option, required=True)
 
+    gear = sub.add_parser("gear", help="bind a gear item to an independent prefab and optional icon and material")
+    gear.add_argument("mod_id")
+    gear.add_argument("local")
+    gear.add_argument("bundle", type=Path)
+    gear.add_argument("--kind", choices=GEAR_KINDS, required=True)
+    gear.add_argument("--item", type=Path, required=True, help="JSON file containing one item configuration")
+    gear.add_argument("--bundle-file", required=True)
+    gear.add_argument("--model", required=True)
+    gear.add_argument("--icon")
+    gear.add_argument("--material")
+
     inspect_parser = sub.add_parser("inspect", help="inspect bundle objects and metadata")
     inspect_parser.add_argument("bundle")
     inspect_parser.add_argument("--json", action="store_true")
@@ -489,7 +554,7 @@ def main() -> int:
     manifest_parser.add_argument("--content-id", required=True)
     manifest_parser.add_argument("--bundle-file", required=True)
     manifest_parser.add_argument("--asset-kind", default="AssetBundle",
-                                 choices=["AssetBundle", "Generic", "ItemModel", "ItemIcon", "FishModel", "MapThumbnail"])
+                                 choices=["AssetBundle", "Generic", "ItemModel", "ItemIcon", "ItemMaterial", "FishModel", "MapThumbnail"])
     manifest_parser.add_argument("--asset-path", help="exact container path (defaults to the first entry)")
     manifest_parser.add_argument("--dependency", action="append", help="required OFCM asset ID, repeat as needed")
     manifest_parser.add_argument("--allow-monobehaviour", action="store_true")
@@ -501,6 +566,12 @@ def main() -> int:
             return 0
         if args.command == "allocate":
             print(json.dumps(allocation(args.mod_id, args.local)))
+            return 0
+        if args.command == "gear":
+            item = json.loads(args.item.read_text(encoding="utf-8-sig"))
+            result = gear_assets(args.mod_id, args.local, args.bundle, args.bundle_file, args.kind, item,
+                                 args.model, args.icon, args.material)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0
         if args.command == "fish":
             result = fish_assets(args.mod_id, args.local, args.bundle, args.bundle_file, args.family, args.model)

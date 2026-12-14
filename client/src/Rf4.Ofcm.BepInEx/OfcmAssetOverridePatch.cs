@@ -92,11 +92,12 @@ internal static class OfcmAssetOverridePatch
         }
 
         var parameterType = GetDelegateParameterType(__1);
+        var bundleName = Service?.ResolveBundleNameForType(parameterType);
         return TrySetImmediateResult(
             assetId!,
             __1,
             parameterType,
-            DefaultBundleCandidates,
+            bundleName is null ? DefaultBundleCandidates : new[] { bundleName },
             ref __result);
     }
 

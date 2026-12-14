@@ -10,6 +10,7 @@ public sealed class ContentPreflight
     public IReadOnlyList<PlannedItem> Items { get; }
     public IReadOnlyList<PlannedFish> Fish { get; }
 
+    public IReadOnlyList<GearModelRoute> GearModels { get; private init; } = Array.Empty<GearModelRoute>();
     public IReadOnlyList<PlannedBundle> Bundles { get; private init; } = Array.Empty<PlannedBundle>();
 
     private ContentPreflight(List<ModManifest> ordered, List<OfcmIssue> issues, List<PlannedItem> items, List<PlannedFish> fish)
@@ -38,6 +39,7 @@ public sealed class ContentPreflight
         var claims = new List<Claim>();
         var items = new List<PlannedItem>();
         var species = new List<PlannedFish>();
+        var gearModels = new List<GearModelRoute>();
         var registries = new Dictionary<string, ContentRegistry>(StringComparer.Ordinal);
         var bundles = new List<PlannedBundle>();
         foreach (var mod in resolved.Ordered)
@@ -48,9 +50,14 @@ public sealed class ContentPreflight
                 // Per-owner scratch registries ensure a malformed file cannot leave partial claims.
                 ContentFileLoader.Load(registry, mod);
                 var assets = registry.Assets;
+                var routes = GearModelRoutes.Build(registry);
                 foreach (var route in FishModelRoutes.Build(registry.Fish, assets))
                     claims.Add(new Claim("asset override", ContentRegistry.NormalizeResourceKey("fishes", route.RequestId),
                         mod.Id, route.AssetId));
+                gearModels.AddRange(routes);
+                foreach (var route in routes)
+                    claims.Add(new Claim("asset override", ContentRegistry.NormalizeResourceKey(route.Bundle, route.SystemId),
+                        mod.Id, route.GearId));
             }
             catch (Exception e)
             {
@@ -169,6 +176,8 @@ public sealed class ContentPreflight
         species.Sort((a, b) => StringComparer.Ordinal.Compare(a.ContentId, b.ContentId));
         return new ContentPreflight(ordered, issues, items, species)
         {
+            GearModels = gearModels.Where(g => !blocked.Contains(g.ModId))
+                .OrderBy(g => g.GearId, StringComparer.Ordinal).ToArray(),
             Bundles = bundles.Where(b => !blocked.Contains(b.ModId))
                 .OrderBy(b => b.ContentId, StringComparer.Ordinal).ToArray()
         };
