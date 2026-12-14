@@ -481,6 +481,9 @@ func normalizeContent(values []ContentDefinition) ([]ContentDefinition, error) {
 			properties[key] = val
 		}
 		if strings.EqualFold(kind, "map") {
+			if _, err := ParseMapTravel(properties, data); err != nil {
+				return nil, fmt.Errorf("map %s: %w", id, err)
+			}
 			if err := claimMapAliases(mapAliases, id, properties, data); err != nil {
 				return nil, err
 			}

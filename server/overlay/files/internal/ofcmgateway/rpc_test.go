@@ -770,4 +770,16 @@ func TestMapTeleportRPCForwardsSpotAndEchoesWithout(t *testing.T) {
 	if !echoed.OK || !strings.Contains(string(echoed.Result), `"queued":true`) || forwardCalls != 1 {
 		t.Fatalf("echo result=%+v calls=%d", echoed, forwardCalls)
 	}
+	if _, err := db.SQL.Exec(`INSERT INTO ofcm_mod_install(mod_id,version,protocol,installed_at,updated_at)
+		VALUES ('community.example','1','ofcm.mod.v1',1,1);
+		INSERT INTO ofcm_map_travel VALUES ('community.example','community.example.lake','new_lake','new_scene','level_001_lake',8);
+		UPDATE ofcm_content_definition SET properties_json='{"serverLocationKey":"new_lake"}' WHERE content_id='community.example.lake'`); err != nil {
+		t.Fatal(err)
+	}
+	independent := rpcRequest(t, server.Client(), server.URL,
+		`{"apiVersion":"ofcm.v1","requestId":"tp-3","modId":"community.example","method":"ofcm.map.teleport","payload":{"mapId":"community.example.lake"}}`)
+	defer independent.Body.Close()
+	if independent.StatusCode != http.StatusOK || forwardCalls != 2 || !strings.Contains(forwardedPayload, `"spot":8`) {
+		t.Fatalf("default travel status=%d calls=%d payload=%s", independent.StatusCode, forwardCalls, forwardedPayload)
+	}
 }

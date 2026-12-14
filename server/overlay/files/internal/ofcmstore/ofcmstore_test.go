@@ -55,7 +55,8 @@ func TestInstallPackagePersistsContentPOIsAndShops(t *testing.T) {
 	      "id": "community.example.server.lake",
 	      "kind": "map",
 	      "displayName": "OFCM Store Lake",
-	      "data": {"pointsOfInterest": [{"id": "dock", "kind": "spawn", "position": [1,2,3]}]}
+	      "mapKey": "community_lake", "sceneName": "lake_scene",
+	      "data": {"travel":{"templateLevelKey":"level_001_lake","defaultSpot":2},"pointsOfInterest": [{"id": "dock", "kind": "spawn", "position": [1,2,3]}]}
 	    },
 	    {
 	      "id": "community.example.server.shop",
@@ -95,6 +96,10 @@ func TestInstallPackagePersistsContentPOIsAndShops(t *testing.T) {
 		userID, "ofcm.v1", "test", "test-hash",
 		`[{"id":"community.example.server","version":"1.0.0"}]`, `[]`, 1, "", 1.0, 9999999999.0); err != nil {
 		t.Fatal(err)
+	}
+	dest, found, err := store.OfcmMapDestination(ctx, db.SQL, userID, "community_lake")
+	if err != nil || !found || dest.SceneName != "lake_scene" || dest.DefaultSpot != 2 || dest.MapID != "community.example.server.lake" {
+		t.Fatalf("map route=%+v found=%v err=%v", dest, found, err)
 	}
 	pois, err := repo.ListMapPOIs(ctx, userID, "community.example.server.lake")
 	if err != nil || len(pois) != 1 || pois[0].POIID != "dock" {

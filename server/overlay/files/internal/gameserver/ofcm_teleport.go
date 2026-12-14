@@ -32,7 +32,15 @@ func (s *Server) OfcmTeleportBound(ctx context.Context, uid int64) bool {
 // 提交位置与游程状态后向在线会话推送切图响应体。
 // levelKey 为空时使用玩家当前所在地图（同图换钓点）。
 func (s *Server) TeleportOfcmPlayer(ctx context.Context, userID int64, levelKey string, spot int64) (OfcmTeleportResult, error) {
+	return s.TeleportOfcmMap(ctx, userID, levelKey, spot, "", "")
+}
+
+// TeleportOfcmMap also checks that an RPC's content ID owns the dynamic destination.
+func (s *Server) TeleportOfcmMap(ctx context.Context, userID int64, levelKey string, spot int64, modID, mapID string) (OfcmTeleportResult, error) {
 	var result OfcmTeleportResult
+	if spot < 0 || spot > 1<<32-1 {
+		return result, fmt.Errorf("invalid travel spot")
+	}
 	if s == nil || s.DB == nil {
 		return result, fmt.Errorf("store unavailable")
 	}
@@ -48,14 +56,21 @@ func (s *Server) TeleportOfcmPlayer(ctx context.Context, userID int64, levelKey 
 		if key == "" {
 			key = travelLevelKey("")
 		}
-	} else if !validLevelKey(key) {
-		// travelLevelKey silently substitutes the spawn level for an unknown key.
-		// A named Mod destination must never commit travel to a different map.
+	}
+	dest, found, err := s.mapDestination(userID, key)
+	if err != nil {
+		return result, err
+	}
+	if !found {
 		return result, fmt.Errorf("level_invalid: unknown OFCM destination %q", key)
 	}
-	scene := sceneForLevel(key)
+	if dest.MapID != "" && mapID != "" && (mapID != dest.MapID || modID != dest.ModID) {
+		return result, fmt.Errorf("content_mod_mismatch")
+	}
+	key, scene := dest.LevelKey, dest.SceneName
+	oldLevel := s.currentLevel(userID)
 	nowUnix := time.Now().Unix()
-	// 构造失败说明地图 key 非法（静态表中不存在）；只用于校验，不使用响应体。
+	// Build before settling so a bad template never commits a player move.
 	if _, err := s.buildTravelBodyAt(sess, key, nowUnix); err != nil {
 		return result, fmt.Errorf("level_invalid: %w", err)
 	}
@@ -64,7 +79,7 @@ func (s *Server) TeleportOfcmPlayer(ctx context.Context, userID int64, levelKey 
 	if err != nil {
 		return result, err
 	}
-	s.setLevel(userID, key)
+	s.moveLocationMember(userID, oldLevel, key)
 	sess.rememberWeather(key, nowUnix)
 	if s.startTripTimers(cctx, userID, key) {
 		sess.Push2_1()

@@ -556,10 +556,28 @@ index d5af306..906e059 100644
  	if row.ItemID != "" {
  		return s.DB.GetItemDefByItemID(ctx, row.ItemID)
 diff --git a/internal/gameserver/handlers_game.go b/internal/gameserver/handlers_game.go
-index fd9826a..7084ce9 100644
+index fd9826a..6d18923 100644
 --- a/internal/gameserver/handlers_game.go
 +++ b/internal/gameserver/handlers_game.go
-@@ -501,79 +501,81 @@ func hPlace(ctx *Ctx) ([]byte, bool) {
+@@ -482,7 +482,16 @@ func hPlace(ctx *Ctx) ([]byte, bool) {
+ 			key = v
+ 		}
+ 	}
+-	key = travelLevelKey(key)
++	dest, found, err := ctx.Sess.Srv.mapDestination(ctx.Sess.Userid, key)
++	if err != nil {
++		ctx.Log.Warn("1/12 map lookup failed", "level", key, "err", err)
++		return nil, false
++	}
++	if found {
++		key = dest.LevelKey
++	} else {
++		key = spawnLevelKey
++	}
+ 	nowUnix := time.Now().Unix()
+ 	body, err := ctx.Sess.Srv.buildMapDobBody(ctx.Sess.Userid, key, nowUnix)
+ 	if err != nil {
+@@ -501,79 +510,90 @@ func hPlace(ctx *Ctx) ([]byte, bool) {
  // 时已回业务错误，调用方必须中止切图。事务内先取得 profile 写锁再读当前地图，
  // 并发的重复切图因此串行执行，后一个请求能看到前一个已提交的位置而不重复扣款。
  func settleTravel(ctx *Ctx, level, scene string, spot int64, charge bool) (charged, ok bool) {
@@ -630,18 +648,28 @@ index fd9826a..7084ce9 100644
 -		return false, false
 +		return false, fmt.Errorf("read location: %w", err)
  	}
- 	sameLevel := travelLevelKey(current) == level
- 
-+	charged := false
- 	if cost > 0 && !sameLevel {
+-	sameLevel := travelLevelKey(current) == level
+-
+-	if cost > 0 && !sameLevel {
 -		free, err := hasFreeTravelAccessTx(cctx, tx, uid, level)
--		if err != nil {
++	if !validLevelKey(level) {
++		dest, found, err := store.OfcmMapDestination(ctx, tx, uid, level)
+ 		if err != nil {
 -			ctx.Log.Warn("切图免费通行判定失败", "level", level, "err", err)
 -			ctx.ReplyFailure("System.InvalidOperationException", "切图结算失败，请重试")
 -			return false, false
--		}
++			return false, err
++		}
++		if !found || dest.LevelKey != level || dest.SceneName != scene {
++			return false, fmt.Errorf("level_invalid: destination changed before travel")
+ 		}
 -		if !free {
 -			if err := applyWalletTx(cctx, tx, uid, -cost, 0,
++	}
++	sameLevel := current == level
++
++	charged := false
++	if cost > 0 && !sameLevel {
 +		if teleportBound {
 +			// 免旅费通行：绑定传送 Mod 的玩家跨湖切图不扣款。
 +			cost = 0
@@ -685,8 +713,91 @@ index fd9826a..7084ce9 100644
  }
  
  // hTravel 处理 1/14 切图，返回 [dob(205), 护网快照(800), 玩家档案(307), null]。
-@@ -1062,7 +1064,7 @@
- 	activated := false
+@@ -589,7 +609,11 @@ func hTravel(ctx *Ctx) ([]byte, bool) {
+ 			key = v
+ 		}
+ 	}
+-	key = travelLevelKey(key)
++	dest, ok := requestedMap(ctx, key)
++	if !ok {
++		return nil, true
++	}
++	key = dest.LevelKey
+ 	sess := ctx.Sess
+ 	oldLevel := sess.Srv.currentLevel(sess.Userid)
+ 	// 凭证地图不再在入口一律拒绝：settleTravel 在同一事务内判断有效
+@@ -602,8 +626,7 @@ func hTravel(ctx *Ctx) ([]byte, bool) {
+ 		ctx.Log.Warn("1/14 travel 构造失败", "level", key, "err", err)
+ 		return nil, false
+ 	}
+-	scene := sceneForLevel(key)
+-	var spot int64
++	scene, spot := dest.SceneName, dest.DefaultSpot
+ 	if ints := treeIntsDeep(ctx.Tree); len(ints) > 0 {
+ 		spot = int64(ints[0])
+ 	}
+@@ -651,23 +674,33 @@ func hEnterMap(ctx *Ctx) ([]byte, bool) {
+ 	}
+ 
+ 	level, scene, spot := spawnLevelKey, sceneForLevel(spawnLevelKey), int64(0)
+-	saved, err := srv.DB.GetPlayerLocation(sess.pushCtx(), uid)
+-	if err != nil {
+-		ctx.Log.Warn("1/13 读取上次位置失败，回出生地图", "err", err)
+-	} else if saved != nil && validLevelKey(saved.LevelKey) {
+-		level, scene, spot = saved.LevelKey, saved.Scene, saved.Spot
+-	}
+-
+-	// 1/13 若带地图 key，则以本次进入作为一次成功切图；空请求是登录恢复，
+-	// 只写回位置、不收旅费。
+ 	charge := requested != ""
++	preserveLocation := false
+ 	if charge {
+-		level = travelLevelKey(requested)
+-		scene = sceneForLevel(level)
+-	}
+-	level = travelLevelKey(level)
+-	if scene == "" {
+-		scene = sceneForLevel(level)
++		dest, ok := requestedMap(ctx, requested)
++		if !ok {
++			return nil, true
++		}
++		level, scene, spot = dest.LevelKey, dest.SceneName, dest.DefaultSpot
++	} else if saved, err := srv.DB.GetPlayerLocation(sess.pushCtx(), uid); err != nil {
++		ctx.Log.Warn("1/13 location read failed", "err", err)
++		preserveLocation = true
++	} else if saved != nil {
++		dest, found, err := srv.mapDestination(uid, saved.LevelKey)
++		if err != nil {
++			ctx.Log.Warn("1/13 map lookup failed", "err", err)
++			preserveLocation = true
++		} else if found {
++			level, scene, spot = dest.LevelKey, dest.SceneName, saved.Spot
++			if dest.MapID == "" && saved.Scene != "" {
++				scene = saved.Scene
++			}
++		} else {
++			// A player-scoped binding can arrive after login. Never overwrite a
++			// temporarily inaccessible Mod location with the provisional spawn.
++			known, err := srv.DB.OfcmMapRegistered(sess.pushCtx(), saved.LevelKey)
++			preserveLocation = known || err != nil
++		}
+ 	}
+ 	// 空请求只恢复上次位置；银币票停留没有 access 记录，不能直接用
+ 	// tripLevelLocked 判断。只有上次地图明确依赖已到期钓鱼游且之后没有
+@@ -684,6 +717,11 @@ func hEnterMap(ctx *Ctx) ([]byte, bool) {
+ 		ctx.Log.Warn("1/13 出生点定位构造失败", "level", level, "err", err)
+ 		return nil, false
+ 	}
++	if preserveLocation {
++		srv.moveLocationMember(uid, oldLevel, level)
++		sess.rememberWeather(level, nowUnix)
++		return body, true
++	}
+ 	charged, ok := settleTravel(ctx, level, scene, spot, charge)
+ 	if !ok {
+ 		return nil, true
+@@ -1062,7 +1100,7 @@ func hCast(ctx *Ctx) ([]byte, bool) {
  	scheduled := false
  	if hasPos {
  		const waterReachM = 15.0
@@ -1672,3 +1783,179 @@ index 98531a0..abc4f70 100644
  	raw, err := configWireFS.ReadFile("assets/config_wire/index.json")
  	if err != nil {
  		return nil, err
+diff --git a/internal/gameserver/spawn.go b/internal/gameserver/spawn.go
+index 524ad0a..974b1b4 100644
+--- a/internal/gameserver/spawn.go
++++ b/internal/gameserver/spawn.go
+@@ -3,20 +3,16 @@ package gameserver
+ import (
+ 	"context"
+ 	"database/sql"
+-	_ "embed"
+ 	"encoding/json"
+ 	"errors"
+ 	"fmt"
+-	"sync"
+ 	"time"
+ 
++	"rf4server/internal/gameserver/assets"
+ 	"rf4server/internal/proto"
+ 	"rf4server/internal/wiregen"
+ )
+ 
+-//go:embed assets/map_defs.json
+-var mapDefsJSON []byte
+-
+ // ---- 1/13 出生点定位 ----
+ //
+ // 响应为 206 cgbaffjpbkg{f0: 205 出生地图树, f1: 起始场景}。
+@@ -36,24 +32,8 @@ const (
+ 	hourPlanClass       = "odnlikfnhnl" // 逐小时计划，f0=日号 f1=小时
+ )
+ 
+-var (
+-	mapOnce sync.Once
+-	mapDefs map[string]json.RawMessage
+-	mapErr  error
+-)
+-
+ func loadMapDefs() (map[string]json.RawMessage, error) {
+-	mapOnce.Do(func() {
+-		var raw struct {
+-			Maps map[string]json.RawMessage `json:"maps"`
+-		}
+-		if err := json.Unmarshal(mapDefsJSON, &raw); err != nil {
+-			mapErr = fmt.Errorf("map_defs.json 解析: %w", err)
+-			return
+-		}
+-		mapDefs = raw.Maps
+-	})
+-	return mapDefs, mapErr
++	return assets.MapDefinitions()
+ }
+ 
+ // worldDayAndHour 当前游戏日号（自 2015-08-01 起的真实小时数）与游戏小时。
+@@ -248,28 +228,22 @@ func (s *Server) markTripPlaceDob(uid int64, key string, dob *irNode) {
+ // buildSpawnLocatorBody 1/13 响应体：206 cgbaffjpbkg{dob, scene}。
+ // levelKey 是玩家上次所在地图；scene 为空时按地图选择已知默认场景。
+ func (s *Server) buildSpawnLocatorBody(uid int64, levelKey, scene string, nowUnix int64) ([]byte, error) {
+-	levelKey = travelLevelKey(levelKey)
+-	if scene == "" {
+-		scene = sceneForLevel(levelKey)
+-	}
+-	maps, err := loadMapDefs()
++	dest, ok, err := s.mapDestination(uid, levelKey)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	raw, ok := maps[levelKey]
+ 	if !ok {
+-		return nil, fmt.Errorf("地图表缺 %s", levelKey)
++		return nil, fmt.Errorf("level_invalid: %s", levelKey)
+ 	}
+-	var dob irNode
+-	if err := json.Unmarshal(raw, &dob); err != nil {
+-		return nil, fmt.Errorf("dob 解析: %w", err)
++	if scene == "" || dest.MapID != "" {
++		scene = dest.SceneName
+ 	}
+-	if err := materializeIR(&dob); err != nil {
++	dob, err := s.mapTree(uid, dest.LevelKey, nowUnix)
++	if err != nil {
+ 		return nil, err
+ 	}
+-	s.markTripPlaceDob(uid, levelKey, &dob)
+-	reanchorWeather(&dob, nowUnix)
+-	dobVal, err := irToValue(&dob)
++	s.markTripPlaceDob(uid, dest.LevelKey, dob)
++	dobVal, err := irToValue(dob)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -282,24 +256,12 @@ func (s *Server) buildSpawnLocatorBody(uid int64, levelKey, scene string, nowUni
+ 
+ // buildMapDobBody 1/12 place：指定地图 key 的 dob(205 dobfogbcggd)。
+ func (s *Server) buildMapDobBody(uid int64, key string, nowUnix int64) ([]byte, error) {
+-	maps, err := loadMapDefs()
++	dob, err := s.mapTree(uid, key, nowUnix)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	raw, ok := maps[key]
+-	if !ok {
+-		return nil, fmt.Errorf("地图表缺 %s", key)
+-	}
+-	var dob irNode
+-	if err := json.Unmarshal(raw, &dob); err != nil {
+-		return nil, fmt.Errorf("dob 解析: %w", err)
+-	}
+-	if err := materializeIR(&dob); err != nil {
+-		return nil, err
+-	}
+-	s.markTripPlaceDob(uid, key, &dob)
+-	reanchorWeather(&dob, nowUnix)
+-	dobVal, err := irToValue(&dob)
++	s.markTripPlaceDob(uid, key, dob)
++	dobVal, err := irToValue(dob)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+diff --git a/internal/gameserver/fishing.go b/internal/gameserver/fishing.go
+index 4bed64b..3c75c74 100644
+--- a/internal/gameserver/fishing.go
++++ b/internal/gameserver/fishing.go
+@@ -4246,13 +4246,16 @@ func (s *Server) liveSessionByUID(uid int64) *Session {
+ // 进程重启后也不会默认回到 1 图。无效地图统一回退出生图。
+ func (s *Server) currentLevel(uid int64) string {
+ 	if v, ok := s.levelByUID(uid); ok {
+-		return travelLevelKey(v)
++		// Only successful travel and resolved profile locations enter this cache.
++		// Do not re-enter SQLite here: callers may hold a transaction or location lock.
++		return v
+ 	}
+ 	if s.DB != nil {
+ 		if loc, err := s.DB.GetPlayerLocation(s.dbCtx(), uid); err == nil && loc != nil {
+-			v := travelLevelKey(loc.LevelKey)
+-			s.setLevel(uid, v)
+-			return v
++			if dest, ok, err := s.mapDestination(uid, loc.LevelKey); err == nil && ok {
++				s.setLevel(uid, dest.LevelKey)
++				return dest.LevelKey
++			}
+ 		}
+ 	}
+ 	return spawnLevelKey
+diff --git a/internal/gameserver/fishing_weather_context.go b/internal/gameserver/fishing_weather_context.go
+index 4095ab6..fb717d8 100644
+--- a/internal/gameserver/fishing_weather_context.go
++++ b/internal/gameserver/fishing_weather_context.go
+@@ -1,7 +1,6 @@
+ package gameserver
+ 
+ import (
+-	"encoding/json"
+ 	"math"
+ 	"sort"
+ 	"strings"
+@@ -39,19 +38,11 @@ func (sess *Session) rememberWeather(loc string, nowUnix int64) {
+ 	if sess == nil {
+ 		return
+ 	}
+-	maps, err := loadMapDefs()
++	root, err := sess.Srv.mapTree(sess.Userid, loc, nowUnix)
+ 	if err != nil {
+ 		return
+ 	}
+-	var root irNode
+-	if err := json.Unmarshal(maps[loc], &root); err != nil {
+-		return
+-	}
+-	if err := materializeIR(&root); err != nil {
+-		return
+-	}
+-	reanchorWeather(&root, nowUnix)
+-	plan := fishingWeatherPlanFromIR(&root)
++	plan := fishingWeatherPlanFromIR(root)
+ 	sess.weatherMu.Lock()
+ 	if sess.weatherPlans == nil {
+ 		sess.weatherPlans = make(map[string]fishingWeatherPlan)

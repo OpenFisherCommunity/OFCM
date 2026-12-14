@@ -67,6 +67,18 @@ func (r *Repository) InstallPackage(ctx context.Context, pkg ofcmmod.Package) er
 	if contentHash == "" {
 		return fmt.Errorf("package %s has no server/contract hash", pkg.Manifest.ID)
 	}
+	travel := make(map[string]*ofcmcontent.MapTravel)
+	for _, definition := range content.Definitions {
+		if strings.EqualFold(definition.Kind, "map") {
+			dest, err := validateMapTravel(definition)
+			if err != nil {
+				return err
+			}
+			if dest != nil {
+				travel[definition.ID] = dest
+			}
+		}
+	}
 	if err := r.saveItems(ctx, pkg, content.Items, contentHash); err != nil {
 		return err
 	}
@@ -114,6 +126,9 @@ func (r *Repository) InstallPackage(ctx context.Context, pkg ofcmmod.Package) er
 	if _, err := tx.ExecContext(ctx, `DELETE FROM ofcm_content_definition WHERE mod_id=?`, pkg.Manifest.ID); err != nil {
 		return err
 	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM ofcm_map_travel WHERE mod_id=?", pkg.Manifest.ID); err != nil {
+		return err
+	}
 	for _, definition := range content.Definitions {
 		properties, err := json.Marshal(definition.Properties)
 		if err != nil {
@@ -137,6 +152,11 @@ func (r *Repository) InstallPackage(ctx context.Context, pkg ofcmmod.Package) er
 		}
 		switch strings.ToLower(definition.Kind) {
 		case "map":
+			if dest := travel[definition.ID]; dest != nil {
+				if err := installMapTravel(ctx, tx, definition, dest); err != nil {
+					return err
+				}
+			}
 			if err := r.replaceMapPOIs(ctx, tx, contentHash, definition.ID, definition.Data); err != nil {
 				return err
 			}
