@@ -138,6 +138,18 @@ public sealed class ContentPreflight
                 issues.Add(new OfcmIssue("content-conflict", message, owner));
             }
 
+        var templates = registries.Where(pair => !blocked.Contains(pair.Key))
+            .SelectMany(pair => pair.Value.Items.Select(item => (Owner: pair.Key, Item: item)))
+            .ToDictionary(row => row.Item.SystemId, StringComparer.Ordinal);
+        ItemTemplateOrder.Plan(templates.Values.Select(t => t.Item), (cycle, message) =>
+        {
+            foreach (var owner in cycle.Select(item => templates[item.SystemId].Owner).Distinct())
+            {
+                blocked.Add(owner);
+                issues.Add(new OfcmIssue("content", message, owner));
+            }
+        });
+
         var available = new HashSet<string>(StringComparer.Ordinal);
         var managed = new List<string>();
         var ordered = new List<ModManifest>();
