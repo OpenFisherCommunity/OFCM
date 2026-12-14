@@ -146,6 +146,8 @@ $gear | Set-Content -Encoding utf8 gear.json
 | float | bobbers | BobberAsset |
 | hook | hooks | HookAsset |
 
+当一个物品继承另一个扩展物品时，`templateSystemId` 填模板的系统标识。引用同一 Mod 的局部名称用 `@名称`，引用其他 Mod 要声明依赖并填写对方展开后的标识。客户端先准备模板再准备派生物品，物品 ID 的字母顺序不影响继承，数字 ID 仍按原规则分配。预检会列出循环引用链。指向游戏原版的模板需要在运行时查询目录，缺失时整批配置会在写入前停止。
+
 可加 `--icon` 和 `--material` 并传入包内路径。工具检查模型为 GameObject、图标为 Sprite 或 Texture2D、材质为 Material。模型根组件要在游戏内确认。工具保留物品上已有的资源引用，模型依赖其他包时，另在模型声明中填写 `dependencies`。
 
 手写时，在 `kind: "gear"` 的 `properties` 中填写 `modelAssetId`，按需填写 `iconAssetId` 和 `materialAssetId`。三者分别指向本 Mod 的 ItemModel、ItemIcon 和 ItemMaterial，均须列入 `item.assetIds`，且不能同时声明原生覆盖。仅有旧式物品引用的装备沿用原行为。

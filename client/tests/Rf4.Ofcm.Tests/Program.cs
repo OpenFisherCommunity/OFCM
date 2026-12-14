@@ -24,6 +24,8 @@ var tests = new (string Name, Action Run)[]
     ("failed content registration rolls back", FailedContentRegistrationRollsBack),
     ("asset override conflicts are rejected", AssetOverrideConflictsAreRejected),
     ("map identity conflicts are rejected", MapIdentityConflictsAreRejected),
+    ("templates precede derived items without changing allocations", TemplateOrder),
+    ("template cycles isolate only involved mods and dependents", TemplateCycles),
     ("items inherit concrete template properties without sharing mutable parts", ItemTemplateInheritance),
     ("item numeric IDs are allocated and persisted by OFCM", ItemNumericIdsAreAllocatedAndPersisted),
     ("independent Mods can share local names", IndependentContentNames),
@@ -321,6 +323,51 @@ static void MapIdentityConflictsAreRejected()
     }
 
     AssertTrue(threw);
+}
+
+static void TemplateOrder()
+{
+    WithTempRoot(root =>
+    {
+        ItemContentDefinition Make(string key, string parent) =>
+            new("example." + key, key, key, 3, templateSystemId: parent);
+        var items = new[] { Make("a", "y"), Make("b", "z"), Make("z", "original"), Make("y", "z") };
+        var plan = ItemTemplateOrder.Build(items.Reverse());
+        AssertSequence(new[] { "z", "y", "a", "b" }, plan.Select(i => i.SystemId));
+        var before = ItemNumericIdAllocator.Allocate(root, items, Array.Empty<int>(), new Dictionary<string, int>());
+        var after = ItemNumericIdAllocator.Allocate(root, plan, Array.Empty<int>(), new Dictionary<string, int>());
+        foreach (var item in items)
+            AssertEqual(before.BySystemId[item.SystemId], after.BySystemId[item.SystemId]);
+    });
+}
+
+static void TemplateCycles()
+{
+    WithTempRoot(root =>
+    {
+        void Add(string id, string key, string parent, params string[] dependencies)
+        {
+            var folder = Directory.CreateDirectory(Path.Combine(root, id)).FullName;
+            WriteManifest(folder, JsonSerializer.Serialize(new
+            {
+                id, version = "1.0.0", dependencies, contentFiles = new[] { "items.json" }
+            }));
+            var item = new { id = id + ".item", kind = "item", systemId = key, templateSystemId = parent, categoryId = 3 };
+            File.WriteAllText(Path.Combine(folder, "items.json"), JsonSerializer.Serialize(new { content = new[] { item } }));
+        }
+
+        Add("example.a", "left", "right");
+        Add("example.b", "right", "left");
+        Add("example.c", "child", "left", "example.a");
+        Add("example.d", "@self", "@self");
+        Add("example.good", "@rod", "original");
+        using var host = new OfcmHost(new OfcmHostOptions(root));
+        var result = host.Load();
+        AssertSequence(new[] { "example.good" }, result.LoadOrder);
+        AssertEqual(2, result.Issues.Count(i => i.Message.Contains("left -> right -> left")));
+        AssertEqual(3, result.Issues.Count(i => i.Message.Contains("Circular item templateSystemId")));
+        AssertEqual(1, result.Issues.Count(i => i.Stage == "dependency"));
+    });
 }
 
 static void ItemTemplateInheritance()

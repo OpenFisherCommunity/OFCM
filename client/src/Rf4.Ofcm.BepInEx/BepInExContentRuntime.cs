@@ -278,12 +278,10 @@ internal sealed class BepInExContentRuntime : IDisposable
                 _log.LogWarning(
                     $"Ignoring mod-declared numericId={item.NumericId} for '{item.Id}'; OFCM assigns IDs centrally.");
             }
-            var injected = 0;
+            var pending = new Dictionary<string, object>(StringComparer.Ordinal);
             var bindings = new Dictionary<string, int>(StringComparer.Ordinal);
 
-            foreach (var item in items
-                         .OrderBy(item => item.Id, StringComparer.Ordinal)
-                         .ThenBy(item => item.SystemId, StringComparer.Ordinal))
+            foreach (var item in ItemTemplateOrder.Build(items))
             {
                 if (CatalogContains(dictionary, item.SystemId))
                 {
@@ -308,15 +306,22 @@ internal sealed class BepInExContentRuntime : IDisposable
                         $"OFCM numericId collision: {item.SystemId}={numericId}");
                 }
 
-                var config = CreateItemConfig(item, numericId, dictionary);
-                CatalogAdd(dictionary, item.SystemId, config);
+                object? template = null;
+                if (item.TemplateSystemId is { } parent && !pending.TryGetValue(parent, out template))
+                    template = GetCatalogItemConfig(dictionary, parent);
+                pending.Add(item.SystemId, CreateItemConfig(item, numericId, template));
                 usedIds.Add(numericId);
                 bindings[item.SystemId] = numericId;
-                _log.LogInfo($"Injected item config '{item.Id}' as systemId={item.SystemId}, numericId={numericId}.");
-                injected++;
             }
 
-            if (injected == 0 && ReferenceEquals(_catalogDictionary, dictionary))
+            // A missing template or invalid configuration must not leave a partial catalog on retry.
+            foreach (var (systemId, config) in pending)
+            {
+                CatalogAdd(dictionary, systemId, config);
+                _log.LogInfo($"Injected item config systemId={systemId}, numericId={bindings[systemId]}.");
+            }
+
+            if (pending.Count == 0 && ReferenceEquals(_catalogDictionary, dictionary))
             {
                 ItemNumericIdAllocator.Commit(_host.ModsDirectory, allocation.State);
                 return true;
@@ -325,7 +330,7 @@ internal sealed class BepInExContentRuntime : IDisposable
             rebuild.Invoke(null, new object[] { dictionary });
             _catalogDictionary = dictionary;
             ItemNumericIdAllocator.Commit(_host.ModsDirectory, allocation.State);
-            _log.LogInfo($"Item catalog rebuilt with {injected} OFCM item definition(s).");
+            _log.LogInfo($"Item catalog rebuilt with {pending.Count} OFCM item definition(s).");
             if (bindings.Count > 0)
             {
                 ItemBindingsReady?.Invoke(bindings);
@@ -340,11 +345,8 @@ internal sealed class BepInExContentRuntime : IDisposable
         }
     }
 
-    private object CreateItemConfig(ItemContentDefinition item, int numericId, object dictionary)
+    private object CreateItemConfig(ItemContentDefinition item, int numericId, object? template)
     {
-        var template = item.TemplateSystemId is null
-            ? null
-            : GetCatalogItemConfig(dictionary, item.TemplateSystemId);
         if (item.TemplateSystemId is not null && template is null)
         {
             throw new InvalidOperationException(
