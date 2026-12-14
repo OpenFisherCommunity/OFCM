@@ -7,7 +7,7 @@ using Rf4.Ofcm.Core;
 
 namespace Rf4.Ofcm.BepInEx;
 
-internal sealed class BepInExAssetService : IAssetService
+internal sealed partial class BepInExAssetService : IAssetService
 {
     private sealed record BundleSpec(
         string ContentId,
@@ -52,6 +52,7 @@ internal sealed class BepInExAssetService : IAssetService
         _specs.Clear();
         _assetOverrides.Clear();
         _gearModels.Clear();
+        ClearGearVisuals();
         _singleAssets.Clear();
         _mapsById.Clear();
         _mapsByScene.Clear();
@@ -81,7 +82,11 @@ internal sealed class BepInExAssetService : IAssetService
             }
         }
         foreach (var gear in GearModelRoutes.Build(host.Content))
-            _gearModels.Add(OverrideKey(gear.Bundle, gear.SystemId), gear);
+        {
+            _gearItems.Add(gear.ItemId, gear);
+            foreach (var bundle in gear.RequestBundles)
+                _gearModels.Add(OverrideKey(bundle, gear.SystemId), gear);
+        }
         foreach (var route in FishModelRoutes.Build(host.Content.Fish, host.Content.Assets))
         {
             _assetOverrides.Add(OverrideKey("fishes", route.RequestId), route.AssetId);
@@ -201,7 +206,7 @@ internal sealed class BepInExAssetService : IAssetService
 
         try
         {
-            var loaded = LoadAsset(contentId);
+            var loaded = gear == null ? LoadAsset(contentId) : PrepareGearModel(gear);
             if (loaded is null)
             {
                 return null;
@@ -211,21 +216,7 @@ internal sealed class BepInExAssetService : IAssetService
                 return loaded;
             }
 
-            var getComponent = loaded.GetType().GetMethod(
-                "GetComponent",
-                BindingFlags.Public | BindingFlags.Instance,
-                binder: null,
-                types: new[] { typeof(Type) },
-                modifiers: null);
-            var component = getComponent?.Invoke(loaded, new object[] { componentType });
-            // IL2CPP exposes the generic overload even when System.Type is not supported.
-            if (component is null)
-            {
-                var generic = loaded.GetType().GetMethods(BindingFlags.Public | BindingFlags.Instance)
-                    .FirstOrDefault(m => m.Name == "GetComponent" && m.IsGenericMethodDefinition &&
-                        m.GetGenericArguments().Length == 1 && m.GetParameters().Length == 0);
-                component = generic?.MakeGenericMethod(componentType).Invoke(loaded, null);
-            }
+            var component = GetComponent(loaded, componentType);
             if (component is not null)
             {
                 _log.LogInfo(
@@ -245,6 +236,26 @@ internal sealed class BepInExAssetService : IAssetService
                 $"OFCM asset override failed: {sourceBundle}/{sourceAssetId}: {exception.Message}");
             return null;
         }
+    }
+
+    private static object? GetComponent(object loaded, Type componentType)
+    {
+        var getComponent = loaded.GetType().GetMethod(
+            "GetComponent",
+            BindingFlags.Public | BindingFlags.Instance,
+            binder: null,
+            types: new[] { typeof(Type) },
+            modifiers: null);
+        var component = getComponent?.Invoke(loaded, new object[] { componentType });
+        // IL2CPP exposes the generic overload even when System.Type is not supported.
+        if (component is null)
+        {
+            var generic = loaded.GetType().GetMethods(BindingFlags.Public | BindingFlags.Instance)
+                .FirstOrDefault(m => m.Name == "GetComponent" && m.IsGenericMethodDefinition &&
+                    m.GetGenericArguments().Length == 1 && m.GetParameters().Length == 0);
+            component = generic?.MakeGenericMethod(componentType).Invoke(loaded, null);
+        }
+        return component;
     }
 
     public bool TryLoadMapScene(MapContentDefinition map)

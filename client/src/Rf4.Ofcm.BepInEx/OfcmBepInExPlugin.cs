@@ -239,6 +239,7 @@ public sealed class OfcmBepInExPlugin : BasePlugin
             if (enableDefaultUi.Value)
             {
                 _ofcmOverlayUi = AddComponent<OfcmOverlayUi>();
+                _ofcmOverlayUi.GearIcon = _assetService.LoadGearIcon;
                 _ofcmUiService.AttachOverlay(_ofcmOverlayUi);
                 _ofcmUiAdapter = new BepInExOfcmUiAdapter(
                     _ofcmOverlayUi,
@@ -373,6 +374,7 @@ public sealed class OfcmBepInExPlugin : BasePlugin
         _ofcmUiAdapter = null;
         if (_ofcmOverlayUi is not null)
         {
+            _ofcmOverlayUi.GearIcon = null;
             UnityEngine.Object.Destroy(_ofcmOverlayUi);
             _ofcmOverlayUi = null;
         }
@@ -388,6 +390,7 @@ public sealed class OfcmBepInExPlugin : BasePlugin
         _chatBridge = null;
         _contentRuntime?.Dispose();
         _contentRuntime = null;
+        _assetService?.ClearGearVisuals();
         _assetService = null;
         _host?.Dispose();
         _host = null;

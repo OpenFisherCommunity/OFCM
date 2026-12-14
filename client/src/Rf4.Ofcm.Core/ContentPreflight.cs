@@ -56,8 +56,9 @@ public sealed class ContentPreflight
                         mod.Id, route.AssetId));
                 gearModels.AddRange(routes);
                 foreach (var route in routes)
-                    claims.Add(new Claim("asset override", ContentRegistry.NormalizeResourceKey(route.Bundle, route.SystemId),
-                        mod.Id, route.GearId));
+                    foreach (var bundle in route.RequestBundles)
+                        claims.Add(new Claim("asset override", ContentRegistry.NormalizeResourceKey(bundle, route.SystemId),
+                            mod.Id, route.GearId));
             }
             catch (Exception e)
             {

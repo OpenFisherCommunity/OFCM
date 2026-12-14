@@ -145,6 +145,10 @@ $gear | Set-Content -Encoding utf8 gear.json
 | line | lines | LineAsset |
 | float | bobbers | BobberAsset |
 | hook | hooks | HookAsset |
+| rodBlank | rods | RodBlankAsset |
+| rodGrip | rods | RodGripAsset |
+| rodRingSet | rod_rings | RodRingSetAsset |
+| reelSpool | reels | ReelSpoolAsset |
 
 当一个物品继承另一个扩展物品时，`templateSystemId` 填模板的系统标识。引用同一 Mod 的局部名称用 `@名称`，引用其他 Mod 要声明依赖并填写对方展开后的标识。客户端先准备模板再准备派生物品，物品 ID 的字母顺序不影响继承，数字 ID 仍按原规则分配。预检会列出循环引用链。指向游戏原版的模板需要在运行时查询目录，缺失时整批配置会在写入前停止。
 
@@ -152,7 +156,30 @@ $gear | Set-Content -Encoding utf8 gear.json
 
 手写时，在 `kind: "gear"` 的 `properties` 中填写 `modelAssetId`，按需填写 `iconAssetId` 和 `materialAssetId`。三者分别指向本 Mod 的 ItemModel、ItemIcon 和 ItemMaterial，均须列入 `item.assetIds`，且不能同时声明原生覆盖。仅有旧式物品引用的装备沿用原行为。
 
-在 `validate --json` 的 `gearModels` 中核对物品 ID、展开后的 `systemId`、请求包、组件与资源 ID。运行时以包名和 `systemId` 匹配模型请求，缺少指定组件时记录警告并回退。图标、材质可由托管 Mod 使用 `IAssetService.LoadAsset` 按 ID 获取。当前没有自动替换商店图标、修改渲染器或组装竿节。品牌分包、装配与存档行为仍待游戏内验证。
+在 `validate --json` 的 `gearModels` 中核对物品 ID、展开后的 `systemId`、请求包、组件与资源 ID。运行时以包名和 `systemId` 匹配模型请求，缺少指定组件时记录警告并回退。图标、材质也可由托管 Mod 使用 `IAssetService.LoadAsset` 按 ID 获取。
+
+#### 品牌分包、图标与装备外观
+
+以下示例同时生成鱼竿和握把。将上文的 `item.json` 用于鱼竿，另备一个物品对象 `grip.json`，物品 ID 为 `example.alpha.item.grip`，使用自己的系统标识和有效的部件配置。示例中的文件和节点名需替换成导出器实际写入的名称。
+
+~~~powershell
+$grip = python tools/bundle/ofcm_bundle.py gear example.alpha grip assets/rod.bundle --kind rodGrip --item grip.json --bundle-file assets/rod.bundle --model assets/grip.prefab
+if ($LASTEXITCODE) { throw "握把导出失败" }
+$grip | Set-Content -Encoding utf8 grip-gear.json
+
+$rod = python tools/bundle/ofcm_bundle.py gear example.alpha starter assets/rod.bundle --kind rod --item item.json --bundle-file assets/rod.bundle --model assets/rod.prefab --brand-bundle rods_example --icon assets/rod.png --material assets/blue.mat --material-renderer Body/Mesh --material-slot 0 --mount example.alpha.item.grip=Body/Grip
+if ($LASTEXITCODE) { throw "鱼竿导出失败" }
+$rod | Set-Content -Encoding utf8 gear.json
+~~~
+
+把 `grip-gear.json` 和 `gear.json` 同时加入客户端的 `contentFiles`。以下设置均可省略。
+
+- **品牌请求**　`properties.brandBundle` 填游戏请求的确切包名，如 `rods_example`。只接受对应基础包的 `rods_` 或 `reels_` 前缀，后缀由小写英文字母、数字或下划线组成。原基础包仍可请求，两条路径都按物品的 `systemId` 检查冲突。磁盘上的 `bundleFile` 无需改名。
+- **商店图标**　OFCM 商店的 `data.items[].id` 与装备物品的完整内容 ID 一致时，购买按钮会尝试显示该物品的图标。示例为 `example.alpha.item.starter`。图标不可用时继续显示文字。此功能只作用于 OFCM 面板。
+- **材质**　`properties.materialRenderer` 是从预制体根节点到 Renderer 的相对路径，根节点写 `.`。指定此路径时必须提供 `materialAssetId`。从 0 计数的 `properties.materialSlot` 默认是 0。仅声明材质资源不会改动模型。
+- **部件**　每个 `--mount` 生成一条 `componentItemIds` 记录和一项 `properties["mount.<部件物品内容 ID>"]`。路径指向预制体中预留的空挂点。用斜杠分隔节点，不含根对象名称。鱼竿可挂竿坯、握把和导环组，渔轮可挂线杯。部件须在同一 Mod 声明独立模型。每个部件物品和挂点在同一父件上各用一次。挂接保留部件预制体的局部变换，不会删除父件已有的网格。
+
+材质替换和挂接都使用按物品隔离的模型副本。外观挂接不改变装备兼容性、购买或存档规则。预检能发现不兼容的部件类型、路径格式错误和分包冲突。节点是否存在、Renderer 槽位、组件行为及实际装配显示仍需在游戏中确认。
 
 #### 旧包识别
 

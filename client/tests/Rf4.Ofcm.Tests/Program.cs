@@ -9,6 +9,7 @@ var tests = new (string Name, Action Run)[]
     ("manifest parses", ManifestParses),
     ("gear models follow scoped item identities", StandaloneGear),
     ("gear model claims and invalid bindings are isolated", GearModelConflicts),
+    ("gear visual bindings validate part types, branded requests and sockets", GearVisualBindings),
     ("independent fish packs resolve scoped family and model requests", StandaloneFish),
     ("fish model conflicts fail before loading", FishModelConflicts),
     ("native DLLs and modified catalog baselines are blocked", ProtectedBaselines),
@@ -710,6 +711,66 @@ static void StandaloneGear()
             AssertEqual(route.ModId + ".material", route.MaterialAssetId);
             AssertEqual(ids.ByContentId[route.ItemId], ids.BySystemId[route.SystemId]);
         }
+    });
+}
+
+static void GearVisualBindings()
+{
+    WithTempRoot(root =>
+    {
+        void Assemble(string owner, string partKind = "rodGrip", string path = "Body/Grip",
+            string brand = "rods_example", string slot = "1")
+        {
+            WriteGearPack(root, owner);
+            var file = Path.Combine(root, owner, "gear.json");
+            var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(file))!;
+            var content = json["content"]!.AsArray();
+            var gear = content[0]!;
+            var props = gear["properties"]!;
+            props["brandBundle"] = brand;
+            props["materialRenderer"] = "Body";
+            props["materialSlot"] = slot;
+            props["mount." + owner + ".part"] = path;
+            gear["componentItemIds"] = new System.Text.Json.Nodes.JsonArray(owner + ".part");
+            content.Add(JsonSerializer.SerializeToNode(new
+            {
+                id = owner + ".partGear", kind = "gear", gearKind = partKind,
+                properties = new { modelAssetId = owner + ".model" },
+                item = new { id = owner + ".part", systemId = "@part", categoryId = 3,
+                    assetIds = new[] { owner + ".model" } }
+            }));
+            File.WriteAllText(file, json.ToJsonString());
+        }
+
+        Assemble("example.valid");
+        Assemble("example.wrong", partKind: "reelSpool");
+        Assemble("example.invalid", path: "Body/../Grip");
+        Assemble("example.brand", brand: "reels_example");
+        Assemble("example.slot", slot: "-1");
+        var plan = ContentPreflight.Inspect(new DependencyResolver().Resolve(
+            ModDiscovery.Discover(root).Manifests, GameBaseline.Version, OfcmApi.ParsedVersion));
+        AssertSequence(new[] { "example.valid" }, plan.Ordered.Select(m => m.Id));
+        AssertEqual(4, plan.Issues.Count);
+        var rod = plan.GearModels.Single(g => g.GearKind == "rod");
+        AssertSequence(new[] { "rods", "rods_example" }, rod.RequestBundles);
+        AssertEqual(new GearMount("example.valid.part", "Body/Grip"), rod.Mounts.Single());
+        AssertEqual("Body", rod.MaterialRenderer);
+        AssertEqual(1, rod.MaterialSlot);
+        AssertEqual("RodGripAsset", plan.GearModels.Single(g => g.ItemId == rod.Mounts[0].ItemId).Component);
+
+        var folder = Directory.CreateDirectory(Path.Combine(root, "example.override")).FullName;
+        File.WriteAllText(Path.Combine(folder, "mod.json"), """
+            {"id":"example.override","version":"1.0.0","contentFiles":["override.json"]}
+            """);
+        File.WriteAllText(Path.Combine(folder, "other.bundle"), "other");
+        var asset = new { id = "example.override.model", kind = "asset", sourceBundle = "RODS_EXAMPLE",
+            sourceAssetId = rod.SystemId, bundleFile = "other.bundle", assetPath = "other.prefab",
+            properties = new { sha256 = new string('a', 64), unityVersion = "2022.3.62f3" } };
+        File.WriteAllText(Path.Combine(folder, "override.json"), JsonSerializer.Serialize(new { content = new[] { asset } }));
+        var conflict = ContentPreflight.Inspect(new DependencyResolver().Resolve(
+            ModDiscovery.Discover(root).Manifests, GameBaseline.Version, OfcmApi.ParsedVersion));
+        AssertEqual(2, conflict.Issues.Count(i => i.Stage == "content-conflict" && i.Message.Contains("rods_example|")));
+        AssertEqual(0, conflict.GearModels.Count);
     });
 }
 

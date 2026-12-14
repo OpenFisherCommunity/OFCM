@@ -23,7 +23,12 @@ namespace UnityEngine.UI
         public Color color { get; set; }
         public bool raycastTarget { get; set; }
     }
-    public class Image : Graphic { }
+    public class Image : Graphic
+    {
+        public Sprite sprite { get; set; }
+        public bool preserveAspect { get; set; }
+    }
+    public class RawImage : Graphic { public Texture texture { get; set; } }
     public class Text : Graphic
     {
         public TextAnchor alignment { get; set; }

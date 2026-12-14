@@ -4,14 +4,26 @@ namespace UnityEngine
 {
     public class Object : Il2CppSystem.Object
     {
-        public string name => throw null;
+        public string name { get; set; }
+        public static T Instantiate<T>(T original, Transform parent, bool worldPositionStays) where T : Object => throw null;
         public static Object FindObjectOfType(Il2CppSystem.Type type, bool includeInactive) => throw null;
         public static Il2CppReferenceArray<Object> FindObjectsOfType(Il2CppSystem.Type type, bool includeInactive) => throw null;
         public static void Destroy(Object obj) => throw null;
         public static void DontDestroyOnLoad(Object obj) => throw null;
     }
 
-    public class Component : Object { }
+    public class Component : Object
+    {
+        public T GetComponent<T>() => throw null;
+    }
+    public class Texture : Object { }
+    public class Texture2D : Texture { }
+    public class Sprite : Object { }
+    public class Material : Object { }
+    public class Renderer : Component
+    {
+        public Il2CppReferenceArray<Material> sharedMaterials { get; set; }
+    }
     public class Behaviour : Component { }
     public class MonoBehaviour : Behaviour { }
     public class GameObject : Object
@@ -24,6 +36,7 @@ namespace UnityEngine
 
     public class Transform : Component
     {
+        public Transform Find(string path) => throw null;
         public void SetParent(Transform parent, bool worldPositionStays) => throw null;
     }
 
