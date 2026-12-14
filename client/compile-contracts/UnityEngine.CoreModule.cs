@@ -39,6 +39,8 @@ namespace UnityEngine
     public class Transform : Component
     {
         public Transform Find(string path) => throw null;
+        public int childCount => throw null;
+        public Transform GetChild(int index) => throw null;
         public void SetParent(Transform parent, bool worldPositionStays) => throw null;
     }
 
@@ -101,6 +103,7 @@ namespace UnityEngine.SceneManagement
         public bool isLoaded => throw null;
         public int buildIndex => throw null;
         public bool IsValid() => throw null;
+        public Il2CppReferenceArray<GameObject> GetRootGameObjects() => throw null;
     }
     public static class SceneManager
     {

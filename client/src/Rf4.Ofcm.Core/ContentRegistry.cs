@@ -149,6 +149,7 @@ internal sealed class ContentRegistry : IContentCatalog
                 map.SceneAssetPath, map.ThumbnailAssetId, map.ServerLocationKey, map.Properties, map.Dependencies, data.ToJsonString());
         }
         _ = MapRoutes.UsesServerTravel(map);
+        _ = MapSceneObject.ForMap(map);
         if (string.IsNullOrWhiteSpace(map.MapKey) || string.IsNullOrWhiteSpace(map.SceneName))
         {
             throw new ArgumentException("Map key and scene name are required.", nameof(map));
@@ -277,7 +278,8 @@ internal sealed class ContentRegistry : IContentCatalog
 
     internal IEnumerable<PlannedBundle> Bundles() => _bundles.Values;
 
-    public void ValidateOwnerReferences(string ownerModId, Func<string, bool>? externalAsset = null)
+    public void ValidateOwnerReferences(string ownerModId, Func<string, bool>? externalAsset = null,
+        IReadOnlyDictionary<string, AssetContentDefinition>? providers = null)
     {
         bool Missing(string id) => !_assets.ContainsKey(id) && externalAsset?.Invoke(id) != true;
         void Require(string source, string field, string id)
@@ -300,6 +302,14 @@ internal sealed class ContentRegistry : IContentCatalog
                     Require(map.Id, "thumbnailAssetId", map.ThumbnailAssetId);
                 foreach (var id in map.Dependencies)
                     Require(map.Id, "dependencies", id);
+                foreach (var obj in MapSceneObject.ForMap(map))
+                {
+                    Require(map.Id, $"sceneObjects[{obj.Id}].assetId", obj.AssetId);
+                    var prefab = _assets.TryGetValue(obj.AssetId, out var asset)
+                        ? asset.Definition : providers?.GetValueOrDefault(obj.AssetId);
+                    if (prefab != null && !prefab.AssetPath.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException($"Map '{map.Id}' object '{obj.Id}' requires a prefab at '{obj.AssetId}'.");
+                }
             }
             var ownedAssets = _assets.Values
                 .Where(entry => string.Equals(entry.OwnerModId, ownerModId, StringComparison.Ordinal))

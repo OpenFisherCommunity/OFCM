@@ -1,3 +1,5 @@
+using Rf4.Ofcm.Api;
+
 namespace Rf4.Ofcm.Core;
 
 public sealed record PlannedItem(string ModId, string ContentId, string SystemId);
@@ -175,7 +177,7 @@ public sealed class ContentPreflight
             }
         });
 
-        var available = new HashSet<string>(StringComparer.Ordinal);
+        var available = new Dictionary<string, AssetContentDefinition>(StringComparer.Ordinal);
         var managed = new List<string>();
         var ordered = new List<ModManifest>();
         foreach (var mod in resolved.Ordered)
@@ -189,8 +191,8 @@ public sealed class ContentPreflight
                 var registry = registries[mod.Id];
                 try
                 {
-                    registry.ValidateOwnerReferences(mod.Id, id => available.Contains(id) ||
-                        managed.Any(prefix => id.StartsWith(prefix, StringComparison.Ordinal)));
+                    registry.ValidateOwnerReferences(mod.Id, id => available.ContainsKey(id) ||
+                        managed.Any(prefix => id.StartsWith(prefix, StringComparison.Ordinal)), available);
                 }
                 catch (Exception e)
                 {
@@ -198,7 +200,7 @@ public sealed class ContentPreflight
                     issues.Add(new OfcmIssue("content", e.Message, mod.Id, e));
                     continue;
                 }
-                available.UnionWith(registry.Assets.Select(a => a.Id));
+                foreach (var asset in registry.Assets) available.Add(asset.Id, asset);
                 if (mod.Runtime == ModRuntimeKinds.Managed || mod.EntryAssembly != null)
                     managed.Add(mod.Id + ".");
                 ordered.Add(mod);
