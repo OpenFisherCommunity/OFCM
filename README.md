@@ -13,7 +13,7 @@ OFCM 不把 RF4 的混淆内部结构伪装成一套永久稳定的游戏 API。
 - 玩家级内容隔离：`contentHash + contentId` 寻址，numeric ID 按玩家绑定。
 - 物品、钓具、地图、鱼种/地图名册、POI、商店、AssetBundle、原生客户端场景补丁、聊天命令和 RPC 扩展。
 - 客户端与服务端的 HTTPS 握手、内容哈希、能力校验和 realtime 会话准入。
-- 带 Bearer 鉴权、超时和限速的 RPC，以及 SSE 服务端事件。
+- 带 Bearer 鉴权、超时和限速的 RPC，以及 SSE 服务端事件。仅使用声明式内容包时也可调用内置的商店购买和地图传送 RPC。
 - 服务端 Web Manager：ZIP 安装、启停、隔离卸载、恢复、永久删除、Trust Store 和 Hook 状态。
 - 原生客户端补丁 CLI：`plan` / `apply` / `verify` / `restore`，带基础哈希、事务备份和跨 Mod 目标冲突检测。
 - Ed25519 包签名、密钥 ID、信任库和撤销。
