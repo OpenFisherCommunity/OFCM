@@ -1,8 +1,8 @@
 diff --git a/config.example.yaml b/config.example.yaml
-index d3aa0ce..c74ef31 100644
+index 4bf7607..ea3881a 100644
 --- a/config.example.yaml
 +++ b/config.example.yaml
-@@ -35,6 +35,22 @@ gateway:
+@@ -36,6 +36,22 @@ gateway:
      addr: "127.0.0.1:9401"                          # gameserver 内部隧道地址。
      psk: "replace-with-shared-random-secret"        # 必须与 game.tunnel.psk 一致。
  
@@ -25,7 +25,7 @@ index d3aa0ce..c74ef31 100644
    # 运行参数默认值，钓鱼限制可通过管理后台覆盖。
    token_ttl_days: 365                 # 登录 token 有效期（天）。
    userid_start: 1000001               # 登录服务分配的第一个 user ID。
-@@ -82,4 +98,8 @@ admin:
+@@ -83,4 +99,8 @@ admin:
  # RF4_GAME_TUNNEL_PSK、RF4_ADMIN_HTTP_ADDR、RF4_ADMIN_JWT_SECRET、RF4_ADMIN_PASSWORD、
  # RF4_GAME_CLIENT_PATH、RF4_GAME_CLIENT_REGION、
  # RF4_GATEWAY_KEEPALIVE_SEC、RF4_KEEPALIVE_INTERVAL_SEC、
@@ -36,7 +36,7 @@ index d3aa0ce..c74ef31 100644
 +# RF4_GATEWAY_OFCM_HANDSHAKE_GRACE_SEC、RF4_GATEWAY_OFCM_MAX_REQUEST_BYTES、
 +# RF4_GATEWAY_OFCM_API_VERSION、RF4_GATEWAY_OFCM_GAME_VERSION。
 diff --git a/internal/admin/features.go b/internal/admin/features.go
-index 096282e..d485e36 100644
+index e8990b6..5ce06bd 100644
 --- a/internal/admin/features.go
 +++ b/internal/admin/features.go
 @@ -35,6 +35,15 @@ type catalogGroup struct {
@@ -109,10 +109,10 @@ index 096282e..d485e36 100644
  		WHERE ` + strings.Join(conditions, " AND ") + `
  		GROUP BY d.item_id,d.numeric_id
 diff --git a/internal/config/config.go b/internal/config/config.go
-index d5b4c55..a79639f 100644
+index 44ca24e..ea3c983 100644
 --- a/internal/config/config.go
 +++ b/internal/config/config.go
-@@ -62,6 +62,7 @@ type Gateway struct {
+@@ -63,6 +63,7 @@ type Gateway struct {
  	Tunnel Tunnel `yaml:"tunnel"`
  
  	ObsAddr string `yaml:"obs_addr"` // 观测端口 /healthz /readyz /metrics /debug/pprof
@@ -120,7 +120,7 @@ index d5b4c55..a79639f 100644
  
  	TokenTTL          int     `yaml:"token_ttl_days"`         // 登录 token 有效期（天）
  	UseridStart       int64   `yaml:"userid_start"`           // 自增 userid 起点
-@@ -88,6 +89,23 @@ type Gateway struct {
+@@ -89,6 +90,23 @@ type Gateway struct {
  	PlayerRegisterEnabled bool `yaml:"player_register_enabled"`
  }
  
@@ -144,7 +144,7 @@ index d5b4c55..a79639f 100644
  type Game struct {
  	Region        string  `yaml:"-"`      // Derived from Gateway.Region; not a separate configuration option.
  	Tunnel        Tunnel  `yaml:"tunnel"` // 与 Gateway.Tunnel 相同配置
-@@ -235,6 +253,7 @@ func defaults() *Config {
+@@ -236,6 +254,7 @@ func defaults() *Config {
  			TransportKeepaliveSec: 5.0,
  			Tunnel:                Tunnel{Addr: "127.0.0.1:9401", PSK: "change-me"},
  			ObsAddr:               ":9501",
@@ -152,7 +152,7 @@ index d5b4c55..a79639f 100644
  			TokenTTL:              365,
  			UseridStart:           1000001,
  			JoinConfigKeyFile:     "certs/join-config.key",
-@@ -291,6 +310,19 @@ func (c *Config) applyEnvOverrides() {
+@@ -292,6 +311,19 @@ func (c *Config) applyEnvOverrides() {
  		}
  	}
  
@@ -172,7 +172,7 @@ index d5b4c55..a79639f 100644
  	envStr("RF4_LOG_LEVEL", &c.Log.Level)
  	envStr("RF4_LOG_FORMAT", &c.Log.Format)
  	envStr("RF4_SQLITE_PATH", &c.SQLite.Path)
-@@ -323,6 +355,18 @@ func (c *Config) applyEnvOverrides() {
+@@ -325,6 +357,18 @@ func (c *Config) applyEnvOverrides() {
  	envInt("RF4_GATEWAY_MAX_CONNS", &c.Gateway.MaxConns)
  	envBool("RF4_WEATHER_RANDOMIZE", &c.Game.Weather.Randomize)
  	envInt("RF4_WEATHER_CYCLE_DAYS", &c.Game.Weather.CycleDays)
@@ -191,7 +191,7 @@ index d5b4c55..a79639f 100644
  }
  
  // realtime 连接上限。默认值与上限都只是容量约束：0 会让连接信号量变成无缓冲
-@@ -371,6 +415,24 @@ func (c *Config) validate() error {
+@@ -373,6 +417,24 @@ func (c *Config) validate() error {
  	if err := CheckMaxConns(c.Gateway.MaxConns); err != nil {
  		return err
  	}
@@ -375,7 +375,7 @@ index 4c3cc0f..127a7fc 100644
  		}
  		if !errors.Is(err, sql.ErrNoRows) {
 diff --git a/internal/gameserver/fishing_roll_cache.go b/internal/gameserver/fishing_roll_cache.go
-index f00cdf0..d37c4a1 100644
+index 8091b0f..44131c4 100644
 --- a/internal/gameserver/fishing_roll_cache.go
 +++ b/internal/gameserver/fishing_roll_cache.go
 @@ -110,7 +110,9 @@ func (s *Server) cachedSpeciesMinG(ctx context.Context, c fishRollContext, key s
@@ -538,10 +538,10 @@ index f00cdf0..d37c4a1 100644
  	cache.fishEcology[key] = profile
  	cache.fishEcologyLoaded[key] = true
 diff --git a/internal/gameserver/gear_physics.go b/internal/gameserver/gear_physics.go
-index d5af306..906e059 100644
+index 914c3c2..d637a8b 100644
 --- a/internal/gameserver/gear_physics.go
 +++ b/internal/gameserver/gear_physics.go
-@@ -928,10 +928,15 @@ func (s *Server) itemDefForRow(ctx context.Context, row *store.Item) (*store.Ite
+@@ -965,10 +965,15 @@ func (s *Server) itemDefForRow(ctx context.Context, row *store.Item) (*store.Ite
  	if row == nil {
  		return nil, nil
  	}
@@ -562,10 +562,10 @@ index d5af306..906e059 100644
  	if row.ItemID != "" {
  		return s.DB.GetItemDefByItemID(ctx, row.ItemID)
 diff --git a/internal/gameserver/handlers_game.go b/internal/gameserver/handlers_game.go
-index fd9826a..5645bc2 100644
+index eee3def..9410030 100644
 --- a/internal/gameserver/handlers_game.go
 +++ b/internal/gameserver/handlers_game.go
-@@ -482,7 +482,16 @@ func hPlace(ctx *Ctx) ([]byte, bool) {
+@@ -483,7 +483,16 @@ func hPlace(ctx *Ctx) ([]byte, bool) {
  			key = v
  		}
  	}
@@ -583,7 +583,7 @@ index fd9826a..5645bc2 100644
  	nowUnix := time.Now().Unix()
  	body, err := ctx.Sess.Srv.buildMapDobBody(ctx.Sess.Userid, key, nowUnix)
  	if err != nil {
-@@ -501,79 +510,93 @@ func hPlace(ctx *Ctx) ([]byte, bool) {
+@@ -502,79 +511,93 @@ func hPlace(ctx *Ctx) ([]byte, bool) {
  // 时已回业务错误，调用方必须中止切图。事务内先取得 profile 写锁再读当前地图，
  // 并发的重复切图因此串行执行，后一个请求能看到前一个已提交的位置而不重复扣款。
  func settleTravel(ctx *Ctx, level, scene string, spot int64, charge bool) (charged, ok bool) {
@@ -665,12 +665,12 @@ index fd9826a..5645bc2 100644
 -			ctx.ReplyFailure("System.InvalidOperationException", "切图结算失败，请重试")
 -			return false, false
 +			return false, err
-+		}
-+		if !found || dest.LevelKey != level || dest.SceneName != scene {
-+			return false, fmt.Errorf("level_invalid: destination changed before travel")
  		}
 -		if !free {
 -			if err := applyWalletTx(cctx, tx, uid, -cost, 0,
++		if !found || dest.LevelKey != level || dest.SceneName != scene {
++			return false, fmt.Errorf("level_invalid: destination changed before travel")
++		}
 +		if err := store.CheckOfcmSpot(ctx, tx, dest, spot); err != nil {
 +			return false, err
 +		}
@@ -722,7 +722,7 @@ index fd9826a..5645bc2 100644
  }
  
  // hTravel 处理 1/14 切图，返回 [dob(205), 护网快照(800), 玩家档案(307), null]。
-@@ -589,7 +612,11 @@ func hTravel(ctx *Ctx) ([]byte, bool) {
+@@ -590,7 +613,11 @@ func hTravel(ctx *Ctx) ([]byte, bool) {
  			key = v
  		}
  	}
@@ -735,7 +735,7 @@ index fd9826a..5645bc2 100644
  	sess := ctx.Sess
  	oldLevel := sess.Srv.currentLevel(sess.Userid)
  	// 凭证地图不再在入口一律拒绝：settleTravel 在同一事务内判断有效
-@@ -602,8 +629,7 @@ func hTravel(ctx *Ctx) ([]byte, bool) {
+@@ -603,8 +630,7 @@ func hTravel(ctx *Ctx) ([]byte, bool) {
  		ctx.Log.Warn("1/14 travel 构造失败", "level", key, "err", err)
  		return nil, false
  	}
@@ -745,7 +745,7 @@ index fd9826a..5645bc2 100644
  	if ints := treeIntsDeep(ctx.Tree); len(ints) > 0 {
  		spot = int64(ints[0])
  	}
-@@ -651,23 +677,33 @@ func hEnterMap(ctx *Ctx) ([]byte, bool) {
+@@ -652,23 +678,33 @@ func hEnterMap(ctx *Ctx) ([]byte, bool) {
  	}
  
  	level, scene, spot := spawnLevelKey, sceneForLevel(spawnLevelKey), int64(0)
@@ -794,7 +794,7 @@ index fd9826a..5645bc2 100644
  	}
  	// 空请求只恢复上次位置；银币票停留没有 access 记录，不能直接用
  	// tripLevelLocked 判断。只有上次地图明确依赖已到期钓鱼游且之后没有
-@@ -684,6 +720,11 @@ func hEnterMap(ctx *Ctx) ([]byte, bool) {
+@@ -685,6 +721,11 @@ func hEnterMap(ctx *Ctx) ([]byte, bool) {
  		ctx.Log.Warn("1/13 出生点定位构造失败", "level", level, "err", err)
  		return nil, false
  	}
@@ -806,7 +806,7 @@ index fd9826a..5645bc2 100644
  	charged, ok := settleTravel(ctx, level, scene, spot, charge)
  	if !ok {
  		return nil, true
-@@ -1062,7 +1103,7 @@ func hCast(ctx *Ctx) ([]byte, bool) {
+@@ -1063,7 +1104,7 @@ func hCast(ctx *Ctx) ([]byte, bool) {
  	scheduled := false
  	if hasPos {
  		const waterReachM = 15.0
@@ -816,10 +816,10 @@ index fd9826a..5645bc2 100644
  		if hasData && !nearWater {
  			ctx.Log.Info("距水体过远，本杆不派鱼", "loc", locNow, "x", px, "z", pz, "reach", waterReachM)
 diff --git a/internal/gameserver/items.go b/internal/gameserver/items.go
-index e7ccf24..53642f4 100644
+index c1fa45f..9684c74 100644
 --- a/internal/gameserver/items.go
 +++ b/internal/gameserver/items.go
-@@ -389,6 +389,9 @@ func fieldCSName(class string, idx int) string {
+@@ -386,6 +386,9 @@ func fieldCSName(class string, idx int) string {
  
  // ItemToTree 由 PG item 行重建完整物品树（4/5、14/2、4/22 共用）。
  func (s *Server) ItemToTree(ctx context.Context, it *store.Item) (*proto.Value, error) {
@@ -829,7 +829,7 @@ index e7ccf24..53642f4 100644
  	fields, err := FieldsFromJSON(it.FieldsJSON)
  	if err != nil {
  		return nil, err
-@@ -414,7 +417,7 @@ func (s *Server) ItemToTree(ctx context.Context, it *store.Item) (*proto.Value,
+@@ -411,7 +414,7 @@ func (s *Server) ItemToTree(ctx context.Context, it *store.Item) (*proto.Value,
  	}
  
  	// 状态位零值兜底（存量行为 0 → 客户端当未初始化）
@@ -838,7 +838,7 @@ index e7ccf24..53642f4 100644
  	if derr != nil {
  		def = nil
  	}
-@@ -577,6 +580,7 @@ func (s *Server) canonicalizeItemPhysicalFields(ctx context.Context, it *store.I
+@@ -578,6 +581,7 @@ func (s *Server) canonicalizeItemPhysicalFields(ctx context.Context, it *store.I
  	if s.DB == nil || it == nil || len(fields) == 0 {
  		return false
  	}
@@ -846,7 +846,7 @@ index e7ccf24..53642f4 100644
  	changed := false
  	class := it.WireClass
  	for _, pair := range []struct {
-@@ -604,7 +608,7 @@ func (s *Server) canonicalizeItemPhysicalFields(ctx context.Context, it *store.I
+@@ -605,7 +609,7 @@ func (s *Server) canonicalizeItemPhysicalFields(ctx context.Context, it *store.I
  		}
  	}
  
@@ -855,7 +855,7 @@ index e7ccf24..53642f4 100644
  	if err != nil || def == nil {
  		return changed
  	}
-@@ -1409,6 +1413,7 @@ func (s *Server) reclassifyStoredItem(ctx context.Context, it *store.Item, def *
+@@ -1407,6 +1411,7 @@ func (s *Server) reclassifyStoredItem(ctx context.Context, it *store.Item, def *
  // CreateItem 按 itemID 创建新实例并入包，返回数据库行。
  // 查不到定义时返回错误，由调用方处理退款。
  func (s *Server) CreateItem(ctx context.Context, uid int64, itemID, container string, units int64) (*store.Item, error) {
@@ -863,7 +863,7 @@ index e7ccf24..53642f4 100644
  	def, err := s.DB.GetItemDefByItemID(ctx, itemID)
  	if err != nil || def == nil {
  		return nil, fmt.Errorf("物品定义不存在: %s", itemID)
-@@ -1483,7 +1488,8 @@ func (s *Server) CreateItem(ctx context.Context, uid int64, itemID, container st
+@@ -1481,7 +1486,8 @@ func (s *Server) CreateItem(ctx context.Context, uid int64, itemID, container st
  
  	it := &store.Item{
  		GUID: guid, UID: uid, ItemID: def.ItemID, NumericID: def.NumericID,
@@ -873,7 +873,7 @@ index e7ccf24..53642f4 100644
  		Qty: rowQty, Durability: 1.0, Workmanship: 1.0,
  		CreatedTS: float64(time.Now().Unix()),
  	}
-@@ -1586,6 +1592,7 @@ func (s *Server) insertPreparedRows(ctx context.Context, rows []*store.Item) err
+@@ -1584,6 +1590,7 @@ func (s *Server) insertPreparedRows(ctx context.Context, rows []*store.Item) err
  // grantItemUnits 发放 units 件物品并返回全部新行：可堆叠类别合并成一行，
  // 梦鱼券按件建行。管理指令、礼包等按「件数」发东西的入口都走这里。
  func (s *Server) grantItemUnits(ctx context.Context, uid int64, itemID, container string, units int64) ([]*store.Item, error) {
@@ -881,7 +881,7 @@ index e7ccf24..53642f4 100644
  	def, err := s.DB.GetItemDefByItemID(ctx, itemID)
  	if err != nil || def == nil {
  		return nil, fmt.Errorf("物品定义不存在: %s", itemID)
-@@ -1609,6 +1616,7 @@ func (s *Server) grantItemUnits(ctx context.Context, uid int64, itemID, containe
+@@ -1607,6 +1614,7 @@ func (s *Server) grantItemUnits(ctx context.Context, uid int64, itemID, containe
  
  // AddToStack 为可堆叠物品合并数量，返回现有物品或新行。
  func (s *Server) AddToStack(ctx context.Context, uid int64, itemID, container string, units int64) (*store.Item, bool, error) {
@@ -890,10 +890,10 @@ index e7ccf24..53642f4 100644
  	if err != nil || def == nil {
  		return nil, false, fmt.Errorf("物品定义不存在: %s", itemID)
 diff --git a/internal/gameserver/profilebuild.go b/internal/gameserver/profilebuild.go
-index b32810b..870b9e4 100644
+index 8ac4410..1367b37 100644
 --- a/internal/gameserver/profilebuild.go
 +++ b/internal/gameserver/profilebuild.go
-@@ -1001,7 +1001,7 @@ func (s *Session) pushCtx() context.Context {
+@@ -1008,7 +1008,7 @@ func (s *Session) pushCtx() context.Context {
  		<-ctx.Done()
  		cancel()
  	}()
@@ -903,10 +903,10 @@ index b32810b..870b9e4 100644
  
  func max64(a, b int64) int64 {
 diff --git a/internal/gameserver/progress_ops.go b/internal/gameserver/progress_ops.go
-index 2041862..9370759 100644
+index 209d144..40e41f8 100644
 --- a/internal/gameserver/progress_ops.go
 +++ b/internal/gameserver/progress_ops.go
-@@ -250,6 +250,11 @@ func (s *Server) settleStatics(ctx context.Context, species string) [6]int64 {
+@@ -255,6 +255,11 @@ func (s *Server) settleStatics(ctx context.Context, species string) [6]int64 {
  	if st, ok := speciesFightStatics[species]; ok {
  		return st
  	}
@@ -918,7 +918,7 @@ index 2041862..9370759 100644
  	f1, f2 := int64(1600), int64(2700)
  	if s.DB != nil {
  		_, tro, sup := s.DB.GradeLines(ctx, species)
-@@ -282,7 +287,7 @@ func (s *Server) settleStatics(ctx context.Context, species string) [6]int64 {
+@@ -287,7 +292,7 @@ func (s *Server) settleStatics(ctx context.Context, species string) [6]int64 {
  // buildSettle813 构造 813 搏斗统计块：f8 是 310 经验块，f9 是 25 鱼条目。
  // 310.f1 保存本次升级数，310.f6 保存加成分解，813.f4 由第五项静态值随机缩放。
  func (s *Server) buildSettle813(ctx context.Context, uid int64, f *RolledFish, r *settleXpResult) *proto.Value {
@@ -976,12 +976,12 @@ index 4fa6830..c2c6b76 100644
  
  func (s *Server) replayRequestReceipt(ctx *Ctx, rec *store.RequestReceipt) {
 diff --git a/internal/gameserver/server.go b/internal/gameserver/server.go
-index e4b3454..4213229 100644
+index a095818..13338ea 100644
 --- a/internal/gameserver/server.go
 +++ b/internal/gameserver/server.go
-@@ -49,6 +49,11 @@ type Server struct {
- 	dispatch *Dispatch
+@@ -50,6 +50,11 @@ type Server struct {
  	DB       *store.DB // 可空：模板兜底降级（生产由 cmd 装配）
+ 	workshop workshopPriceCache
  
 +	ofcmMu         sync.RWMutex
 +	ofcmEvents     OfcmEventSink
@@ -991,7 +991,7 @@ index e4b3454..4213229 100644
  	locationMu sync.Mutex // Serializes membership transitions; never held during socket or DB teardown.
  	mu         sync.Mutex
  	sessions   map[uint64]*Session // 网关 sid -> 会话
-@@ -271,10 +276,47 @@ func (s *Server) handleTunnel(c *tunnel.Conn) {
+@@ -269,10 +274,47 @@ func (s *Server) handleTunnel(c *tunnel.Conn) {
  			}
  		case tunnel.TypePing:
  			_ = c.WriteRecord(tunnel.TypePong, 0, nil)
@@ -1039,7 +1039,7 @@ index e4b3454..4213229 100644
  // closeTunnelSessions 停止断开隧道所属会话的保活，保留其他隧道会话。
  func (s *Server) closeTunnelSessions(c *tunnel.Conn) {
  	s.mu.Lock()
-@@ -310,6 +352,7 @@ func (s *Server) openSession(c *tunnel.Conn, sid uint64, payload []byte) {
+@@ -308,6 +350,7 @@ func (s *Server) openSession(c *tunnel.Conn, sid uint64, payload []byte) {
  		return
  	}
  	sess := newSession(s, sid, op.Token, userid, c)
@@ -1047,7 +1047,7 @@ index e4b3454..4213229 100644
  
  	// 同 token 重连时替换原会话。原会话不能在持有 s.mu 时关闭，
  	// 因为 Close 会经 removeSession 再次获取该锁；先更新映射，再在锁外关闭。
-@@ -334,7 +377,8 @@ func (s *Server) openSession(c *tunnel.Conn, sid uint64, payload []byte) {
+@@ -332,7 +375,8 @@ func (s *Server) openSession(c *tunnel.Conn, sid uint64, payload []byte) {
  		superseded.Close("superseded")
  	}
  
@@ -1057,7 +1057,7 @@ index e4b3454..4213229 100644
  	// 同步校验封禁：必须在发 0/1 引导包和启保活之前拦截，否则客户端收到 0/1 后
  	// 会停留在「载入个人资料」且无法被主服本地 Close 踢出。
  	if s.CheckBanned(sess) {
-@@ -375,6 +419,7 @@ func (s *Server) openSession(c *tunnel.Conn, sid uint64, payload []byte) {
+@@ -373,6 +417,7 @@ func (s *Server) openSession(c *tunnel.Conn, sid uint64, payload []byte) {
  		s.recoverCompletedCatchOnLogin(sess)
  	}
  	sess.startKeepalive()
@@ -1065,7 +1065,7 @@ index e4b3454..4213229 100644
  }
  
  // byID 取会话。
-@@ -434,6 +479,13 @@ func (s *Server) CloseAll() {
+@@ -432,6 +477,13 @@ func (s *Server) CloseAll() {
  	}
  }
  
@@ -1080,18 +1080,18 @@ index e4b3454..4213229 100644
  func useridFromToken(token string) int64 {
  	parts := splitToken(token)
 diff --git a/internal/gameserver/session.go b/internal/gameserver/session.go
-index dfc78c1..c3e7a08 100644
+index 1ae9cef..1871645 100644
 --- a/internal/gameserver/session.go
 +++ b/internal/gameserver/session.go
-@@ -31,6 +31,7 @@ type Session struct {
- 	ID            uint64 // 网关分配的会话号
+@@ -32,6 +32,7 @@ type Session struct {
+ 	ID            uint64                              // 网关分配的会话号
  	Token         string
  	Userid        int64
 +	Metadata      *tunnel.SessionMetadata
  	Srv           *Server
  
  	tunnel            *tunnel.Conn
-@@ -364,6 +365,7 @@ func (s *Session) closeLocal(reason string) bool {
+@@ -368,6 +369,7 @@ func (s *Session) closeLocal(reason string) bool {
  	}
  	s.stopOnce.Do(func() { close(s.stopSignal()) })
  	if s.Srv != nil {
@@ -1100,10 +1100,10 @@ index dfc78c1..c3e7a08 100644
  	}
  	return true
 diff --git a/internal/gateway/login.go b/internal/gateway/login.go
-index ea9842c..7911170 100644
+index e336b3d..763b074 100644
 --- a/internal/gateway/login.go
 +++ b/internal/gateway/login.go
-@@ -75,16 +75,17 @@ const legacyBannedLoginXMLTpl = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" +
+@@ -77,16 +77,17 @@ const legacyBannedLoginXMLTpl = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" +
  
  // LoginServer HTTPS 登录服务：任何路径都返回 <logon> XML（客户端打 /login.php 或 /steam.php）。
  type LoginServer struct {
@@ -1131,19 +1131,19 @@ index ea9842c..7911170 100644
  
  	// 一键加入 / 注册相关状态
  	joinLoginLimiter *joinLoginRateLimiter
-@@ -159,6 +160,11 @@ func (l *joinLoginRateLimiter) allow(remote string, now time.Time) (bool, int) {
+@@ -161,6 +162,11 @@ func (l *joinLoginRateLimiter) allow(remote string, now time.Time) (bool, int) {
+ 	return true, 0
  }
  
- // NewLoginServer 构建登录服务（含观测指标注册）。
 +// SetHTTPExtension attaches an optional overlay HTTP handler.
 +func (s *LoginServer) SetHTTPExtension(extension HTTPExtension) {
 +	s.httpExtension = extension
 +}
 +
+ // NewLoginServer 构建登录服务（含观测指标注册）。
  func NewLoginServer(cfg config.Gateway, store Store, log *slog.Logger, obs *metrics.Server) (*LoginServer, error) {
  	s := &LoginServer{
- 		cfg:              cfg,
-@@ -722,6 +728,9 @@ func (s *LoginServer) PortalAddr() string {
+@@ -756,6 +762,9 @@ func (s *LoginServer) PortalAddr() string {
  }
  
  func (s *LoginServer) handleLogin(w http.ResponseWriter, r *http.Request) {
@@ -1151,8 +1151,8 @@ index ea9842c..7911170 100644
 +		return
 +	}
  	loginRequests.Inc()
- 	_ = r.Body.Close()
- 
+ 	// 客户端可能把 login/password 放在 URL query，也可能放在 POST form body。
+ 	// ParseForm 一次读出 body 并合并 query；解析前限制体积，避免畸形请求无上限占用内存。
 diff --git a/internal/gateway/realtime.go b/internal/gateway/realtime.go
 index e69e562..e8c43c6 100644
 --- a/internal/gateway/realtime.go
@@ -1228,18 +1228,6 @@ index e69e562..e8c43c6 100644
  		log.Error("隧道 OPEN 失败，断开客户端", "err", err)
  		return
  	}
-diff --git a/internal/gateway/store.go b/internal/gateway/store.go
-index d904c09..6f457e0 100644
---- a/internal/gateway/store.go
-+++ b/internal/gateway/store.go
-@@ -44,7 +44,6 @@ type Store interface {
- 	SaveHandoff(ctx context.Context, token string, h Handoff, ttl time.Duration) error
- 	LoadHandoff(ctx context.Context, token string) (*Handoff, error)
- 	DeleteHandoff(ctx context.Context, token string) error
--	// NextUserid 全局自增玩家 id（登录签发用）。
- 	NextUserid(ctx context.Context) (int64, error)
- 	// DeleteToken 撤销单个 token（双令牌签发失败时回滚第一枚）。
- 	DeleteToken(ctx context.Context, token string) error
 diff --git a/internal/gateway/tunnelclient.go b/internal/gateway/tunnelclient.go
 index 0d192fb..9c12b0f 100644
 --- a/internal/gateway/tunnelclient.go
@@ -1426,11 +1414,10 @@ index 07dfb7c..9926edc 100644
  
  // itemCols 物品查询的公共列清单（Scan 顺序）。
 diff --git a/internal/gameserver/shop.go b/internal/gameserver/shop.go
+index 3f869d1..1e87136 100644
 --- a/internal/gameserver/shop.go
 +++ b/internal/gameserver/shop.go
-@@ -34,10 +34,11 @@
- 	items, err := srv.DB.ShopItems(cctx, storeID)
- 	if err != nil {
+@@ -36,6 +36,7 @@ func hStoreList(ctx *Ctx) ([]byte, bool) {
  		ctx.Log.Warn("读取商店货架失败", "store", storeID, "err", err)
  		items = nil
  	}
@@ -1438,14 +1425,11 @@ diff --git a/internal/gameserver/shop.go b/internal/gameserver/shop.go
  	// 房产货架行必须保留：实测缺失时客户端点击房屋直接转圈（房屋 UI 的
  	// 必要数据源），所有权改由档案 f20/f22 携带（见 profilebuild.go）。
  	// f3 是货架展示余量：本地商店持续供货，购买只校验价格并扣款，不扣减该值。
- 	for _, p := range items {
- 		out.Items = append(out.Items, wiregen.MustMakeObj("ifdefblccde", map[int]*proto.Value{
-
 diff --git a/internal/store/repos2.go b/internal/store/repos2.go
-index e877e57..25e972a 100644
+index 304726f..0de74df 100644
 --- a/internal/store/repos2.go
 +++ b/internal/store/repos2.go
-@@ -408,13 +408,23 @@ func (d *DB) PlaceAccessInsert(ctx context.Context, uid int64, place, kind strin
+@@ -409,13 +409,23 @@ func (d *DB) PlaceAccessInsert(ctx context.Context, uid int64, place, kind strin
  
  // InsertItem 新增物品行。
  func (d *DB) InsertItem(ctx context.Context, it *Item) error {
@@ -1472,7 +1456,7 @@ index e877e57..25e972a 100644
  }
  
  // UpdateItemWire 改写实例的 wire 类、类型号、字段快照和数量。
-@@ -494,12 +504,13 @@ func placeholders(prefix string, vals []string, suffix string) (string, []interf
+@@ -495,12 +505,13 @@ func placeholders(prefix string, vals []string, suffix string) (string, []interf
  
  // ItemDef 物品定义行。
  type ItemDef struct {
@@ -1492,7 +1476,7 @@ index e877e57..25e972a 100644
  }
  
  // GetItemDef 按 numeric_id 取定义。
-@@ -510,6 +521,9 @@ func (d *DB) GetItemDef(ctx context.Context, numericID int64) (*ItemDef, error)
+@@ -511,6 +522,9 @@ func (d *DB) GetItemDef(ctx context.Context, numericID int64) (*ItemDef, error)
  		FROM item_def WHERE numeric_id=?`, numericID)
  	def := &ItemDef{}
  	if err := row.Scan(&def.NumericID, &def.ItemID, &def.Category, &def.Kind, &def.Brand, &def.AttrsJSON); err != nil {
@@ -1502,7 +1486,7 @@ index e877e57..25e972a 100644
  		return nil, err
  	}
  	return def, nil
-@@ -548,6 +562,47 @@ func (d *DB) ItemDefCategories(ctx context.Context, numericIDs []int64) (map[int
+@@ -549,6 +563,47 @@ func (d *DB) ItemDefCategories(ctx context.Context, numericIDs []int64) (map[int
  			}
  		}
  		rows.Close()
@@ -1550,7 +1534,7 @@ index e877e57..25e972a 100644
  	}
  	return out, nil
  }
-@@ -560,6 +615,9 @@ func (d *DB) GetItemDefByItemID(ctx context.Context, itemID string) (*ItemDef, e
+@@ -561,6 +616,9 @@ func (d *DB) GetItemDefByItemID(ctx context.Context, itemID string) (*ItemDef, e
  		FROM item_def WHERE item_id=?`, itemID)
  	def := &ItemDef{}
  	if err := row.Scan(&def.NumericID, &def.ItemID, &def.Category, &def.Kind, &def.Brand, &def.AttrsJSON); err != nil {
@@ -1560,7 +1544,7 @@ index e877e57..25e972a 100644
  		return nil, err
  	}
  	return def, nil
-@@ -586,7 +644,36 @@ func (d *DB) ListItemDefsByCategory(ctx context.Context, category int64) ([]*Ite
+@@ -587,7 +645,36 @@ func (d *DB) ListItemDefsByCategory(ctx context.Context, category int64) ([]*Ite
  		}
  		out = append(out, def)
  	}
@@ -1598,11 +1582,7 @@ index e877e57..25e972a 100644
  }
  
  // GetItemByGUID 取单个物品行。
---- a/internal/store/repos2.go
-+++ b/internal/store/repos2.go
-@@ -677,24 +677,40 @@
- 
- // ShopItems 返回某店最终生效货架：优先精确门店数据，其次同 kind/品牌，
+@@ -680,6 +767,11 @@ type ShopPrice struct {
  // 再使用同类代表货架，最后按 store_id 应用后台覆盖。未知店或缺少货架定义时
  // 返回空货架，不使用全局价目伪造商品集合。
  func (d *DB) ShopItems(ctx context.Context, storeID string) ([]*ShopPrice, error) {
@@ -1614,9 +1594,7 @@ index e877e57..25e972a 100644
  	shelf, err := d.effectiveShopShelf(ctx, storeID)
  	if err != nil {
  		return nil, err
- 	}
- 	return shelf.Effective, nil
- }
+@@ -689,11 +781,22 @@ func (d *DB) ShopItems(ctx context.Context, storeID string) ([]*ShopPrice, error
  
  // ShopItemGet 单 SKU 的最终价格/库存；商品不在该店生效货架时返回 sql.ErrNoRows。
  func (d *DB) ShopItemGet(ctx context.Context, storeID, itemID string) (*ShopPrice, error) {
@@ -1640,11 +1618,8 @@ index e877e57..25e972a 100644
  	for _, p := range shelf.Effective {
  		if p.ItemID == itemID {
  			v := *p
- 			return &v, nil
- 		}
-
 diff --git a/internal/store/repos_integrity.go b/internal/store/repos_integrity.go
-index 4ff7b50..495efdf 100644
+index 2462206..808558f 100644
 --- a/internal/store/repos_integrity.go
 +++ b/internal/store/repos_integrity.go
 @@ -4,6 +4,7 @@ import (
@@ -1767,7 +1742,6 @@ index 8b660ea..4847fbe 100644
  }
  
  var ErrClosed = errors.New("tunnel: connection closed")
-
 diff --git a/internal/gameserver/handlers.go b/internal/gameserver/handlers.go
 index 98531a0..abc4f70 100644
 --- a/internal/gameserver/handlers.go
@@ -1793,7 +1767,7 @@ index 98531a0..abc4f70 100644
  	if err != nil {
  		return nil, err
 diff --git a/internal/gameserver/spawn.go b/internal/gameserver/spawn.go
-index 524ad0a..974b1b4 100644
+index 3afab9c..13829b7 100644
 --- a/internal/gameserver/spawn.go
 +++ b/internal/gameserver/spawn.go
 @@ -3,20 +3,16 @@ package gameserver
@@ -1910,10 +1884,10 @@ index 524ad0a..974b1b4 100644
  		return nil, err
  	}
 diff --git a/internal/gameserver/fishing.go b/internal/gameserver/fishing.go
-index 4bed64b..3c75c74 100644
+index c3cc463..ad0421f 100644
 --- a/internal/gameserver/fishing.go
 +++ b/internal/gameserver/fishing.go
-@@ -4246,13 +4246,16 @@ func (s *Server) liveSessionByUID(uid int64) *Session {
+@@ -4314,13 +4314,16 @@ func (s *Server) liveSessionByUID(uid int64) *Session {
  // 进程重启后也不会默认回到 1 图。无效地图统一回退出生图。
  func (s *Server) currentLevel(uid int64) string {
  	if v, ok := s.levelByUID(uid); ok {
