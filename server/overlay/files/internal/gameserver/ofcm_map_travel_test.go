@@ -48,6 +48,9 @@ func TestOfcmIndependentTravelAndRestore(t *testing.T) {
 	srv := newLocationTestServer(t, db)
 	sess := locationTestSession(srv, uid)
 	srv.sessions[sess.ID] = sess
+	if level := srv.independentFishingLevel(uid); level != "" {
+		t.Fatalf("overrode native fishing zone before travel: %s", level)
+	}
 	if _, err := srv.TeleportOfcmMap(ctx, uid, "lake_a", 4, "author.b", "author.b.lake"); err == nil {
 		t.Fatal("accepted wrong owner")
 	}
@@ -56,6 +59,9 @@ func TestOfcmIndependentTravelAndRestore(t *testing.T) {
 		t.Fatalf("teleport: %+v %v", result, err)
 	}
 	now := time.Now()
+	if level := srv.independentFishingLevel(uid); level != "lake_a" {
+		t.Fatalf("wrong fishing destination: %s", level)
+	}
 	if want, got := sess.weatherAt("lake_a", now), sess.weatherAt("scene_a", now); !want.known || got != want {
 		t.Fatalf("weather alias: %+v, %+v", want, got)
 	}
@@ -107,6 +113,10 @@ func TestOfcmIndependentTravelAndRestore(t *testing.T) {
 		t.Fatal("1/14 failed")
 	}
 	check("lake_a", 7)
+	enter(srv, spawnLevelKey, spawnLevelKey, spawnScene)
+	if level := srv.independentFishingLevel(uid); level != "" {
+		t.Fatalf("native zone still overridden after return: %s", level)
+	}
 	if body, ok := hPlace(locationTestCtx(sess, proto.Args524(proto.StrVal("lake_b")))); !ok || len(body) == 0 {
 		t.Fatal("1/12 failed")
 	}

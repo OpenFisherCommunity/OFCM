@@ -63,6 +63,18 @@ func requestedMap(ctx *Ctx, key string) (store.OfcmMapTravel, bool) {
 	return dest, true
 }
 
+// Independent scenes can still report the template's native fishing zone.
+// Only successful travel and validated profile restores populate this cache.
+// Never resolve a destination in the per-frame fishing path.
+func (s *Server) independentFishingLevel(uid int64) string {
+	if s != nil && uid > 0 {
+		if level, ok := s.levelByUID(uid); ok && level != "" && !validLevelKey(level) {
+			return level
+		}
+	}
+	return ""
+}
+
 // Fishing reports a scene name on some clients. Weather and map rosters
 // are stored under the server location key.
 func (s *Server) ofcmFishingLevel(uid int64, loc string) string {
