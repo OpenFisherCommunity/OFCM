@@ -26,6 +26,12 @@ internal sealed partial class BepInExAssetService : IAssetService
     private readonly Dictionary<string, GearModelRoute> _gearModels = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, UnityEngine.Object> _originalBundles = new(StringComparer.Ordinal);
     internal IEnumerable<string> GearComponents => _gearItems.Values.SelectMany(g => g.RequestComponents).Distinct();
+    internal AssetLoaderPlan LoaderPlan(bool enableLegacyGeneric) => AssetLoaderPlan.Create(
+        _assetOverrides.Count != 0 || _gearModels.Count != 0,
+        _host!.Content.Maps.Any(map => MapViews.ForMap(map).MinimapAssetId != null),
+        _host.Content.Assets.Any(asset => asset.IsAssetOverride &&
+            string.Equals(asset.SourceBundle, "maps", StringComparison.OrdinalIgnoreCase)),
+        enableLegacyGeneric);
     private readonly Dictionary<string, MapContentDefinition> _mapsByScene = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _scenePaths = new(StringComparer.Ordinal);
     private readonly HashSet<string> _loading = new(StringComparer.Ordinal);
@@ -737,10 +743,6 @@ internal sealed partial class BepInExAssetService : IAssetService
         var success = true;
         foreach (var contentId in _specs.Keys.OrderBy(value => value, StringComparer.Ordinal))
         {
-            if (_specs.TryGetValue(contentId, out var spec))
-            {
-                _downloader?.EnsureQueued(spec.Metadata.Sha256);
-            }
             success &= TryGetBundle(contentId, out _);
         }
 
@@ -871,7 +873,6 @@ internal sealed partial class BepInExAssetService : IAssetService
             _log.LogWarning($"OFCM bundle content not registered: {contentId}");
             return false;
         }
-        _downloader?.EnsureQueued(spec.Metadata.Sha256);
         var bundleKey = spec.Metadata.Sha256 ?? contentId;
         if (!_loading.Add(contentId))
         {
@@ -989,6 +990,7 @@ internal sealed partial class BepInExAssetService : IAssetService
             {
                 return cached;
             }
+            _downloader?.EnsureQueued(spec.Metadata.Sha256);
         }
         _log.LogWarning($"OFCM asset file not found locally or in cache: {relativePath}");
         return null;

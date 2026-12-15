@@ -60,6 +60,9 @@ Enabled = true
 ModsDirectory = Mods\OFCM
 GameVersion = 4.0.25034
 
+[Diagnostics]
+EnableLegacyGenericAssetLoaders = false
+
 [Negotiation]
 Enabled = true
 HandshakeUrl = https://your-private-server.example/ofcm/v1/handshake
@@ -71,6 +74,10 @@ AllowUntrustedServerCertificate = false
 ```
 
 `HandshakeUrl` 没有默认生产地址。启用协商前必须明确配置自己的模拟器地址。Loopback 调试可使用自签名证书；远程地址应固定证书指纹，除非你明确接受风险。
+
+资源覆盖默认按需安装非泛型加载入口。没有覆盖或独立小地图时跳过拦截。独立场景、预览和场景挂件可直接从 Mod 包读取。
+仅通过泛型加载器请求的鱼、钓具模型或纸地图可能回退到原版或缺失。旧泛型拦截仅供隔离环境诊断，
+在启动或取竿时可能引发 CoreCLR 访问冲突。日常使用请保持 `EnableLegacyGenericAssetLoaders = false`。
 
 ## 服务端
 
