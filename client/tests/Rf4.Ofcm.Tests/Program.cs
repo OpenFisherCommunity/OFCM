@@ -7,6 +7,7 @@ using Rf4.Ofcm.Core;
 var tests = new (string Name, Action Run)[]
 {
     ("manifest parses", ManifestParses),
+    ("asset loaders skip unused and shared generic targets by default", AssetLoaderTargets),
     ("original dependencies allow shared readers but exclude patch writers", OriginalModelDependencies),
     ("boat hulls, engines and skin textures are scoped and validated", BoatBindings),
     ("gear models follow scoped item identities", StandaloneGear),
@@ -133,6 +134,17 @@ foreach (var test in tests)
 
 Console.WriteLine($"{tests.Length - failures}/{tests.Length} tests passed.");
 return failures == 0 ? 0 : 1;
+
+static void AssetLoaderTargets()
+{
+    AssertEqual(default(AssetLoaderPlan), AssetLoaderPlan.Create(false, false, false));
+    AssertEqual(default(AssetLoaderPlan), AssetLoaderPlan.Create(false, false, false, true));
+    AssertEqual(new AssetLoaderPlan(true, false, false, false), AssetLoaderPlan.Create(true, false, false));
+    AssertEqual(new AssetLoaderPlan(true, true, false, false), AssetLoaderPlan.Create(false, true, false));
+    AssertEqual(new AssetLoaderPlan(true, true, false, false), AssetLoaderPlan.Create(true, true, true));
+    AssertEqual(new AssetLoaderPlan(true, false, true, false), AssetLoaderPlan.Create(true, false, false, true));
+    AssertEqual(new AssetLoaderPlan(true, true, true, true), AssetLoaderPlan.Create(true, true, true, true));
+}
 
 static void ManifestParses()
 {

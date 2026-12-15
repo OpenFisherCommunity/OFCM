@@ -85,6 +85,11 @@ public sealed class OfcmBepInExPlugin : BasePlugin
             "EnableGameProbe",
             true,
             "Reads read-only game state after GameReady. Disable to run only the mod loader.");
+        var legacyAssetLoaders = Config.Bind(
+            "Diagnostics",
+            "EnableLegacyGenericAssetLoaders",
+            false,
+            "Diagnostic only. Patching shared generic IL2CPP asset loaders can crash the game during startup or rod selection.");
 
         var gameVersion = Config.Bind(
             "General",
@@ -271,7 +276,7 @@ public sealed class OfcmBepInExPlugin : BasePlugin
             _chatBridge.Install();
             InstallTokenCapture();
             InstallCatalogCapture();
-            InstallAssetOverride();
+            InstallAssetOverride(_assetService.LoaderPlan(legacyAssetLoaders.Value));
             InstallMapCompatibility();
             InstallFishCatalog();
             Log.LogInfo($"OFCM API {OfcmApi.CurrentVersion}, game {gameVersion.Value}.");
@@ -518,77 +523,60 @@ public sealed class OfcmBepInExPlugin : BasePlugin
         }
     }
 
-    private void InstallAssetOverride()
+    private void InstallAssetOverride(AssetLoaderPlan plan)
     {
-        if (_assetService is null)
+        if (plan == default)
         {
+            Log.LogInfo("OFCM asset override skipped: no loader routes.");
             return;
         }
 
+        if (plan.Generic || plan.Resources)
+            Log.LogWarning("OFCM legacy generic asset loaders enabled. Shared IL2CPP methods can cause native crashes.");
         try
         {
             var assetLoaderType = FindLoadedType("pgohfpicjjd");
-            if (assetLoaderType is null)
-            {
-                Log.LogWarning("OFCM asset override: pgohfpicjjd type not found.");
-                return;
-            }
-
             OfcmAssetOverridePatch.Service = _assetService;
             _assetOverrideHarmony = new Harmony("community.ofcm.assets");
             var patched = 0;
-            patched += PatchAssetMethod(
-                assetLoaderType,
-                "lcoiijaoppd",
-                generic: true,
-                parameterCount: 2,
-                nameof(OfcmAssetOverridePatch.SyncPostfix),
-                prefix: false);
-            patched += PatchAssetMethod(
-                assetLoaderType,
-                "gccllnckgck",
-                generic: true,
-                parameterCount: 2,
-                nameof(OfcmAssetOverridePatch.AsyncByIdPrefix),
-                prefix: true);
-            patched += PatchAssetMethod(
-                assetLoaderType,
-                "jjflnmdjdeh",
-                generic: true,
-                parameterCount: 3,
-                nameof(OfcmAssetOverridePatch.AsyncByBundlePrefix),
-                prefix: true);
-            patched += PatchAssetMethod(
-                assetLoaderType,
-                "nnpnjehminp",
-                generic: true,
-                parameterCount: 2,
-                nameof(OfcmAssetOverridePatch.AsyncByMetaPrefix),
-                prefix: true);
-            patched += PatchAssetMethod(
-                assetLoaderType,
-                "nnpnjehminp",
-                generic: false,
-                parameterCount: 2,
-                nameof(OfcmAssetOverridePatch.AsyncByMetaNonGenericPrefix),
-                prefix: true);
-            try
+            if (assetLoaderType == null)
+                Log.LogWarning("OFCM asset override: pgohfpicjjd type not found.");
+            else
             {
-                var mapType = FindLoadedType("MapAsset", "Assembly-CSharp");
-                var loader = mapType?.GetMethod("Load", new[] { typeof(string) });
-                if (loader != null && loader.IsStatic && loader.ReturnType == mapType)
+                if (plan.Generic)
                 {
+                    patched += PatchAssetMethod(assetLoaderType, "lcoiijaoppd", true, 2,
+                        nameof(OfcmAssetOverridePatch.SyncPostfix), prefix: false);
+                    patched += PatchAssetMethod(assetLoaderType, "gccllnckgck", true, 2,
+                        nameof(OfcmAssetOverridePatch.AsyncByIdPrefix), prefix: true);
+                    patched += PatchAssetMethod(assetLoaderType, "jjflnmdjdeh", true, 3,
+                        nameof(OfcmAssetOverridePatch.AsyncByBundlePrefix), prefix: true);
+                    patched += PatchAssetMethod(assetLoaderType, "nnpnjehminp", true, 2,
+                        nameof(OfcmAssetOverridePatch.AsyncByMetaPrefix), prefix: true);
+                }
+                if (plan.Metadata)
+                    patched += PatchAssetMethod(assetLoaderType, "nnpnjehminp", false, 2,
+                        nameof(OfcmAssetOverridePatch.AsyncByMetaNonGenericPrefix), prefix: true);
+            }
+            if (plan.Minimap)
+            {
+                try
+                {
+                    var mapType = FindLoadedType("MapAsset", "Assembly-CSharp");
+                    var loader = mapType?.GetMethod("Load", new[] { typeof(string) });
+                    if (loader == null || !loader.IsStatic || loader.IsGenericMethod || loader.ReturnType != mapType)
+                        throw new MissingMethodException("MapAsset.Load(string)");
                     var prefix = AccessTools.Method(typeof(OfcmAssetOverridePatch),
                         nameof(OfcmAssetOverridePatch.MapLoadPrefix)).MakeGenericMethod(mapType!);
                     _assetOverrideHarmony.Patch(loader, prefix: new HarmonyMethod(prefix));
                     patched++;
                 }
+                catch (Exception ex)
+                {
+                    Log.LogWarning($"OFCM minimap loader unavailable: {ex.GetBaseException().Message}");
+                }
             }
-            catch (Exception ex)
-            {
-                Log.LogWarning($"OFCM minimap loader unavailable: {ex.GetBaseException().Message}");
-            }
-            var resourcesType = FindLoadedType("Resources", "UnityEngine.CoreModule");
+            var resourcesType = plan.Resources ? FindLoadedType("Resources", "UnityEngine.CoreModule") : null;
             if (resourcesType is not null)
             {
                 patched += PatchAssetMethod(
@@ -605,7 +593,7 @@ public sealed class OfcmBepInExPlugin : BasePlugin
                 throw new InvalidOperationException("no known asset loading methods were found.");
             }
 
-            Log.LogInfo($"OFCM asset override installed: {patched} loader method(s).");
+            Log.LogInfo($"OFCM asset override installed: {patched} loader method(s). {plan}");
         }
         catch (Exception exception)
         {
