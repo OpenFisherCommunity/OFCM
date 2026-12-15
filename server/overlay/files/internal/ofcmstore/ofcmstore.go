@@ -201,7 +201,8 @@ func (r *Repository) saveItems(ctx context.Context, pkg ofcmmod.Package, items [
 		config, _ := json.Marshal(item.ConfigFields)
 		assets, _ := json.Marshal(item.AssetIDs)
 		serverItems = append(serverItems, store.OfcmItemDef{
-			ItemID: item.SystemID, NumericID: item.NumericID, ContentHash: contentHash,
+			TemplateSystemID: item.TemplateSystemID,
+			ItemID:           item.SystemID, NumericID: item.NumericID, ContentHash: contentHash,
 			DisplayName: item.DisplayName, Category: item.CategoryID, Kind: item.Kind, Brand: "",
 			ConfigType: item.ConfigType, AttrsJSON: string(attrs), ConfigJSON: string(config),
 			AssetIDsJSON: string(assets),
