@@ -1669,7 +1669,7 @@ index 304726f..0de74df 100644
  		if p.ItemID == itemID {
  			v := *p
 diff --git a/internal/store/repos_integrity.go b/internal/store/repos_integrity.go
-index 2462206..808558f 100644
+index 2462206..7c8946d 100644
 --- a/internal/store/repos_integrity.go
 +++ b/internal/store/repos_integrity.go
 @@ -4,6 +4,7 @@ import (
@@ -1680,16 +1680,22 @@ index 2462206..808558f 100644
  )
  
  // StaticTables 是运行时只读的静态资料表。seed 只允许替换这些表。
-@@ -34,7 +35,7 @@ var PlayerTables = []string{
+@@ -34,7 +35,13 @@ var PlayerTables = []string{
  
  // RuntimeTables 是运营/运行时/迁移元数据表，不属于静态资料或玩家存档。
  var RuntimeTables = []string{
 -	"tunables", "admin_user", "audit_log", "gift_pack", "gw_token", "gw_handoff",
-+	"tunables", "admin_user", "audit_log", "gift_pack", "gw_token", "gw_handoff", "gw_ofcm_binding", "ofcm_content_pack", "ofcm_item_definition", "ofcm_player_item_numeric", "ofcm_item_origin",
++	"tunables", "admin_user", "audit_log", "gift_pack", "gw_token", "gw_handoff", "gw_ofcm_binding",
++	// 首次 seed 时 OFCM 可能还未迁移；后续 seed 需要识别这些表。
++	"ofcm_schema_migrations", "ofcm_content_pack",
++	"ofcm_mod_install", "ofcm_mod_state", "ofcm_player_mod_state",
++	"ofcm_item_definition", "ofcm_player_item_numeric", "ofcm_item_origin",
++	"ofcm_content_definition", "ofcm_map_poi", "ofcm_shop", "ofcm_hook_status",
++	"ofcm_fish_definition", "ofcm_map_fish_roster", "ofcm_map_travel",
  	"kv", "admin_queue", "achievement_def", "static_dataset_meta", "schema_migrations",
  	"request_receipts", "market_offer", "shop_item_override",
  	"fish_weight_override", "fish_weight_base", "fish_bite_setting", "fish_grade_lines", "skill_link",
-@@ -104,7 +105,7 @@ func ValidateTableOwnership(ctx context.Context, db *DB) error {
+@@ -104,7 +111,7 @@ func ValidateTableOwnership(ctx context.Context, db *DB) error {
  	}
  	missing := make([]string, 0)
  	for name := range want {
@@ -1698,7 +1704,7 @@ index 2462206..808558f 100644
  			missing = append(missing, name)
  		}
  	}
-@@ -195,3 +196,7 @@ func (d *DB) SeedStarterBundle(ctx context.Context, uid int64, items []*Item, sh
+@@ -195,3 +202,7 @@ func (d *DB) SeedStarterBundle(ctx context.Context, uid int64, items []*Item, sh
  	committed = true
  	return true, nil
  }
