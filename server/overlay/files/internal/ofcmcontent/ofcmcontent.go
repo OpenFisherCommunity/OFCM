@@ -4,6 +4,7 @@
 package ofcmcontent
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -604,7 +605,7 @@ func normalizeItems(values []ItemDefinition) ([]ItemDefinition, error) {
 		}
 		seenIDs[id] = struct{}{}
 		seenSystemIDs[systemID] = struct{}{}
-		attrs, err := normalizeObjectJSON(value.ServerAttributes, 32768)
+		attrs, err := normalizeItemAttributes(value.ServerAttributes)
 		if err != nil {
 			return nil, fmt.Errorf("invalid_item_server_attributes:%s", systemID)
 		}
@@ -639,6 +640,25 @@ func normalizeItems(values []ItemDefinition) ([]ItemDefinition, error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].SystemID < out[j].SystemID })
 	return out, nil
+}
+
+// normalizeItemAttributes sorts object keys, including nested ones, without
+// rounding integer identifiers or masks through float64.
+func normalizeItemAttributes(value json.RawMessage) (json.RawMessage, error) {
+	if len(value) == 0 {
+		return json.RawMessage("{}"), nil
+	}
+	if len(value) > 32768 {
+		return nil, fmt.Errorf("json_too_large")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(value))
+	decoder.UseNumber()
+	var object map[string]any
+	// Decode alone would accept the first of several concatenated objects.
+	if !json.Valid(value) || decoder.Decode(&object) != nil || object == nil {
+		return nil, fmt.Errorf("json_object_required")
+	}
+	return json.Marshal(object)
 }
 
 func normalizeObjectJSON(value json.RawMessage, maxBytes int) (json.RawMessage, error) {

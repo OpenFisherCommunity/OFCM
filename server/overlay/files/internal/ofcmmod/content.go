@@ -268,9 +268,10 @@ func parseItem(owner string, entry rawContentEntry) (ofcmcontent.ItemDefinition,
 	if entry.NumericID < 0 {
 		return ofcmcontent.ItemDefinition{}, fmt.Errorf("item %s has invalid numericId", entry.ID)
 	}
-	attrs, err := normalizeObject(entry.ServerAttributes)
-	if err != nil {
-		return ofcmcontent.ItemDefinition{}, fmt.Errorf("item %s serverAttributes: %w", entry.ID, err)
+	// NormalizeItems validates these bytes after all files have been read.
+	// A null attribute block in a legacy package means no overrides.
+	if string(entry.ServerAttributes) == "null" {
+		entry.ServerAttributes = nil
 	}
 	assets := make([]string, 0, len(entry.AssetIDs))
 	for _, asset := range entry.AssetIDs {
@@ -292,7 +293,7 @@ func parseItem(owner string, entry rawContentEntry) (ofcmcontent.ItemDefinition,
 		// Package IDs are hints from legacy tools. Only the live catalog can bind numbers.
 		Kind: entry.Kind, CategoryID: entry.CategoryID, NumericID: 0,
 		ConfigType: entry.ConfigType, ConfigFields: normalizedStringMap(entry.ConfigFields),
-		ServerAttributes: attrs, AssetIDs: assets, TemplateSystemID: template,
+		ServerAttributes: entry.ServerAttributes, AssetIDs: assets, TemplateSystemID: template,
 	}, nil
 }
 

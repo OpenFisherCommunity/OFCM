@@ -151,6 +151,19 @@ func TestNormalizeItemDefinitions(t *testing.T) {
 	}
 }
 
+func TestItemAttributePrecision(t *testing.T) {
+	raw := []byte(`{"z":{"n":9007199254740993,"a":1},"a":[-9007199254740993,0.25]}`)
+	got, err := normalizeItemAttributes(raw)
+	if err != nil || string(got) != `{"a":[-9007199254740993,0.25],"z":{"a":1,"n":9007199254740993}}` {
+		t.Fatalf("normalized: %s, err: %v", got, err)
+	}
+	for _, invalid := range []string{"{}{}", "[]", "null", "{} extra", `{"k":"` + strings.Repeat("x", 32768) + `"}`} {
+		if _, err := normalizeItemAttributes([]byte(invalid)); err == nil {
+			t.Fatalf("accepted invalid attributes: %.40s", invalid)
+		}
+	}
+}
+
 func TestNormalizeMapContentData(t *testing.T) {
 	req := HandshakeRequest{
 		APIVersion:  APIVersion,
