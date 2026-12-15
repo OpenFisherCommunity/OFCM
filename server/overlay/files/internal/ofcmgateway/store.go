@@ -45,29 +45,6 @@ func (s *Persistence) SaveOfcmContentPack(ctx context.Context, contentHash strin
 		if attrs == "" {
 			attrs = "{}"
 		}
-		if item.TemplateSystemID != "" {
-			template, templateErr := s.db.GetItemDefByItemID(ctx, item.TemplateSystemID)
-			if templateErr == nil && template != nil {
-				merged := map[string]json.RawMessage{}
-				if template.AttrsJSON != "" {
-					if err := json.Unmarshal([]byte(template.AttrsJSON), &merged); err != nil || merged == nil {
-						return fmt.Errorf("invalid template attributes for %s", item.SystemID)
-					}
-				}
-				var override map[string]json.RawMessage
-				if err := json.Unmarshal([]byte(attrs), &override); err != nil || override == nil {
-					return fmt.Errorf("invalid overrides for %s", item.SystemID)
-				}
-				for key, value := range override {
-					merged[key] = value
-				}
-				mergedJSON, err := json.Marshal(merged)
-				if err != nil {
-					return err
-				}
-				attrs = string(mergedJSON)
-			}
-		}
 		configJSON, err := json.Marshal(map[string]any{
 			"fields": item.ConfigFields, "templateSystemId": item.TemplateSystemID,
 		})
@@ -79,7 +56,8 @@ func (s *Persistence) SaveOfcmContentPack(ctx context.Context, contentHash strin
 			return err
 		}
 		items = append(items, store.OfcmItemDef{
-			ItemID: item.SystemID, NumericID: item.NumericID, ContentHash: contentHash,
+			TemplateSystemID: item.TemplateSystemID,
+			ItemID:           item.SystemID, NumericID: item.NumericID, ContentHash: contentHash,
 			DisplayName: item.DisplayName, Category: item.CategoryID, Kind: item.Kind, Brand: item.Brand,
 			ConfigType: item.ConfigType, AttrsJSON: attrs, ConfigJSON: string(configJSON),
 			AssetIDsJSON: string(assetsJSON),

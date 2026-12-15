@@ -39,6 +39,8 @@ type OfcmItemDef struct {
 	AttrsJSON    string
 	ConfigJSON   string
 	AssetIDsJSON string
+
+	TemplateSystemID string `json:"-"` // Input only; resolved before the pack is written.
 }
 
 type itemOwnerContextKey struct{}
@@ -97,16 +99,11 @@ func (d *DB) SaveOfcmContentPack(ctx context.Context, pack OfcmContentPack, item
 		// a later client cannot replace them by reusing the same hash string.
 		return tx.Commit()
 	}
-	seen := make(map[string]struct{}, len(items))
+	items, err = resolveOfcmItemTemplates(ctx, tx, items)
+	if err != nil {
+		return err
+	}
 	for _, item := range items {
-		item.ItemID = strings.TrimSpace(item.ItemID)
-		if item.ItemID == "" {
-			return fmt.Errorf("ofcm item has empty id")
-		}
-		if _, exists := seen[item.ItemID]; exists {
-			return fmt.Errorf("duplicate ofcm item in content pack: %s", item.ItemID)
-		}
-		seen[item.ItemID] = struct{}{}
 		var staticCollision int
 		if err := tx.QueryRowContext(ctx, `
 			SELECT COUNT(*) FROM item_def WHERE item_id=?`, item.ItemID).Scan(&staticCollision); err != nil {

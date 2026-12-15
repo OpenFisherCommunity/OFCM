@@ -228,6 +228,48 @@ func TestOfcmItemOriginSurvivesBindingChange(t *testing.T) {
 	}
 }
 
+func TestOfcmTemplateScopeAndRollback(t *testing.T) {
+	db := openIntegrityTestDB(t)
+	ctx := context.Background()
+	if err := ofcmschema.Apply(ctx, db.SQL); err != nil {
+		t.Fatal(err)
+	}
+	pack := OfcmContentPack{ContentHash: "old", APIVersion: "ofcm.v1", ClientID: "test",
+		ModsJSON: "[]", CapabilitiesJSON: "[]", ManifestJSON: "{}"}
+	if err := db.SaveOfcmContentPack(ctx, pack, []OfcmItemDef{{ItemID: "old_parent", AttrsJSON: `{"old":true}`}}); err != nil {
+		t.Fatal(err)
+	}
+	activateTestOfcmBinding(t, db.SQL, 7, "old")
+	if err := db.BindOfcmItemNumericIDs(ctx, 7, "old", []OfcmItemBinding{{SystemID: "old_parent", NumericID: 1234567}}); err != nil {
+		t.Fatal(err)
+	}
+	ctx = WithItemOwner(ctx, 7)
+	if _, err := db.GetItemDefByItemID(ctx, "old_parent"); err != nil {
+		t.Fatal(err)
+	}
+	pack.ContentHash = "new"
+	items := []OfcmItemDef{
+		{ItemID: "a", TemplateSystemID: "b", AttrsJSON: `{"a":1}`},
+		{ItemID: "b", TemplateSystemID: "a", AttrsJSON: `{"b":2}`},
+	}
+	if err := db.SaveOfcmContentPack(ctx, pack, items); err == nil {
+		t.Fatal("accepted circular item templates")
+	}
+	// A failed insert must release the hash. An external name must not pick
+	// up this player's previous pack, even when the binding is still active.
+	items[1].TemplateSystemID = "old_parent"
+	if err := db.SaveOfcmContentPack(ctx, pack, items); err != nil {
+		t.Fatal(err)
+	}
+	var raw string
+	if err := db.SQL.QueryRow("SELECT attrs_json FROM ofcm_item_definition WHERE content_hash='new' AND item_id='a'").Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	if raw != `{"a":1,"b":2}` || items[0].TemplateSystemID != "b" || items[0].AttrsJSON != `{"a":1}` {
+		t.Fatalf("unexpected inheritance or input mutation: %s, %+v", raw, items)
+	}
+}
+
 func TestOfcmContentHashIsImmutable(t *testing.T) {
 	db := openIntegrityTestDB(t)
 	ctx := context.Background()
