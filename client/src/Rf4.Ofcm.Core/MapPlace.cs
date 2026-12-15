@@ -4,6 +4,8 @@ namespace Rf4.Ofcm.Core;
 
 public sealed record MapPlace(string Id, string Kind, string Title, uint? Spot)
 {
+    public string? ShopId { get; init; }
+
     public static IReadOnlyList<MapPlace> List(MapContentDefinition map)
     {
         var places = new List<MapPlace>();
@@ -15,7 +17,7 @@ public sealed record MapPlace(string Id, string Kind, string Title, uint? Spot)
             if (point.Properties.TryGetValue("shopId", out var shop) &&
                 (point.Kind != "shop" || string.IsNullOrWhiteSpace(shop)))
                 throw new InvalidDataException($"Map '{map.Id}' POI '{point.Id}' has invalid shopId.");
-            places.Add(new MapPlace(point.Id, point.Kind, Label(point), null));
+            places.Add(new MapPlace(point.Id, point.Kind, Label(point), null) { ShopId = shop });
         }
         foreach (var (spot, spawn) in MapRoutes.SpotSpawns(map).OrderBy(row => row.Key))
         {
