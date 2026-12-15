@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"log/slog"
 	"net"
 	"os"
 	"os/signal"
@@ -26,6 +27,15 @@ import (
 	"rf4server/internal/ofcmschema"
 	"rf4server/internal/store"
 )
+
+func attachRuntime(srv *gameserver.Server, sidecars []ofcmhost.Sidecar, log *slog.Logger) {
+	// Built-in RPCs such as shop.buy also serve declarative packs with no sidecar.
+	runtime := ofcmhost.NewRuntime(srv, sidecars, log)
+	srv.SetRPCExecutor(runtime)
+	if len(sidecars) > 0 {
+		srv.SetOfcmEventSink(runtime)
+	}
+}
 
 func main() {
 	configPath := flag.String("config", "config.yaml", "配置文件路径")
@@ -98,14 +108,12 @@ func main() {
 		os.Exit(1)
 	}
 	defer ofcmhost.CloseSidecars(sidecars)
+	attachRuntime(srv, sidecars, log)
 	if len(sidecars) > 0 {
 		ids := make([]string, 0, len(sidecars))
 		for _, sidecar := range sidecars {
 			ids = append(ids, sidecar.ModID)
 		}
-		runtime := ofcmhost.NewRuntime(srv, sidecars, log)
-		srv.SetOfcmEventSink(runtime)
-		srv.SetRPCExecutor(runtime)
 		log.Info("OFCM Server Mod sidecar 已启动", "mods", strings.Join(ids, ","))
 	}
 	log.Info("SQLite 已连接", "path", cfg.SQLite.Path, "static", cfg.SQLite.StaticPath)
