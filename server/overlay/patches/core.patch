@@ -562,7 +562,7 @@ index 914c3c2..d637a8b 100644
  	if row.ItemID != "" {
  		return s.DB.GetItemDefByItemID(ctx, row.ItemID)
 diff --git a/internal/gameserver/handlers_game.go b/internal/gameserver/handlers_game.go
-index eee3def..9410030 100644
+index eee3def..d11a31f 100644
 --- a/internal/gameserver/handlers_game.go
 +++ b/internal/gameserver/handlers_game.go
 @@ -483,7 +483,16 @@ func hPlace(ctx *Ctx) ([]byte, bool) {
@@ -665,15 +665,15 @@ index eee3def..9410030 100644
 -			ctx.ReplyFailure("System.InvalidOperationException", "切图结算失败，请重试")
 -			return false, false
 +			return false, err
- 		}
--		if !free {
--			if err := applyWalletTx(cctx, tx, uid, -cost, 0,
++		}
 +		if !found || dest.LevelKey != level || dest.SceneName != scene {
 +			return false, fmt.Errorf("level_invalid: destination changed before travel")
 +		}
 +		if err := store.CheckOfcmSpot(ctx, tx, dest, spot); err != nil {
 +			return false, err
-+		}
+ 		}
+-		if !free {
+-			if err := applyWalletTx(cctx, tx, uid, -cost, 0,
 +	}
 +	sameLevel := current == level
 +
@@ -712,11 +712,11 @@ index eee3def..9410030 100644
 -		ctx.Log.Warn("切图事务提交失败，扣款已回滚", "level", level, "err", err)
 -		ctx.ReplyFailure("System.InvalidOperationException", "切图结算失败，请重试")
 -		return false, false
-+		return false, fmt.Errorf("commit: %w", err)
- 	}
+-	}
 -	if charged {
 -		ctx.Log.Info("切图扣银币", "level", level, "silver", -cost)
--	}
++		return false, fmt.Errorf("commit: %w", err)
+ 	}
 -	return charged, true
 +	return charged, nil
  }
@@ -806,7 +806,30 @@ index eee3def..9410030 100644
  	charged, ok := settleTravel(ctx, level, scene, spot, charge)
  	if !ok {
  		return nil, true
-@@ -1063,7 +1104,7 @@ func hCast(ctx *Ctx) ([]byte, bool) {
+@@ -946,9 +987,13 @@ func hCast(ctx *Ctx) ([]byte, bool) {
+ 		return nil, true
+ 	}
+ 	st = srv.selectFishingRod(ctx.Sess.Userid, gear)
++	independent := srv.independentFishingLevel(ctx.Sess.Userid)
+ 	st.mu.Lock()
++	if independent != "" {
++		st.Loc = independent
++	}
+ 	if ctx.Tree != nil {
+-		if loc := findObjStr(ctx.Tree, "olieodeoaof"); loc != "" {
++		if loc := findObjStr(ctx.Tree, "olieodeoaof"); independent == "" && loc != "" {
+ 			st.Loc = loc
+ 		}
+ 		if spot := findObjNthU32(ctx.Tree, "olieodeoaof", 1); spot != 0 {
+@@ -1059,11 +1104,15 @@ func hCast(ctx *Ctx) ([]byte, bool) {
+ 	st.mu.Lock()
+ 	hasPos, px, pz, locNow := st.HasPos, st.PosX, st.PosZ, st.Loc
+ 	st.mu.Unlock()
++	// The player pose can still be in the template's coordinate system.
++	if independent != "" && hasCastPos {
++		hasPos, px, pz = true, castX, castZ
++	}
+ 	activated := false
  	scheduled := false
  	if hasPos {
  		const waterReachM = 15.0
@@ -815,6 +838,33 @@ index eee3def..9410030 100644
  		ctx.Log.Info("抛竿水体诊断", "loc", locNow, "x", px, "z", pz, "hasData", hasData, "near", nearWater)
  		if hasData && !nearWater {
  			ctx.Log.Info("距水体过远，本杆不派鱼", "loc", locNow, "x", px, "z", pz, "reach", waterReachM)
+@@ -1259,6 +1308,7 @@ func hFishingStep(ctx *Ctx) ([]byte, bool) {
+ 				seq = u64Of(o.Field(14).Num)
+ 			}
+ 			strs := treeStrsDeep(o)
++			independent := ctx.Sess.Srv.independentFishingLevel(ctx.Sess.Userid)
+ 			st := ctx.Sess.Srv.fishingStateForRequest(ctx)
+ 			st.mu.Lock()
+ 			st.TickSeen = true
+@@ -1266,10 +1316,14 @@ func hFishingStep(ctx *Ctx) ([]byte, bool) {
+ 			// 每帧按当前动画位重算，不保留上一帧的就位状态。
+ 			st.RigSettled = settled
+ 			// 从 lobemkloehp 的第一个非空 STR 更新当前水域，避免跨图后沿用上一地点。
+-			for _, s := range strs {
+-				if s != "" {
+-					st.Loc = s
+-					break
++			if independent != "" {
++				st.Loc = independent
++			} else {
++				for _, s := range strs {
++					if s != "" {
++						st.Loc = s
++						break
++					}
+ 				}
+ 			}
+ 			changed := anim != st.LastAnim
 diff --git a/internal/gameserver/items.go b/internal/gameserver/items.go
 index c1fa45f..9684c74 100644
 --- a/internal/gameserver/items.go

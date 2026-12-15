@@ -361,17 +361,27 @@ func (d *DB) SaveOfcmContentDefinitions(ctx context.Context, contentHash string,
 	if d == nil || d.SQL == nil || contentHash == "" {
 		return fmt.Errorf("invalid ofcm content definitions")
 	}
+	if len(definitions) == 0 {
+		return nil
+	}
 	tx, err := d.SQL.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	// Reserve the WAL writer before taking a read snapshot. If the game
+	// server commits during login, upgrading a stale snapshot would fail
+	// with SQLITE_BUSY_SNAPSHOT instead of waiting for busy_timeout.
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE ofcm_content_definition SET updated_at=updated_at WHERE 0`); err != nil {
+		return err
+	}
 	var existing int
 	if err := tx.QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM ofcm_content_definition WHERE content_hash=?`, contentHash).Scan(&existing); err != nil {
 		return err
 	}
-	if existing > 0 || len(definitions) == 0 {
+	if existing > 0 {
 		return tx.Commit()
 	}
 	now := float64(time.Now().Unix())
