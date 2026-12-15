@@ -24,7 +24,7 @@ namespace UnityEngine
     }
     public class Texture : Object { public int width => throw null; public int height => throw null; }
     public class Texture2D : Texture { }
-    public class Sprite : Object { }
+    public class Sprite : Object { public Texture2D texture => throw null; }
     public class Material : Object
     {
         public Material(Material source) { }
