@@ -48,6 +48,28 @@ function Test-ContentPreflight([string]$Cli, [string]$Work) {
     $good = Invoke-PackageTest $Cli @('validate',$set,'--json') | ConvertFrom-Json
     if (!$good.ok -or $good.order.Count -ne 2 -or $good.items.Count -ne 2 -or
         $good.items[0].systemId -eq $good.items[1].systemId) { throw 'Local IDs not isolated' }
+
+    $bay = [IO.Directory]::CreateDirectory("$set\example.bay").FullName
+    @{id='example.bay';version='1.0.0';client=@{runtime='none';contentFiles=@('maps.json')}} |
+        ConvertTo-Json -Depth 5 | Set-Content "$bay\mod.json"
+    $maps = foreach ($key in 'south','north') {
+        @{id="example.bay.$key";kind='map';mapKey=$key;sceneName="${key}_scene";data=@{
+            travel=@{templateLevelKey='starter'}
+            pointsOfInterest=@(
+                @{id='dock';kind='shop';properties=@{shopId="example.bay.shop.$key"}}
+                @{id='legacy';kind='shop'}
+            )
+        }}
+    }
+    @{content=$maps} | ConvertTo-Json -Depth 8 | Set-Content "$bay\maps.json"
+    $report = Invoke-PackageTest $Cli @('validate',$set,'--json') | ConvertFrom-Json
+    if ($report.maps.Count -ne 2) { throw 'Missing map reports' }
+    foreach ($map in $report.maps) {
+        if ($map.places.Count -ne 2 -or $map.places[0].poiId -cne 'dock' -or
+            $map.places[0].shopId -cne "example.bay.shop.$($map.mapKey)" -or $null -ne $map.places[1].shopId) {
+            throw "Incorrect shop reference for $($map.contentId)"
+        }
+    }
 }
 function Test-ArchiveChecks([string]$Dev, [string]$Work) {
     $source = "$Work\valid-dual.zip"

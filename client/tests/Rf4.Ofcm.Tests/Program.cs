@@ -491,13 +491,16 @@ static void MapPlacesAndShops()
     var places = MapPlace.List(map);
     AssertEqual("pier", places[0].Id);
     AssertEqual((uint?)7, places[1].Spot);
+    AssertTrue(places[1].ShopId is null);
     var menu = MapPlace.List(ArrivalMap("""
         {"pointsOfInterest":[{"id":"dock","kind":"shop","properties":{"shopId":"gear","displayName":"Dock"}},
-        {"id":"guide","kind":"npc"},{"id":"rock","kind":"decoration"}]}
+        {"id":"guide","kind":"npc"},{"id":"rock","kind":"decoration"},{"id":"old","kind":"shop"}]}
         """));
-    AssertEqual(2, menu.Count);
+    AssertEqual(3, menu.Count);
     AssertEqual("Dock", menu[0].Title);
+    AssertEqual("gear", menu[0].ShopId);
     AssertEqual("guide", menu[1].Id);
+    AssertTrue(menu[1].ShopId is null && menu[2].ShopId is null);
     var logger = new CollectingOfcmLogger();
     using var transport = new FakeStateTransport();
     using var service = new MapRuntimeService(registry, new GameEventBus(logger), logger, transport);

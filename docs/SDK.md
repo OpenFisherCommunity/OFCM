@@ -103,6 +103,8 @@ $verified | Select-Object id, version, clientRuntime, serverRuntime, dependencie
 
 `maps` 按地图 ID 列出通过预检的声明，包含所属 Mod、地图键、场景名、场景路径、Bundle 文件、服务端位置键、缩略图 ID 和资源依赖。`serverTravel` 表示客户端是否声明了 `data.travel`，无法据此判断服务端是否已安装对应包。`environment` 汇总天气模板、海面渲染器、水域矩形数与可选的光照和雾参数，见[环境设置](CONTENT_API.md#水域天气与场景环境)。`places` 给出玩家在 `!ofcm places` 看到的地点顺序、名称、种类和可选传送编号。`spotSpawns` 按编号列出已绑定的 `spot` 和 `poiId`。`sceneObjects` 列出摆放物件的 `id`、`assetId` 与 `anchorPath`。挂点是否实际存在、是否唯一要等目标场景加载后才能确认。`pointsOfInterest` 与 `fishRoster` 分别给出兴趣点和鱼种名册的条目数。冲突的地图和依赖它们的 Mod 会在 `issues` 中列出。包内场景路径在运行时由 Unity 确认。详见[多张地图共存](CONTENT_API.md#多张地图共存)。
 
+用 `maps[].contentId` 和 `places[].poiId` 一起定位柜台。例如，两张地图上的 `dock` 可以各自指向不同商店。`maps[].places[].shopId` 给出客户端声明的 `properties.shopId`，仅显示提示的旧柜台、NPC 和旅行点返回 `null`。实际可用的商店和商品以服务端按玩家、地图和所属 Mod 核对的结果为准。
+
 静态检查覆盖声明的内容 ID、物品、鱼种、地图标识、资源替换目标、原生文件和场景。发现冲突时，全部冲突方及依赖它们的 Mod 都从加载计划中移除。单包完整性仍用 `check` 检查，补丁基线用玩家端 `native plan` 检查。动态注册的内容只能在执行时校验。
 
 签名使用 `bin/ofcm-sign.exe` 的 keygen、sign、verify。签名前确认成品不再变化，密钥另存。参数见 [签名](SIGNING.md)。可选的 Bundle 工具位于 SDK 根目录的 `tools/bundle`，请使用 Python 3.11 或更高版本的独立虚拟环境安装同目录下的 requirements.txt。
