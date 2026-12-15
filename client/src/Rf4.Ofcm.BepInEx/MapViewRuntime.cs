@@ -10,6 +10,9 @@ namespace Rf4.Ofcm.BepInEx;
 internal sealed partial class BepInExAssetService
 {
     private readonly Dictionary<string, (GameObject Root, object Component)> _minimaps = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Texture2D> _mapPreviews = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _mapPreviewWarnings = new(StringComparer.Ordinal);
+    private static readonly Dictionary<Type, (MemberInfo? Key, MemberInfo? Texture)> PreviewWidgetMembers = new();
     private bool _loadingMask;
 
     internal void ClearMapViews()
@@ -17,18 +20,171 @@ internal sealed partial class BepInExAssetService
         foreach (var item in _minimaps.Values)
             if (item.Root) Object.Destroy(item.Root);
         _minimaps.Clear();
+        _mapPreviews.Clear();
+        _mapPreviewWarnings.Clear();
     }
 
     internal Texture2D? LoadMapPreview(MapContentDefinition map)
     {
-        var id = MapViews.ForMap(map).PreviewAssetId;
-        if (id == null) return null;
-        try { return Texture(id); }
-        catch (Exception ex)
+        if (_mapPreviews.TryGetValue(map.Id, out var cached))
         {
-            _log.LogWarning($"OFCM preview unavailable for {map.Id}: {ex.GetBaseException().Message}");
+            if (cached != null)
+            {
+                return cached;
+            }
+
+            _mapPreviews.Remove(map.Id);
+        }
+
+        string? failure = null;
+        var views = MapViews.ForMap(map);
+        if (views.PreviewAssetId is { } previewId)
+        {
+            try
+            {
+                var preview = Texture(previewId);
+                _mapPreviews[map.Id] = preview;
+                return preview;
+            }
+            catch (Exception ex)
+            {
+                failure = ex.GetBaseException().Message;
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(map.ThumbnailAssetId))
+        {
+            try
+            {
+                var thumbnail = LoadPreviewTextureAsset(map.ThumbnailAssetId);
+                if (thumbnail is not null)
+                {
+                    _mapPreviews[map.Id] = thumbnail;
+                    return thumbnail;
+                }
+
+                failure ??= $"Thumbnail '{map.ThumbnailAssetId}' is not a texture.";
+            }
+            catch (Exception ex)
+            {
+                failure ??= ex.GetBaseException().Message;
+            }
+        }
+
+        if (failure is not null && _mapPreviewWarnings.Add(map.Id))
+        {
+            _log.LogWarning($"OFCM preview unavailable for {map.Id}: {failure}");
+        }
+
+        return null;
+    }
+
+    internal void TryApplyMapPreview(object widget)
+    {
+        if (widget is null || _host is null)
+        {
+            return;
+        }
+
+        var type = widget.GetType();
+        if (!PreviewWidgetMembers.TryGetValue(type, out var members))
+        {
+            members = (FindInstanceMember(type, "gegnmcbngjg"), FindInstanceMember(type, "dhjnaahddhd"));
+            PreviewWidgetMembers[type] = members;
+        }
+
+        if (members.Key is null || members.Texture is null ||
+            GetMemberValue(members.Key, widget) is not string key ||
+            string.IsNullOrWhiteSpace(key))
+        {
+            return;
+        }
+
+        var map = FindMapForPreviewPath(key);
+        if (map is null)
+        {
+            return;
+        }
+
+        var texture = LoadMapPreview(map);
+        if (texture is null)
+        {
+            return;
+        }
+
+        // RUIAsyncTextureWidget renders a cached texture when its lookup key is empty.
+        // Replace only OFCM-owned preview keys; built-in previews keep their normal path.
+        SetMemberValue(members.Key, widget, null);
+        SetMemberValue(members.Texture, widget, texture);
+    }
+
+    private MapContentDefinition? FindMapForPreviewPath(string key)
+    {
+        var path = key.Trim();
+        const string previews = "Previews/";
+        const string textures = "UI/textures/";
+        if (path.StartsWith(previews, StringComparison.OrdinalIgnoreCase))
+        {
+            path = path[previews.Length..];
+        }
+        else if (path.StartsWith(textures, StringComparison.OrdinalIgnoreCase))
+        {
+            path = path[textures.Length..];
+        }
+        else
+        {
             return null;
         }
+
+        var map = MapRoutes.Find(_host!.Content.Maps, path);
+        if (map is not null)
+        {
+            return map;
+        }
+
+        return path.EndsWith("_0", StringComparison.Ordinal) && path.Length > 2
+            ? MapRoutes.Find(_host.Content.Maps, path[..^2])
+            : null;
+    }
+
+    private Texture2D? LoadPreviewTextureAsset(string assetId)
+    {
+        var loaded = LoadAsset(assetId);
+        if (loaded is null || loaded is UnityEngine.Object unity && unity == null)
+        {
+            return null;
+        }
+
+        if (loaded is Texture2D direct)
+        {
+            return direct;
+        }
+
+        if (loaded is not Il2CppObjectBase native)
+        {
+            return null;
+        }
+
+        if (native.TryCast<Texture2D>() is { } texture)
+        {
+            return texture;
+        }
+
+        if (native.TryCast<Sprite>() is { } sprite)
+        {
+            return sprite.texture;
+        }
+
+        if (native.TryCast<GameObject>() is { } prefab && prefab != null &&
+            FindType("RF4.Client.Assets.PaperMapAsset") is { } paperMapType &&
+            GetComponent(prefab, paperMapType) is { } paperMap &&
+            FindInstanceMember(paperMapType, "texturePapermap") is { } property &&
+            GetMemberValue(property, paperMap) is Il2CppObjectBase paperTexture)
+        {
+            return paperTexture.TryCast<Texture2D>();
+        }
+
+        return null;
     }
 
     private Texture2D Texture(string id) =>

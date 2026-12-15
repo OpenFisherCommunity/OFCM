@@ -33,6 +33,7 @@ public sealed class OfcmBepInExPlugin : BasePlugin
     private Harmony? _catalogCaptureHarmony;
     private Harmony? _assetOverrideHarmony;
     private Harmony? _mapCompatibilityHarmony;
+    private Harmony? _mapPreviewHarmony;
     private Harmony? _fishCatalogHarmony;
     private Harmony? _startupRegionHarmony;
     private bool _probeGameApi;
@@ -278,6 +279,7 @@ public sealed class OfcmBepInExPlugin : BasePlugin
             InstallCatalogCapture();
             InstallAssetOverride(_assetService.LoaderPlan(legacyAssetLoaders.Value));
             InstallMapCompatibility();
+            InstallMapPreview();
             InstallFishCatalog();
             Log.LogInfo($"OFCM API {OfcmApi.CurrentVersion}, game {gameVersion.Value}.");
             Log.LogInfo($"Load order ({result.LoadedMods.Count}): {string.Join(", ", result.LoadOrder)}");
@@ -360,6 +362,9 @@ public sealed class OfcmBepInExPlugin : BasePlugin
         _mapCompatibilityHarmony?.UnpatchSelf();
         _mapCompatibilityHarmony = null;
         OfcmMapCompatibilityPatch.Service = null;
+        _mapPreviewHarmony?.UnpatchSelf();
+        _mapPreviewHarmony = null;
+        OfcmMapPreviewPatch.Service = null;
         _fishCatalogHarmony?.UnpatchSelf();
         _fishCatalogHarmony = null;
         OfcmFishCatalogPatch.Service = null;
@@ -751,6 +756,58 @@ public sealed class OfcmBepInExPlugin : BasePlugin
         }
         Log.LogInfo($"OFCM map compatibility postfix installed: {sceneType.Name}.{methodName}.");
         return 1;
+    }
+
+    private void InstallMapPreview()
+    {
+        if (_assetService is null || _host is null ||
+            !_host.Content.Maps.Any(map =>
+                MapViews.ForMap(map).PreviewAssetId is not null ||
+                !string.IsNullOrWhiteSpace(map.ThumbnailAssetId)))
+        {
+            return;
+        }
+
+        try
+        {
+            var widgetType = FindLoadedType("RUIAsyncTextureWidget", "Assembly-CSharp");
+            var method = widgetType?.GetMethod(
+                "OnInvalidate",
+                System.Reflection.BindingFlags.Public |
+                System.Reflection.BindingFlags.NonPublic |
+                System.Reflection.BindingFlags.Instance,
+                binder: null,
+                types: Type.EmptyTypes,
+                modifiers: null);
+            if (widgetType is null || method is null)
+            {
+                Log.LogWarning("OFCM map preview: RUIAsyncTextureWidget.OnInvalidate() not found.");
+                return;
+            }
+
+            OfcmMapPreviewPatch.Service = _assetService;
+            _mapPreviewHarmony = new Harmony("community.ofcm.map-preview");
+            var prefix = typeof(OfcmMapPreviewPatch).GetMethod(
+                nameof(OfcmMapPreviewPatch.InvalidatePrefix),
+                System.Reflection.BindingFlags.Static |
+                System.Reflection.BindingFlags.NonPublic);
+            if (prefix is null)
+            {
+                throw new MissingMethodException(
+                    typeof(OfcmMapPreviewPatch).FullName,
+                    nameof(OfcmMapPreviewPatch.InvalidatePrefix));
+            }
+
+            _mapPreviewHarmony.Patch(method, prefix: new HarmonyMethod(prefix));
+            Log.LogInfo("OFCM map preview hook installed: RUIAsyncTextureWidget.OnInvalidate.");
+        }
+        catch (Exception exception)
+        {
+            SafeUnpatch(_mapPreviewHarmony, "map preview");
+            _mapPreviewHarmony = null;
+            OfcmMapPreviewPatch.Service = null;
+            Log.LogWarning($"OFCM map preview installation failed: {exception.Message}");
+        }
     }
 
     private void InstallFishCatalog()
