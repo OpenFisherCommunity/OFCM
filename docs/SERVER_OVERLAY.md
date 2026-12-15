@@ -48,6 +48,10 @@ git -C D:\Code\rf4_server_simulator checkout 97d95121be2724dc0bca185eca5158e42c9
 .\server\overlay\apply.ps1 -Target ..\rf4_server_simulator -CheckOnly
 ```
 
+## 物品模板
+
+网关按[物品属性规则](CONTENT_API.md#声明式内容文件)合并模板。已找到的模板若带有无效的属性对象，网关会在写入前报错。相同内容哈希保留首次写入的物品定义；修订旧物品时请发布带新内容哈希的包。
+
 ## 独立验证
 
 ```powershell

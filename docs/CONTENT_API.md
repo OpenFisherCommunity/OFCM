@@ -33,6 +33,8 @@ OFCM 在真实游戏物品目录中按稳定顺序为所有已启用 Mod 分配�
 `<mods>/.ofcm/content/item-bindings.json`。显式声明会被忽略并记录警告，实际绑定由客户端
 通过 `/ofcm/v1/item-bindings` 回传。`configType` 必须是客户端存在的 IL2CPP 配置类型，服务端不会猜测配置结构。
 
+`serverAttributes` 是可选的 JSON 对象，上限 32 KiB。物品导入和握手保留整数精度，包括嵌套对象和数组中的整数。网关找到 `templateSystemId` 指定的模板时，按顶层键覆盖属性；同名嵌套对象整体替换。
+
 ## 地图和 POI
 
 示例中的 `sha256` 需要替换为实际场景包的 SHA-256，`unityVersion` 应与构建场景包的 Unity 版本一致。

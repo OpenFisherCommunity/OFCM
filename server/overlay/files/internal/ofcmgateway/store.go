@@ -48,18 +48,24 @@ func (s *Persistence) SaveOfcmContentPack(ctx context.Context, contentHash strin
 		if item.TemplateSystemID != "" {
 			template, templateErr := s.db.GetItemDefByItemID(ctx, item.TemplateSystemID)
 			if templateErr == nil && template != nil {
-				merged := map[string]any{}
+				merged := map[string]json.RawMessage{}
 				if template.AttrsJSON != "" {
-					_ = json.Unmarshal([]byte(template.AttrsJSON), &merged)
+					if err := json.Unmarshal([]byte(template.AttrsJSON), &merged); err != nil || merged == nil {
+						return fmt.Errorf("invalid template attributes for %s", item.SystemID)
+					}
 				}
-				override := map[string]any{}
-				_ = json.Unmarshal(item.ServerAttributes, &override)
+				var override map[string]json.RawMessage
+				if err := json.Unmarshal([]byte(attrs), &override); err != nil || override == nil {
+					return fmt.Errorf("invalid overrides for %s", item.SystemID)
+				}
 				for key, value := range override {
 					merged[key] = value
 				}
-				if mergedJSON, marshalErr := json.Marshal(merged); marshalErr == nil {
-					attrs = string(mergedJSON)
+				mergedJSON, err := json.Marshal(merged)
+				if err != nil {
+					return err
 				}
+				attrs = string(mergedJSON)
 			}
 		}
 		configJSON, err := json.Marshal(map[string]any{
