@@ -375,8 +375,9 @@ internal sealed partial class BepInExAssetService : IAssetService
         {
             if (!string.Equals(sourceBundle, "fishes", StringComparison.OrdinalIgnoreCase) ||
                 _fishModels.Contains(contentId)) continue;
-            if (!_fishFamilies.TryGetValue(contentId, out var loaded))
+            if (!_fishFamilies.TryGetValue(contentId, out var loaded) || !IsAlive(loaded))
             {
+                _fishFamilies.Remove(contentId);
                 loaded = TryLoadOverrideAsset(sourceBundle, sourceAssetId, elementType);
                 if (loaded is null || !elementType.IsInstanceOfType(loaded))
                 {
@@ -764,8 +765,17 @@ internal sealed partial class BepInExAssetService : IAssetService
         }
 
         // LoadAllAssets can return a different object first, e.g. a material instead of the prefab.
+        // Assets loaded from bundles can be collected on scene changes while managed wrappers survive.
         if (_singleAssets.TryGetValue(contentId, out var cached))
-            return cached;
+        {
+            if (IsAlive(cached))
+            {
+                return cached;
+            }
+
+            _singleAssets.Remove(contentId);
+            _log.LogDebug($"OFCM asset cache expired: {contentId}.");
+        }
 
         if (!TryGetBundle(contentId, out var bundle) || bundle is null)
         {
@@ -866,7 +876,13 @@ internal sealed partial class BepInExAssetService : IAssetService
     {
         if (_loadedBundles.TryGetValue(contentId, out bundle))
         {
-            return true;
+            if (IsAlive(bundle))
+            {
+                return true;
+            }
+
+            ForgetBundle(bundle);
+            bundle = null;
         }
         if (!_specs.TryGetValue(contentId, out var spec))
         {
@@ -958,6 +974,49 @@ internal sealed partial class BepInExAssetService : IAssetService
 
     private static string OverrideKey(string sourceBundle, string sourceAssetId) =>
         sourceBundle.Trim() + "\0" + sourceAssetId.Trim();
+
+    private static bool IsAlive(object? value) =>
+        value switch
+        {
+            null => false,
+            UnityEngine.Object unity => unity != null,
+            _ => true
+        };
+
+    private void ForgetBundle(object? bundle)
+    {
+        if (bundle is UnityEngine.Object dead)
+        {
+            var pointer = dead.Pointer;
+            foreach (var key in _loadedBundles
+                         .Where(pair => pair.Value is UnityEngine.Object value && value.Pointer == pointer)
+                         .Select(pair => pair.Key)
+                         .ToList())
+            {
+                _loadedBundles.Remove(key);
+                _assetCache.Remove(key);
+            }
+
+            foreach (var key in _loadedBundlesByHash
+                         .Where(pair => pair.Value is UnityEngine.Object value && value.Pointer == pointer)
+                         .Select(pair => pair.Key)
+                         .ToList())
+            {
+                _loadedBundlesByHash.Remove(key);
+            }
+
+            return;
+        }
+
+        foreach (var key in _loadedBundles
+                     .Where(pair => ReferenceEquals(pair.Value, bundle))
+                     .Select(pair => pair.Key)
+                     .ToList())
+        {
+            _loadedBundles.Remove(key);
+            _assetCache.Remove(key);
+        }
+    }
 
     private string? ResolveModFile(string contentId, string relativePath)
     {

@@ -15,6 +15,10 @@ internal sealed partial class BepInExContentRuntime : IDisposable
     private const string ItemCatalogDictionaryField = "eionfooedch";
     private const string ItemCatalogRebuildMethod = "nkjkfcopapo";
     private const string BaseItemConfigType = "jjpjbijlcgl";
+    private const string LocalizationCatalogTypeName = "nnfmkefpbdi";
+    private const string LocalizationCatalogMemberName = "hdnfafhbdnn";
+    private const string LocalizationItemsMemberName = "nbkhfhenbag";
+    private const string ItemDescriptionTypeName = "RF4.Shared.ItemDescription";
     private static readonly object CatalogCaptureGate = new();
     private static object? _capturedCatalogDictionary;
 
@@ -26,6 +30,10 @@ internal sealed partial class BepInExContentRuntime : IDisposable
     private DateTime _nextCatalogRetryUtc = DateTime.MinValue;
     private bool _catalogUnavailableLogged;
     private bool _catalogBindingLogged;
+    private IntPtr _localizationCatalogPointer;
+    private IntPtr _localizationDictionaryPointer;
+    private int _localizationVersion = -1;
+    private bool _localizationErrorLogged;
 
     internal Action<IReadOnlyDictionary<string, int>>? ItemBindingsReady { get; set; }
     internal Action? ShowUiDemo { get; set; }
@@ -62,6 +70,7 @@ internal sealed partial class BepInExContentRuntime : IDisposable
 
     public void Tick()
     {
+        TryInjectLocalization();
         var itemVersion = _host.Content.Items.Count;
         if ((itemVersion != _catalogVersion ||
              !ReferenceEquals(_catalogDictionary, TryGetCatalogDictionary())) &&
@@ -78,6 +87,133 @@ internal sealed partial class BepInExContentRuntime : IDisposable
             }
         }
 
+    }
+
+    private void TryInjectLocalization()
+    {
+        try
+        {
+            var owner = FindType(LocalizationCatalogTypeName);
+            var catalog = owner is null ? null : GetStaticMember(owner, LocalizationCatalogMemberName);
+            var items = catalog is null ? null : GetMember(catalog, LocalizationItemsMemberName);
+            if (items is null)
+            {
+                return;
+            }
+
+            var catalogPointer = GetNativePointer(catalog);
+            var dictionaryPointer = GetNativePointer(items);
+            var version = _host.Content.Fish.Count + _host.Content.Maps.Count;
+            if (_localizationVersion == version &&
+                _localizationCatalogPointer == catalogPointer &&
+                _localizationDictionaryPointer == dictionaryPointer &&
+                dictionaryPointer != IntPtr.Zero)
+            {
+                return;
+            }
+
+            var added = 0;
+            foreach (var fish in _host.Content.Fish)
+            {
+                if (string.IsNullOrWhiteSpace(fish.FishKey) ||
+                    string.IsNullOrWhiteSpace(fish.DisplayName) ||
+                    GetCatalogItemConfig(items, fish.FishKey) is not null)
+                {
+                    continue;
+                }
+
+                AddLocalizationItem(items, fish.FishKey, fish.DisplayName.Trim());
+                added++;
+            }
+
+            foreach (var map in _host.Content.Maps)
+            {
+                var displayName = ShortMapName(map.DisplayName);
+                if (string.IsNullOrWhiteSpace(displayName))
+                {
+                    continue;
+                }
+
+                foreach (var key in MapLocalizationKeys(map))
+                {
+                    if (GetCatalogItemConfig(items, key) is not null)
+                    {
+                        continue;
+                    }
+
+                    AddLocalizationItem(items, key, displayName);
+                    added++;
+                }
+            }
+
+            _localizationCatalogPointer = catalogPointer;
+            _localizationDictionaryPointer = dictionaryPointer;
+            _localizationVersion = version;
+            _localizationErrorLogged = false;
+            if (added > 0)
+            {
+                _log.LogInfo(
+                    $"OFCM localization catalog updated: added={added}, fish={_host.Content.Fish.Count}, " +
+                    $"maps={_host.Content.Maps.Count}, dictionary={dictionaryPointer}.");
+            }
+        }
+        catch (Exception exception)
+        {
+            if (!_localizationErrorLogged)
+            {
+                _localizationErrorLogged = true;
+                _log.LogWarning($"OFCM localization catalog injection failed: {exception.GetBaseException().Message}");
+            }
+        }
+    }
+
+    private static IEnumerable<string> MapLocalizationKeys(MapContentDefinition map)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var value in new[] { map.SceneName, map.MapKey, map.ServerLocationKey, MapRoutes.LocationKey(map) })
+        {
+            var key = value?.Trim() ?? string.Empty;
+            if (key.Length != 0 && seen.Add(key))
+            {
+                yield return key;
+            }
+        }
+    }
+
+    private static IntPtr GetNativePointer(object? value) =>
+        value is Il2CppObjectBase native ? native.Pointer : IntPtr.Zero;
+
+    private static string ShortMapName(string value)
+    {
+        var separator = value.IndexOf('·');
+        return (separator >= 0 ? value[..separator] : value).Trim();
+    }
+
+    private static void AddLocalizationItem(object dictionary, string key, string name)
+    {
+        var itemType = FindType(ItemDescriptionTypeName) ??
+                       throw new InvalidOperationException(
+                           $"Localization item type not found: {ItemDescriptionTypeName}.");
+        var item = Activator.CreateInstance(itemType) ??
+                   throw new InvalidOperationException(
+                       $"Unable to instantiate localization item type: {itemType.FullName}.");
+        SetMember(item, "systemId", key);
+        SetMember(item, "name", name);
+        SetMember(item, "description", name);
+        SetMember(item, "ready", true);
+        SetMember(item, "hidden", false);
+        CatalogAdd(dictionary, key, item);
+    }
+
+    private static object? GetStaticMember(Type type, string name)
+    {
+        var field = type.GetField(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+        if (field is not null) return field.GetValue(null);
+        var property = type.GetProperty(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+        if (property is not null) return property.GetValue(null);
+        var method = type.GetMethod(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static,
+            binder: null, types: Type.EmptyTypes, modifiers: null);
+        return method?.Invoke(null, null);
     }
 
     public string Describe()
