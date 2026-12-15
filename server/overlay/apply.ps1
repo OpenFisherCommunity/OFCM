@@ -9,7 +9,7 @@ $ErrorActionPreference = 'Stop'
 $overlayRoot = [IO.Path]::GetFullPath($PSScriptRoot)
 $lockPath = Join-Path $overlayRoot 'upstream.lock.json'
 $lock = Get-Content -LiteralPath $lockPath -Raw | ConvertFrom-Json
-$targetPath = [IO.Path]::GetFullPath($Target)
+$targetPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Target)
 $patchPath = Join-Path $overlayRoot $lock.patch
 $sourceRoot = [IO.Path]::GetFullPath((Join-Path $overlayRoot $lock.files))
 

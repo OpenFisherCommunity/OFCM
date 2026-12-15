@@ -10,7 +10,7 @@ OFCM 不包含、不打包，也不修改维护 `rf4_server_simulator` 本体。
 {
   "repository": "https://github.com/OpenFisherCommunity/rf4_server_simulator",
   "ref": "main",
-  "commit": "5cdae93eff49c6944a8e3947fd15652e0dcc13fb",
+  "commit": "97d95121be2724dc0bca185eca5158e42c9a9227",
   "stableRelease": "v0.1.13",
   "gameClientVersion": "4.0.25034",
   "goVersion": "1.27.3"
@@ -19,11 +19,15 @@ OFCM 不包含、不打包，也不修改维护 `rf4_server_simulator` 本体。
 
 锁定的是**通过完整测试的提交**，不是“当前 main 的别称”。
 
+从 `5cdae93e` 升级时，请为 `97d95121` 准备干净的 checkout，应用本版补丁后重新构建
+`cmd/ofcm-gateway` 和 `cmd/ofcm-gameserver`。新基线保留上游工坊在线计时和登录表单处理。
+旧版 Overlay 仍需配套旧提交。
+
 ## 应用流程
 
 ```powershell
 git clone https://github.com/OpenFisherCommunity/rf4_server_simulator.git D:\Code\rf4_server_simulator
-git -C D:\Code\rf4_server_simulator checkout 5cdae93eff49c6944a8e3947fd15652e0dcc13fb
+git -C D:\Code\rf4_server_simulator checkout 97d95121be2724dc0bca185eca5158e42c9a9227
 .\server\overlay\apply.ps1 -Target D:\Code\rf4_server_simulator
 ```
 
@@ -38,10 +42,10 @@ git -C D:\Code\rf4_server_simulator checkout 5cdae93eff49c6944a8e3947fd15652e0dc
 
 不会自动覆盖冲突，也不会在版本不匹配时强行应用。
 
-只检查：
+只检查兼容性时可使用相对于 PowerShell 当前目录的路径。例如，两个仓库位于同一父目录时，在 OFCM 根目录运行以下命令。
 
 ```powershell
-.\server\overlay\apply.ps1 -Target D:\Code\rf4_server_simulator -CheckOnly
+.\server\overlay\apply.ps1 -Target ..\rf4_server_simulator -CheckOnly
 ```
 
 ## 独立验证
