@@ -76,3 +76,41 @@ func TestInspectServerPackage(t *testing.T) {
 	saveIndex()
 	reject("version[8]")
 }
+
+func TestInspectMapServicesAcrossContentFiles(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, data string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("mod.json", `{"id":"example.bay","version":"1.0.0","server":{"enabled":true,"runtime":"none","contentFiles":["map.json","shops.json"]}}`)
+	const travel = `"travel":{"templateLevelKey":"level_001_lake"},`
+	const dock = `{"id":"dock","kind":"shop","properties":{"shopId":"example.bay.shop"}}`
+	for _, tc := range []struct{ name, route, points, shelf, want string }{
+		{"later shop", travel, dock, `{"items":[]}`, ""},
+		{"legacy prompt", "", `{"id":"dock","kind":"shop","interaction":"open"}`, "{}", ""},
+		{"scene only", "", "", "{}", ""},
+		{"no route", "", dock, `{"items":[]}`, "requires data.travel"},
+		{"missing shop", travel, strings.Replace(dock, "example.bay.shop", "example.bay.other", 1), `{"items":[]}`, "requires same-Mod shop"},
+		{"missing shelf", travel, dock, "{}", "requires data.items"},
+		{"duplicate", travel, dock + `,{"id":"Dock","kind":"npc"}`, `{"items":[]}`, "duplicate POI"},
+		{"npc without route", "", `{"id":"dock","kind":"npc","properties":{"onMap":true}}`, "{}", "requires data.travel"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			write("map.json", fmt.Sprintf(`{"content":[{"id":"example.bay.map","kind":"map","mapKey":"level_bay","sceneName":"scene_bay","data":{%s"pointsOfInterest":[%s]}}]}`, tc.route, tc.points))
+			write("shops.json", fmt.Sprintf(`{"content":[{"id":"example.bay.shop","kind":"shop","data":%s}]}`, tc.shelf))
+			_, err := inspect(dir)
+			if tc.want == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "example.bay.map") {
+				t.Fatalf("want map ID and %q, got %v", tc.want, err)
+			}
+		})
+	}
+}

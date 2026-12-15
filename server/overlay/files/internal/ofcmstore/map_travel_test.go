@@ -20,30 +20,3 @@ func TestTravelRejectsUnknownTemplateAndBuiltinKeys(t *testing.T) {
 		}
 	}
 }
-
-func TestMapServiceReferences(t *testing.T) {
-	m := ofcmcontent.ContentDefinition{ID: "a.map", OwnerModID: "a", Data: json.RawMessage(`{"pointsOfInterest":[{"id":"dock","kind":"shop","properties":{"shopId":"a.store"}}]}`)}
-	shop := ofcmcontent.ContentDefinition{ID: "a.store", OwnerModID: "a", Data: json.RawMessage(`{"items":[]}`)}
-	shops := map[string]ofcmcontent.ContentDefinition{shop.ID: shop}
-	if err := validateMapServices(m, true, shops); err != nil {
-		t.Fatal(err)
-	}
-	if validateMapServices(m, false, shops) == nil || validateMapServices(m, true, nil) == nil {
-		t.Fatal("missing travel or shop accepted")
-	}
-	shop.OwnerModID = "b"
-	shops[shop.ID] = shop
-	if validateMapServices(m, true, shops) == nil {
-		t.Fatal("foreign shop accepted")
-	}
-	shop.OwnerModID = "a"
-	shop.Data = json.RawMessage(`{}`)
-	shops[shop.ID] = shop
-	if validateMapServices(m, true, shops) == nil {
-		t.Fatal("missing shop items accepted")
-	}
-	m.Data = json.RawMessage(`{"pointsOfInterest":[{"id":"dock","kind":"shop","interaction":"open"}]}`)
-	if err := validateMapServices(m, false, nil); err != nil {
-		t.Fatal(err)
-	}
-}

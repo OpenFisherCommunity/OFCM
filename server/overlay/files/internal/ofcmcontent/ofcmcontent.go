@@ -396,7 +396,8 @@ func NormalizeRequest(req HandshakeRequest) (HandshakeRequest, error) {
 	if err != nil {
 		return HandshakeRequest{}, err
 	}
-	content, err := normalizeContent(req.Content)
+	// Handshakes can carry a subset of a package. Resolve service links only on full loads.
+	content, err := normalizeContent(req.Content, false)
 	if err != nil {
 		return HandshakeRequest{}, err
 	}
@@ -432,9 +433,9 @@ func NormalizeRequest(req HandshakeRequest) (HandshakeRequest, error) {
 	}, nil
 }
 
-// NormalizeContent validates and canonicalizes a content definition list.
+// NormalizeContent validates a complete server package, including cross-file service links.
 func NormalizeContent(values []ContentDefinition) ([]ContentDefinition, error) {
-	return normalizeContent(values)
+	return normalizeContent(values, true)
 }
 
 // NormalizeItems validates and canonicalizes item definition lists.
@@ -442,12 +443,13 @@ func NormalizeItems(values []ItemDefinition) ([]ItemDefinition, error) {
 	return normalizeItems(values)
 }
 
-func normalizeContent(values []ContentDefinition) ([]ContentDefinition, error) {
+func normalizeContent(values []ContentDefinition, checkServices bool) ([]ContentDefinition, error) {
 	if len(values) > 4096 {
 		return nil, fmt.Errorf("too_many_content_definitions")
 	}
 	out := make([]ContentDefinition, 0, len(values))
 	mapAliases := make(map[string]string)
+	travel := make(map[string]bool)
 	seen := make(map[string]struct{}, len(values))
 	for _, value := range values {
 		id := strings.TrimSpace(value.ID)
@@ -481,8 +483,12 @@ func normalizeContent(values []ContentDefinition) ([]ContentDefinition, error) {
 			properties[key] = val
 		}
 		if strings.EqualFold(kind, "map") {
-			if _, err := ParseMapTravel(properties, data); err != nil {
+			dest, err := ParseMapTravel(properties, data)
+			if err != nil {
 				return nil, fmt.Errorf("map %s: %w", id, err)
+			}
+			if checkServices {
+				travel[id] = dest != nil
 			}
 			if err := claimMapAliases(mapAliases, id, properties, data); err != nil {
 				return nil, err
@@ -496,6 +502,21 @@ func normalizeContent(values []ContentDefinition) ([]ContentDefinition, error) {
 			Properties:  properties,
 			Data:        data,
 		})
+	}
+	if len(travel) > 0 {
+		shops := make(map[string]ContentDefinition)
+		for _, d := range out {
+			if strings.EqualFold(d.Kind, "shop") {
+				shops[d.ID] = d
+			}
+		}
+		for _, d := range out {
+			if registered, isMap := travel[d.ID]; isMap {
+				if err := validateMapServices(d, registered, shops); err != nil {
+					return nil, err
+				}
+			}
+		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, nil
