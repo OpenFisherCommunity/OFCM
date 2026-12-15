@@ -2,6 +2,7 @@ package ofcmcontent
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -37,5 +38,51 @@ func TestTravelSpotBindings(t *testing.T) {
 		if (err == nil) != tc.valid {
 			t.Fatalf("%s: %v", tc.rows, err)
 		}
+	}
+}
+
+func TestMapServiceReferencesRequireCompletePackage(t *testing.T) {
+	// A handshake may omit the server-side shop referenced by the client's map.
+	defs := []ContentDefinition{{
+		ID: "a.map", Kind: "map", OwnerModID: "a",
+		Properties: map[string]string{"mapKey": "north", "sceneName": "scene_north"},
+		Data: json.RawMessage(`{"travel":{"templateLevelKey":"level_001_lake"},
+			"pointsOfInterest":[{"id":"dock","kind":"shop","properties":{"shopId":"a.store"}}]}`),
+	}}
+	if _, err := NormalizeRequest(HandshakeRequest{
+		APIVersion: APIVersion, ClientID: "client", ContentHash: testHash,
+		Mods: []Mod{{ID: "a"}}, Content: defs,
+	}); err != nil {
+		t.Fatalf("partial handshake: %v", err)
+	}
+	if _, err := NormalizeContent(defs); err == nil || !strings.Contains(err.Error(), "requires same-Mod shop") {
+		t.Fatalf("complete package with a missing shop: %v", err)
+	}
+}
+
+func TestMapServiceReferences(t *testing.T) {
+	m := ContentDefinition{ID: "a.map", OwnerModID: "a", Data: json.RawMessage(`{"pointsOfInterest":[{"id":"dock","kind":"shop","properties":{"shopId":"a.store"}}]}`)}
+	shop := ContentDefinition{ID: "a.store", OwnerModID: "a", Data: json.RawMessage(`{"items":[]}`)}
+	shops := map[string]ContentDefinition{shop.ID: shop}
+	if err := validateMapServices(m, true, shops); err != nil {
+		t.Fatal(err)
+	}
+	if validateMapServices(m, false, shops) == nil || validateMapServices(m, true, nil) == nil {
+		t.Fatal("missing travel or shop accepted")
+	}
+	shop.OwnerModID = "b"
+	shops[shop.ID] = shop
+	if validateMapServices(m, true, shops) == nil {
+		t.Fatal("foreign shop accepted")
+	}
+	shop.OwnerModID = "a"
+	shop.Data = json.RawMessage(`{}`)
+	shops[shop.ID] = shop
+	if validateMapServices(m, true, shops) == nil {
+		t.Fatal("missing shop items accepted")
+	}
+	m.Data = json.RawMessage(`{"pointsOfInterest":[{"id":"dock","kind":"shop","interaction":"open"}]}`)
+	if err := validateMapServices(m, false, nil); err != nil {
+		t.Fatal(err)
 	}
 }

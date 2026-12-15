@@ -20,6 +20,8 @@ if ($LASTEXITCODE) { throw '请修正上方报告的错误' }
 
 在 `shared/content.json` 编辑条目，ID 保持以 `community.example.catalog.` 开头。服务端独有的平衡参数应单独放到 `server/`，在 `server.contentFiles` 中声明。修改内容后重新检查，再输出到新的 ZIP 路径。
 
+当地图与商店分别声明在不同的 `server.contentFiles` 中时，`check` 和 `pack` 会读完所有文件再核对服务点。带 `shopId` 或 `onMap: true` 的商店和 NPC 需要地图声明 `data.travel`。仅商店可引用同一 Mod 中带 `data.items` 数组的商店定义。只有 `interaction` 的提示点可以保留在纯场景地图上。原版地点模板和外部鱼种提供方由服务端在安装时核对。
+
 ## 编写 C# 逻辑，创建托管 Mod
 
 安装 .NET 10 SDK x64。无需克隆 OFCM 或安装游戏。`new` 默认使用 `managed` 模板。将自己的逻辑写入 `Starter.cs`，再用 `build` 生成可分发的 ZIP。

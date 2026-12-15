@@ -78,6 +78,8 @@ go test -count=1 ./...
 
 ## 与 SDK 共用的校验
 
+SDK 和安装器调用 `ofcmmod.LoadContent` 读完同一 Mod 的全部服务端内容文件，再检查地图服务点的 ID、旅行配置和商店引用。登录握手可以只携带部分定义。依赖服务端目录的地点模板、鱼种提供方等检查仍在安装时执行。
+
 `files/internal/ofcmwire` 校验单个配置资源目录并计算指纹。gameserver 保留全局选择、冲突检测和回退逻辑。SDK 的 `check` 与 `pack` 使用相同的解析器，对声明无效的包直接报错。作者可以在发布前修复资源，避免部署后才发现服务器回退到内置配置。
 
 修改 `ofcmwire`、`ofcmmod` 或 `ofcmcontent` 时，同时运行 [SDK 打包验证](BUILD.md#打包) 和本页的 Overlay 全量验证。

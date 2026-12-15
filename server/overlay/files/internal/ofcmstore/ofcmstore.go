@@ -67,12 +67,6 @@ func (r *Repository) InstallPackage(ctx context.Context, pkg ofcmmod.Package) er
 	if contentHash == "" {
 		return fmt.Errorf("package %s has no server/contract hash", pkg.Manifest.ID)
 	}
-	shops := make(map[string]ofcmcontent.ContentDefinition)
-	for _, d := range content.Definitions {
-		if strings.EqualFold(d.Kind, "shop") {
-			shops[d.ID] = d
-		}
-	}
 	travel := make(map[string]*ofcmcontent.MapTravel)
 	for _, definition := range content.Definitions {
 		if strings.EqualFold(definition.Kind, "map") {
@@ -81,9 +75,6 @@ func (r *Repository) InstallPackage(ctx context.Context, pkg ofcmmod.Package) er
 			}
 			dest, err := validateMapTravel(definition)
 			if err != nil {
-				return err
-			}
-			if err := validateMapServices(definition, dest != nil, shops); err != nil {
 				return err
 			}
 			if dest != nil {
