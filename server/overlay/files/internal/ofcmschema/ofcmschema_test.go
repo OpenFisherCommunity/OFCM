@@ -20,14 +20,22 @@ func TestApplyIsIdempotentAndSeparateFromCoreMigrations(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
+	if err := store.ValidateTableOwnership(ctx, db); err != nil {
+		t.Fatalf("first seed before OFCM migrations: %v", err)
+	}
 	if err := ofcmschema.Apply(ctx, db.SQL); err != nil {
 		t.Fatal(err)
 	}
 	if err := ofcmschema.Apply(ctx, db.SQL); err != nil {
 		t.Fatal(err)
+	}
+	// On restart seed validates the same database after the overlay has run.
+	if err := store.ValidateTableOwnership(ctx, db); err != nil {
+		t.Fatalf("restart with OFCM tables: %v", err)
 	}
 	for _, table := range []string{
-		"ofcm_schema_migrations", "ofcm_content_pack", "ofcm_item_definition",
+		"ofcm_schema_migrations", "gw_ofcm_binding", "ofcm_mod_state",
+		"ofcm_content_pack", "ofcm_item_definition",
 		"ofcm_player_item_numeric", "ofcm_item_origin",
 		"ofcm_mod_install", "ofcm_content_definition", "ofcm_map_poi", "ofcm_shop",
 		"ofcm_player_mod_state", "ofcm_hook_status", "ofcm_fish_definition",
@@ -49,6 +57,12 @@ func TestApplyIsIdempotentAndSeparateFromCoreMigrations(t *testing.T) {
 	}
 	if coreOfcmMigrations != 0 {
 		t.Fatalf("OFCM migrations leaked into core schema_migrations: %d", coreOfcmMigrations)
+	}
+	if _, err := db.SQL.ExecContext(ctx, "CREATE TABLE ofcm_unregistered(id INTEGER)"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ValidateTableOwnership(ctx, db); err == nil {
+		t.Fatal("unknown OFCM table passed ownership validation")
 	}
 }
 

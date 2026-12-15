@@ -23,6 +23,10 @@ OFCM 不包含、不打包，也不修改维护 `rf4_server_simulator` 本体。
 `cmd/ofcm-gateway` 和 `cmd/ofcm-gameserver`。新基线保留上游工坊在线计时和登录表单处理。
 旧版 Overlay 仍需配套旧提交。
 
+## 表归属检查
+
+首次初始化时，`seed.Ensure` 可以先于 OFCM 迁移运行。再次打开已迁移的数据库时，表归属检查按名称识别 OFCM 创建的 16 张运行表，包括独立的迁移记录表 `ofcm_schema_migrations`。未登记的表仍会报错，即使表名以 `ofcm_` 开头。
+
 ## 应用流程
 
 ```powershell
