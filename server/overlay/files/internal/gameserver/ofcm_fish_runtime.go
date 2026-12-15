@@ -19,7 +19,8 @@ func (s *Server) ofcmFishProfile(
 	return profile, err == nil && found
 }
 
-func ofcmSettleStatics(profile store.OfcmFishProfile) [6]int64 {
+// The fallback weight model and settlement share defaults for omitted lines.
+func ofcmGradeLines(profile store.OfcmFishProfile) (int64, int64, int64) {
 	f1 := profile.TrophyLineG
 	if f1 <= 0 {
 		f1 = profile.TrophyWeightG
@@ -35,6 +36,11 @@ func ofcmSettleStatics(profile store.OfcmFishProfile) [6]int64 {
 	if f0 <= 0 {
 		f0 = int64(math.Round(float64(f1) * 0.173))
 	}
+	return f0, f1, f2
+}
+
+func ofcmSettleStatics(profile store.OfcmFishProfile) [6]int64 {
+	f0, f1, f2 := ofcmGradeLines(profile)
 	return [6]int64{
 		f0,
 		f1,
