@@ -81,6 +81,7 @@ go test -count=1 ./...
 - tunnel 增加 sidecar/RPC 元数据和事件通道。
 - 游戏服启动时注册内置 RPC。仅安装声明式内容包时也能调用 `ofcm.shop.buy` 和 `ofcm.map.teleport`，玩家绑定和内容归属校验照常执行。仅在有 sidecar 时转发外部事件。
 - gameserver 增加玩家级内容解析、物品、商店、地图、水体边界和动作执行接入点。
+- 扩展鱼的重量模型与结算使用同一组达标、奖杯和蓝冠线。关闭档位比例抽样（`grade_ratio_enabled=0`）或回退到对数正态模型时，省略的档位仍按结算规则补齐。
 - store/admin 增加 `ofcm_` 迁移、内容、绑定和 Web Manager。
 - 独立模块位于 `files/internal/ofcm*`、`files/cmd/ofcm-*`。
 

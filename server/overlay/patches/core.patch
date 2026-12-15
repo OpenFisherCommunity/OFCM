@@ -375,7 +375,7 @@ index 4c3cc0f..127a7fc 100644
  		}
  		if !errors.Is(err, sql.ErrNoRows) {
 diff --git a/internal/gameserver/fishing_roll_cache.go b/internal/gameserver/fishing_roll_cache.go
-index 8091b0f..44131c4 100644
+index 8091b0f..48a9bbf 100644
 --- a/internal/gameserver/fishing_roll_cache.go
 +++ b/internal/gameserver/fishing_roll_cache.go
 @@ -110,7 +110,9 @@ func (s *Server) cachedSpeciesMinG(ctx context.Context, c fishRollContext, key s
@@ -436,27 +436,25 @@ index 8091b0f..44131c4 100644
  	if err != nil {
  		return nil, err
  	}
-@@ -174,6 +189,12 @@ func (s *Server) cachedGradeLines(ctx context.Context, c fishRollContext, key st
+@@ -174,6 +189,10 @@ func (s *Server) cachedGradeLines(ctx context.Context, c fishRollContext, key st
  	}
  	cache := rollCache(c)
  	if cache == nil {
 +		if profile, ok := s.ofcmFishProfile(ctx, c.uid, key); ok {
-+			val := profile.TrophyWeightG
-+			trophy := profile.TrophyLineG
-+			blue := profile.SuperTrophyLineG
++			val, trophy, blue := ofcmGradeLines(profile)
 +			return cachedGradeLines{val: &val, trophy: &trophy, blue: &blue}
 +		}
  		val, trophy, blue := s.DB.GradeLines(ctx, key)
  		return cachedGradeLines{val: val, trophy: trophy, blue: blue}
  	}
-@@ -183,7 +204,13 @@ func (s *Server) cachedGradeLines(ctx context.Context, c fishRollContext, key st
+@@ -183,7 +202,13 @@ func (s *Server) cachedGradeLines(ctx context.Context, c fishRollContext, key st
  		return lines
  	}
  	cache.mu.Unlock()
 -	val, trophy, blue := s.DB.GradeLines(ctx, key)
 +	var val, trophy, blue *int64
 +	if profile, ok := s.ofcmFishProfile(ctx, c.uid, key); ok {
-+		v, t, b := profile.TrophyWeightG, profile.TrophyLineG, profile.SuperTrophyLineG
++		v, t, b := ofcmGradeLines(profile)
 +		val, trophy, blue = &v, &t, &b
 +	} else {
 +		val, trophy, blue = s.DB.GradeLines(ctx, key)
@@ -464,7 +462,7 @@ index 8091b0f..44131c4 100644
  	lines := cachedGradeLines{val: val, trophy: trophy, blue: blue}
  	cache.mu.Lock()
  	cache.gradeLines[key] = lines
-@@ -197,6 +224,9 @@ func (s *Server) cachedSpeciesLengthKP(ctx context.Context, c fishRollContext, k
+@@ -197,6 +222,9 @@ func (s *Server) cachedSpeciesLengthKP(ctx context.Context, c fishRollContext, k
  	}
  	cache := rollCache(c)
  	if cache == nil {
@@ -474,7 +472,7 @@ index 8091b0f..44131c4 100644
  		k, p := s.DB.SpeciesLengthKP(ctx, key)
  		return calibratedLengthKP(key, k, p)
  	}
-@@ -206,7 +236,12 @@ func (s *Server) cachedSpeciesLengthKP(ctx context.Context, c fishRollContext, k
+@@ -206,7 +234,12 @@ func (s *Server) cachedSpeciesLengthKP(ctx context.Context, c fishRollContext, k
  		return values[0], values[1]
  	}
  	cache.mu.Unlock()
@@ -488,7 +486,7 @@ index 8091b0f..44131c4 100644
  	k, p = calibratedLengthKP(key, k, p)
  	cache.mu.Lock()
  	cache.lengthKP[key] = [2]float64{k, p}
-@@ -338,6 +373,9 @@ func (s *Server) cachedLocalBaitEvidence(ctx context.Context, c fishRollContext,
+@@ -338,6 +371,9 @@ func (s *Server) cachedLocalBaitEvidence(ctx context.Context, c fishRollContext,
  func (s *Server) cachedSettleStatics(ctx context.Context, c fishRollContext, key string) [6]int64 {
  	cache := rollCache(c)
  	if cache == nil {
@@ -498,7 +496,7 @@ index 8091b0f..44131c4 100644
  		return s.settleStatics(ctx, key)
  	}
  	cache.mu.Lock()
-@@ -346,7 +384,12 @@ func (s *Server) cachedSettleStatics(ctx context.Context, c fishRollContext, key
+@@ -346,7 +382,12 @@ func (s *Server) cachedSettleStatics(ctx context.Context, c fishRollContext, key
  		return values
  	}
  	cache.mu.Unlock()
@@ -512,7 +510,7 @@ index 8091b0f..44131c4 100644
  	cache.mu.Lock()
  	cache.settleStatics[key] = values
  	cache.mu.Unlock()
-@@ -356,7 +399,12 @@ func (s *Server) cachedSettleStatics(ctx context.Context, c fishRollContext, key
+@@ -356,7 +397,12 @@ func (s *Server) cachedSettleStatics(ctx context.Context, c fishRollContext, key
  func (s *Server) cachedFishEcology(ctx context.Context, c fishRollContext, key string) fishEcologyProfile {
  	cache := rollCache(c)
  	if cache == nil {
@@ -526,7 +524,7 @@ index 8091b0f..44131c4 100644
  	}
  	cache.mu.Lock()
  	if cache.fishEcologyLoaded[key] {
-@@ -366,6 +414,10 @@ func (s *Server) cachedFishEcology(ctx context.Context, c fishRollContext, key s
+@@ -366,6 +412,10 @@ func (s *Server) cachedFishEcology(ctx context.Context, c fishRollContext, key s
  	}
  	cache.mu.Unlock()
  	profile := s.fishEcology(ctx, key)
