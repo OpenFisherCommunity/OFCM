@@ -36,12 +36,29 @@ func validateMapShop(data json.RawMessage) error {
 		return fmt.Errorf("requires data.items")
 	}
 	for i := 0; rows.More(); i++ {
+		var raw json.RawMessage
+		if err := rows.Decode(&raw); err != nil {
+			return fmt.Errorf("data.items[%d]: %w", i, err)
+		}
 		var item *ShopPurchaseItem
-		if err := rows.Decode(&item); err != nil {
+		if err := json.Unmarshal(raw, &item); err != nil {
 			return fmt.Errorf("data.items[%d]: %w", i, err)
 		}
 		if item == nil {
 			return fmt.Errorf("data.items[%d]: expected object", i)
+		}
+		// The UI reads exact keys. Go's struct decoder also accepts "Silver",
+		// which could override the price without changing the displayed amount.
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			return fmt.Errorf("data.items[%d]: %w", i, err)
+		}
+		for name := range fields {
+			for _, key := range []string{"id", "itemId", "systemId", "currency", "price", "silver", "gold"} {
+				if name != key && strings.EqualFold(name, key) {
+					return fmt.Errorf("use data.items[%d].%s instead of %s", i, key, name)
+				}
+			}
 		}
 	}
 	return nil

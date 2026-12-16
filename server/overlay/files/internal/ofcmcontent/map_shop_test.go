@@ -19,6 +19,14 @@ func TestLinkedShopUsesPurchaseRowShape(t *testing.T) {
 		{`{"items":[{"silver":0.5}]}`, "items[0]"},
 		{`{"items":[{"id":1}]}`, "items[0]"},
 		{`{"items":[null]}`, "items[0]"},
+		{`{"items":[{"id":"x","price":120,"Silver":250}]}`, "items[0].silver instead of Silver"},
+		{`{"items":[{},{},{},{},{"currency":"gold","GOLD":3}]}`, "items[4].gold instead of GOLD"},
+		{`{"items":[{"itemId":"net","ItemID":"line"}]}`, "items[0].itemId instead of ItemID"},
+		{`{"items":[{"SystemId":"net"}]}`, "items[0].systemId instead of SystemId"},
+		{`{"items":[{"ID":"first"}]}`, "items[0].id instead of ID"},
+		{`{"items":[{"Currency":"gold","price":3}]}`, "items[0].currency instead of Currency"},
+		{`{"items":[{"Price":3}]}`, "items[0].price instead of Price"},
+		{`{"items":[{"id":"x","price":120,"silver":250,"label":{"Silver":"银"},"SHOW":true}]}`, ""},
 	} {
 		s.Data = json.RawMessage(tc.data)
 		if _, err := NormalizeContent([]ContentDefinition{s}); err != nil {
