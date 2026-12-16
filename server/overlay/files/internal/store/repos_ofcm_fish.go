@@ -59,6 +59,7 @@ func (d *DB) IndexOfcmFishContent(
 	}
 
 	now := float64(time.Now().Unix())
+	locations := fishMapLocations(definitions)
 	seenFish := map[string]struct{}{}
 	for _, definition := range definitions {
 		switch strings.ToLower(strings.TrimSpace(definition.Kind)) {
@@ -91,6 +92,9 @@ func (d *DB) IndexOfcmFishContent(
 			}
 			weight := firstOfcmFloat64(data, properties, 1, "weight")
 			for _, mapKey := range mapKeys {
+				if level := locations[fishMapAlias(profile.ModID, mapKey)]; level != "" {
+					mapKey = level
+				}
 				if _, err := tx.ExecContext(ctx, `
 					INSERT INTO ofcm_map_fish_roster(content_hash,map_key,fish_key,weight,updated_at,source_mod_id)
 					VALUES(?,?,?,?,?,?)
@@ -174,6 +178,38 @@ func mapLocationKey(data, properties map[string]any) string {
 		}
 	}
 	return ""
+}
+
+type fishMapRef struct{ owner, alias string }
+
+func fishMapAlias(owner, alias string) fishMapRef {
+	return fishMapRef{owner, strings.ToLower(strings.ReplaceAll(strings.TrimSpace(alias), "\\", "/"))}
+}
+
+// Collect before indexing fish: a map can sort after its species. A handshake
+// can carry several Mods; an unrelated map must not redirect a literal level.
+func fishMapLocations(definitions []OfcmContentDefinition) map[fishMapRef]string {
+	locations := make(map[fishMapRef]string)
+	for _, d := range definitions {
+		if !strings.EqualFold(strings.TrimSpace(d.Kind), "map") {
+			continue
+		}
+		data, props := parseOfcmJSONObject(d.DataJSON), parseOfcmJSONObject(d.PropertiesJSON)
+		level := mapLocationKey(data, props)
+		if level == "" {
+			continue
+		}
+		for _, alias := range []string{
+			d.ContentID, level,
+			firstOfcmString(data, props, "mapKey", "map_key"),
+			firstOfcmString(data, props, "sceneName", "scene_name"),
+		} {
+			if alias != "" {
+				locations[fishMapAlias(d.ModID, alias)] = level
+			}
+		}
+	}
+	return locations
 }
 
 func indexOfcmMapFishRoster(
