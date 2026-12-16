@@ -376,8 +376,11 @@ internal sealed class ContentRegistry : IContentCatalog
             {
                 foreach (var assetId in fish.ModelAssetIds)
                 {
-                    if (_assets.TryGetValue(assetId, out var model) &&
-                        model.Definition.Properties.ContainsKey("fishRole") && model.OwnerModId != ownerModId)
+                    if (_assets.TryGetValue(assetId, out var model) && model.OwnerModId == ownerModId)
+                        continue;
+                    // Preflight registers one Mod at a time; the live host shares one registry.
+                    var external = model?.Definition ?? providers?.GetValueOrDefault(assetId);
+                    if (external?.Properties.ContainsKey("fishRole") == true)
                         throw new InvalidDataException($"Fish '{fish.Id}' must own its routed prefab '{assetId}'.");
                     if (Missing(assetId))
                     {
