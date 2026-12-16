@@ -115,8 +115,11 @@ OFCM 在真实游戏物品目录中按稳定顺序为所有已启用 Mod 分配�
 都可以用来查找地图。比较时忽略大小写并统一斜杠。同一张地图可以重复使用
 自己的键。两张地图不能共用任何一个别名。场景就绪回调优先匹配完整路径。
 
-双端共用内容文件时，可以直接使用上例的顶层字段。服务端仍接受已有的
-`properties` 和 `data` 写法，同一字段的值必须一致。带 `spot` 的传送请求
+双端共用内容文件时，客户端要求在顶层填写 `mapKey` 和 `sceneName`。
+`serverLocationKey` 和 `sceneAssetPath` 可以写在顶层，也可以放在 `properties` 或 `data` 中。
+后两处还接受 `map_key`、`scene_name`、`server_location_key` 和 `scene_asset_path` 旧写法。
+同一字段在多处填写时，去掉首尾空白后的非空值必须完全一致；不同地图的别名查找仍忽略大小写。
+带 `spot` 的传送请求
 和地图鱼种名册依次使用 `serverLocationKey`、`mapKey`、`sceneName`。
 
 ### 登记独立旅行地点
