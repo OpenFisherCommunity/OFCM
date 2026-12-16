@@ -256,12 +256,23 @@ func (d *DB) GetItemDefForItem(ctx context.Context, it *Item) (*ItemDef, error) 
 	} else if err != sql.ErrNoRows {
 		return nil, err
 	}
-	// Existing OFCM instances keep the immutable definition from creation time.
+	// Keep the creation-time attributes. Only the client catalog number follows
+	// the owner's active binding, and only for a compatible definition.
+	owner := ItemOwnerFromContext(ctx)
+	if owner != it.UID {
+		owner = 0
+	}
 	row := d.SQL.QueryRowContext(ctx, `
-		SELECT ?, d.item_id, d.category, d.kind, d.brand, d.attrs_json, d.content_hash
+		SELECT CASE WHEN live.category=d.category AND live.config_type=d.config_type
+		            THEN n.numeric_id ELSE ? END,
+		       d.item_id, d.category, d.kind, d.brand, d.attrs_json, d.content_hash
 		  FROM ofcm_item_origin o
 		  JOIN ofcm_item_definition d ON d.content_hash=o.content_hash AND d.item_id=o.item_id
-		 WHERE o.guid=?`, it.NumericID, strings.TrimSpace(it.GUID))
+		  LEFT JOIN gw_ofcm_binding b ON b.userid=? AND b.accepted=1 AND b.expires_at>=?
+		  LEFT JOIN ofcm_player_item_numeric n
+		    ON n.userid=b.userid AND n.content_hash=b.content_hash AND n.item_id=o.item_id
+		  LEFT JOIN ofcm_item_definition live ON live.content_hash=n.content_hash AND live.item_id=n.item_id
+		 WHERE o.guid=?`, it.NumericID, owner, float64(time.Now().Unix()), strings.TrimSpace(it.GUID))
 	def, err := scanOfcmItemDefRow(row)
 	if err == nil || (!isMissingOfcmTable(err) && err != sql.ErrNoRows) {
 		return def, err

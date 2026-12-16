@@ -111,6 +111,85 @@ func TestCreateOfcmItemsWithSameNumericIDIsolatedByOwner(t *testing.T) {
 	}
 }
 
+func TestOfcmInventoryTreeFollowsPlayerBindings(t *testing.T) {
+	db := openItemTestDB(t)
+	ctx := context.Background()
+	if err := ofcmschema.Apply(ctx, db.SQL); err != nil {
+		t.Fatal(err)
+	}
+	const uid int64 = 1000001
+	const hash = "test-pack"
+	if err := db.SaveOfcmContentPack(ctx, store.OfcmContentPack{
+		ContentHash: hash, APIVersion: "ofcm.v1", ClientID: "test",
+		ModsJSON: "[]", CapabilitiesJSON: "[]", ManifestJSON: "{}",
+	}, []store.OfcmItemDef{
+		{ItemID: "example.lure", Category: catLure, DisplayName: "Lure", AttrsJSON: `{"gpoaffnjbdo":[{"nhjofmmmngl":"example.hook"}]}`},
+		{ItemID: "example.float", Category: catFloat, DisplayName: "Float", AttrsJSON: "{}"},
+		{ItemID: "example.hook", Category: catHook, DisplayName: "Hook", AttrsJSON: "{}"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	bind := func(t *testing.T, player, lure, floater int64) {
+		t.Helper()
+		activateGameserverOfcmBinding(t, db, player, hash)
+		if err := db.BindOfcmItemNumericIDs(ctx, player, hash, []store.OfcmItemBinding{
+			{SystemID: "example.lure", NumericID: lure},
+			{SystemID: "example.float", NumericID: floater},
+			{SystemID: "example.hook", NumericID: 16438},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	srv := NewServer(config.Game{}, logging.Discard(), nil)
+	srv.SetDB(db)
+	for _, tc := range []struct {
+		name              string
+		original, current int64
+	}{{"example.float", 16435, 16434}, {"example.lure", 16434, 16435}} {
+		t.Run(tc.name, func(t *testing.T) {
+			bind(t, uid, 16434, 16435)
+			created, err := srv.CreateItem(ctx, uid, tc.name, "backpack", 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			before, err := db.GetItemByGUID(ctx, created.GUID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkID := func(want int64) {
+				t.Helper()
+				tree, err := srv.ItemToTree(ctx, before)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if tc.name == "example.lure" {
+					slot := lureHookFieldIndex(tree.Class)
+					if slot < 0 || slot >= tree.FieldCount() || tree.Fields[slot].Val == nil || len(tree.Fields[slot].Val.Items) != 1 || lureHookItemGUID(tree.Fields[slot].Val.Items, 0) == "" {
+						t.Fatal("missing factory hook")
+					}
+				}
+				i := fieldIdxByCS(tree.Class, csNumericID)
+				if i < 0 || i >= tree.FieldCount() || int64(u64Of(tree.Fields[i].Num)) != want {
+					t.Fatalf("expected current item ID %d", want)
+				}
+			}
+			bind(t, uid+1, 16436, 16437)
+			checkID(tc.original)
+			bind(t, uid, 16435, 16434)
+			checkID(tc.current)
+			bind(t, uid, 16434, 16435)
+			checkID(tc.original)
+			after, err := db.GetItemByGUID(ctx, created.GUID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if before.NumericID != tc.original || after.NumericID != tc.original || before.FieldsJSON != created.FieldsJSON || after.FieldsJSON != created.FieldsJSON {
+				t.Fatal("projecting the item changed its stored identity")
+			}
+		})
+	}
+}
+
 func TestGrantOfcmItemUsesOwnerContext(t *testing.T) {
 	db := openItemTestDB(t)
 	ctx := context.Background()

@@ -86,6 +86,8 @@ OFCM 不修改 RF4 的既有 Hermes 命令表，而是新增独立的 HTTPS/SSE 
 `systemId` 稳定分配 ID，将分配写入 `item-bindings.json` 后，再提交上面的实际绑定。
 这避免两个地图 Mod 同时从 `16434` 开始而互相覆盖。
 
+换设备后，请按新客户端的实际分配重新提交绑定。已购物品的[显示编号](SERVER_OVERLAY.md#背包物品编号)会跟随本次绑定，实例属性仍按创建时的定义解析。
+
 ## RPC
 
 ```json
