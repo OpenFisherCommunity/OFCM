@@ -10,6 +10,8 @@ internal sealed partial class BepInExContentRuntime
 {
     private Task<ModRpcResult>? _placeRequest;
 
+    internal string? ActiveMapId() => CurrentMap(SceneManager.GetActiveScene())?.Id;
+
     private string ShowPlaces(IReadOnlyList<string> args)
     {
         var map = CurrentMap(SceneManager.GetActiveScene());
@@ -31,14 +33,14 @@ internal sealed partial class BepInExContentRuntime
 
     private string Visit(MapContentDefinition map, MapPlace place, int page = 0)
     {
-        if (CurrentMap(SceneManager.GetActiveScene())?.Id != map.Id) return "The active map changed.";
+        if (ActiveMapId() != map.Id) return "The active map changed.";
         if (place.Spot.HasValue) return RequestMap(map, place.Spot);
         return RequestPlace(map.Id, place.Id, page);
     }
 
     internal string RequestPlace(string mapId, string poiId, int page)
     {
-        if (CurrentMap(SceneManager.GetActiveScene())?.Id != mapId) return "The active map changed.";
+        if (ActiveMapId() != mapId) return "The active map changed.";
         if (_placeRequest != null || _arrival != null || _pendingMap != null) return "Map request in progress.";
         _placeRequest = page == 0 ? _host.Maps.InteractAsync(mapId, poiId) :
             _host.RpcTransport.CallAsync("", "ofcm.map.poi.interact",
