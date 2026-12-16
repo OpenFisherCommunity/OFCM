@@ -1,6 +1,7 @@
 package gameserver
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -30,6 +31,38 @@ type OfcmShopPurchaseResult struct {
 	ChargedGold   int64  `json:"chargedGold"`
 	ItemGUID      string `json:"itemGuid"`
 	Merged        bool   `json:"merged"`
+}
+
+// Match the purchase key shown by the client before trying legacy item aliases.
+// A later row can disambiguate earlier alias matches, even on a different page.
+func resolveOfcmShopRow(items []OfcmShopPurchaseItem, key string) (*OfcmShopPurchaseItem, error) {
+	var row, alias *OfcmShopPurchaseItem
+	var ambiguous bool
+	for i := range items {
+		item := &items[i]
+		itemID := strings.TrimSpace(item.ItemID)
+		systemID := strings.TrimSpace(item.SystemID)
+		rowID := cmp.Or(strings.TrimSpace(item.ID), itemID, systemID)
+		if strings.EqualFold(rowID, key) {
+			if row != nil {
+				return nil, fmt.Errorf("shop_item_ambiguous")
+			}
+			row = item
+		} else if strings.EqualFold(itemID, key) || strings.EqualFold(systemID, key) {
+			ambiguous = alias != nil
+			alias = item
+		}
+	}
+	if row != nil {
+		return row, nil
+	}
+	if ambiguous {
+		return nil, fmt.Errorf("shop_item_ambiguous")
+	}
+	if alias == nil {
+		return nil, fmt.Errorf("shop_item_not_found")
+	}
+	return alias, nil
 }
 
 // PurchaseOfcmShopItem performs a server-authoritative OFCM shop purchase.
@@ -64,21 +97,9 @@ func (s *Server) PurchaseOfcmShopItem(ctx context.Context, userID int64, request
 	if err := json.Unmarshal([]byte(dataJSON), &document); err != nil {
 		return result, fmt.Errorf("shop_data_invalid")
 	}
-	var item *OfcmShopPurchaseItem
-	for index := range document.Items {
-		candidate := &document.Items[index]
-		for _, value := range []string{candidate.ID, candidate.ItemID, candidate.SystemID} {
-			if strings.EqualFold(strings.TrimSpace(value), requestedItemID) {
-				item = candidate
-				break
-			}
-		}
-		if item != nil {
-			break
-		}
-	}
-	if item == nil {
-		return result, fmt.Errorf("shop_item_not_found")
+	item, err := resolveOfcmShopRow(document.Items, requestedItemID)
+	if err != nil {
+		return result, err
 	}
 	itemID := strings.TrimSpace(item.ItemID)
 	if itemID == "" {
