@@ -543,7 +543,7 @@ OFCM 握手并包含在玩家内容绑定中。
   客户端提示重新连接以同步位置。
 - `Local` 表示没有旅行声明，命令只在本地请求加载场景，不会写入服务端位置。
 - `thumbnailAssetId` 可引用 Sprite、Texture2D 或带有
-  `PaperMapAsset.texturePapermap` 的预制体。只读取当前页的图片。
+  `PaperMapAsset.texturePapermap` 的预制体。校验时会拒绝本包或依赖包中明确按 `AudioClip` 加载的缩略图。只读取当前页的图片。
   图片无法显示时仍可用文字按钮选择地图。
 
 服务端 Mod 可以声明 `player.teleport` 能力（写入 `server.capabilities`）：

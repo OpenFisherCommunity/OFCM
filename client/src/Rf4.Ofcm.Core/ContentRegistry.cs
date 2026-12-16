@@ -327,7 +327,13 @@ internal sealed class ContentRegistry : IContentCatalog
             {
                 var map = entry.Definition;
                 if (!string.IsNullOrWhiteSpace(map.ThumbnailAssetId))
-                    Require(map.Id, "thumbnailAssetId", map.ThumbnailAssetId);
+                {
+                    var thumbnail = MapAsset("thumbnailAssetId", map.ThumbnailAssetId);
+                    // Sprites, textures and paper map prefabs are all supported by the menu.
+                    if (thumbnail != null && AssetLoadPlan.For(thumbnail.Kind, thumbnail.AssetPath) == AssetLoadType.AudioClip)
+                        throw new InvalidDataException($"Map '{map.Id}' thumbnailAssetId '{map.ThumbnailAssetId}' " +
+                            $"loads as AudioClip at '{thumbnail.AssetPath}'.");
+                }
                 foreach (var id in map.Dependencies)
                     Require(map.Id, "dependencies", id);
                 var views = MapViews.ForMap(map);
@@ -335,12 +341,16 @@ internal sealed class ContentRegistry : IContentCatalog
                 CheckTexture("minimapAssetId", views.MinimapAssetId);
                 CheckTexture("maskAssetId", views.MaskAssetId);
 
+                AssetContentDefinition? MapAsset(string field, string id)
+                {
+                    Require(map.Id, field, id);
+                    return _assets.TryGetValue(id, out var local) ? local.Definition : providers?.GetValueOrDefault(id);
+                }
+
                 void CheckTexture(string field, string? id)
                 {
                     if (id == null) return;
-                    Require(map.Id, $"mapViews.{field}", id);
-                    var asset = _assets.TryGetValue(id, out var local)
-                        ? local.Definition : providers?.GetValueOrDefault(id);
+                    var asset = MapAsset($"mapViews.{field}", id);
                     // Untyped legacy textures and assets provided at runtime remain valid.
                     if (asset == null) return;
                     if (AssetLoadPlan.For(asset.Kind, asset.AssetPath) is not (AssetLoadType.Untyped or AssetLoadType.Texture2D))
