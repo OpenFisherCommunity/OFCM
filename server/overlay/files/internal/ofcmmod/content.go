@@ -224,37 +224,50 @@ func normalizeFishAndMapFields(manifest *Manifest, kind string, raw json.RawMess
 				key, err = resolveSystemID(owner, row)
 				roster[i] = key
 			case map[string]any:
-				rawID, _ := row["fishKey"].(string)
+				rawID, valid := row["fishKey"].(string)
+				if !valid && row["fishKey"] != nil {
+					return fmt.Errorf("fishRoster[%d]: fishKey must be a string", i)
+				}
 				if rawSource, exists := row["providerModId"]; exists {
 					imported = true
 					source, _ = rawSource.(string)
 					source = strings.TrimSpace(source)
 					if source == "" || source == owner || !contains(manifest.Dependencies, source) {
-						return fmt.Errorf("fishRoster requires a direct dependency on %q", source)
+						return fmt.Errorf("fishRoster[%d] requires a direct dependency on %q", i, source)
 					}
 					if strings.TrimSpace(rawID) == "" {
-						return fmt.Errorf("fishRoster %s requires fishKey", source)
+						return fmt.Errorf("fishRoster[%d] %s requires fishKey", i, source)
 					}
 					if rawWeight, ok := row["weight"]; ok {
 						if w, ok := rawWeight.(float64); !ok || w <= 0 {
-							return fmt.Errorf("fishRoster %s requires a positive weight", source)
+							return fmt.Errorf("fishRoster[%d] %s requires a positive weight", i, source)
 						}
 					}
 					row["providerModId"] = source
 				}
-				if rawID == "" {
-					continue
+				// Local rosters also accept the legacy fields used by the store.
+				// Imports above still require an explicit fishKey.
+				if !imported && strings.TrimSpace(rawID) == "" {
+					for _, field := range []string{"fish_key", "systemId", "id"} {
+						if alias, ok := row[field].(string); ok && strings.TrimSpace(alias) != "" {
+							rawID = alias
+							break
+						}
+					}
 				}
 				key, err = resolveSystemID(source, rawID)
 				row["fishKey"] = key
 			default:
-				continue
+				return fmt.Errorf("fishRoster[%d]: expected a fish key or object", i)
 			}
 			if err != nil {
-				return err
+				return fmt.Errorf("fishRoster[%d]: %w", i, err)
+			}
+			if key == "" {
+				return fmt.Errorf("fishRoster[%d]: expected a non-empty fishKey", i)
 			}
 			if prior, ok := seen[key]; ok && (prior || imported) {
-				return fmt.Errorf("fishRoster repeats imported fish %s", key)
+				return fmt.Errorf("fishRoster[%d] repeats imported fish %s", i, key)
 			}
 			seen[key] = imported
 		}
