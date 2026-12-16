@@ -165,7 +165,7 @@ $gear | Set-Content -Encoding utf8 gear.json
 
 可加 `--icon` 和 `--material` 并传入包内路径。工具检查模型为 GameObject、图标为 Sprite 或 Texture2D、材质为 Material。模型根组件要在游戏内确认。工具保留物品上已有的资源引用，模型依赖其他包时，另在模型声明中填写 `dependencies`。
 
-手写时，在 `kind: "gear"` 的 `properties` 中填写 `modelAssetId`，按需填写 `iconAssetId` 和 `materialAssetId`。三者分别指向本 Mod 的 ItemModel、ItemIcon 和 ItemMaterial，均须列入 `item.assetIds`，且不能同时声明原生覆盖。仅有旧式物品引用的装备沿用原行为。
+手写时，在 `kind: "gear"` 的 `properties` 中填写 `modelAssetId`，按需填写 `iconAssetId` 和 `materialAssetId`。三者分别指向本 Mod 的 ItemModel、ItemIcon 和 ItemMaterial，均须列入 `item.assetIds`，且不能同时声明原生覆盖。图标应加载为 Sprite 或 Texture2D，指定 `materialRenderer` 的材质应加载为 Material。预检会拒绝这两处触发 GameObject 加载的 `.prefab` 路径；其他路径仍需确认包内对象类型。仅有旧式物品引用的装备沿用原行为。
 
 在 `validate --json` 的 `gearModels` 中核对物品 ID、展开后的 `systemId`、请求包、组件与资源 ID。运行时以包名和 `systemId` 匹配模型请求，缺少指定组件时记录警告并回退。图标、材质也可由托管 Mod 使用 `IAssetService.LoadAsset` 按 ID 获取。
 

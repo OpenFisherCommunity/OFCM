@@ -160,6 +160,11 @@ public static class GearModelRoutes
                     throw new InvalidDataException($"Gear '{gear.Id}' {field} '{id}' must be an independent {kind} owned by '{entry.OwnerModId}'.");
                 if (kind == AssetContentKind.ItemModel && !asset.AssetPath.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException($"Gear '{gear.Id}' model '{id}' needs a .prefab path for {target.Component}.");
+                if ((kind == AssetContentKind.ItemIcon ||
+                     (kind == AssetContentKind.ItemMaterial && gear.Properties.ContainsKey("materialRenderer"))) &&
+                    AssetLoadPlan.For(kind, asset.AssetPath) == AssetLoadType.GameObject)
+                    throw new InvalidDataException($"Gear '{gear.Id}' {field} '{id}' loads as GameObject at '{asset.AssetPath}'; " +
+                        (kind == AssetContentKind.ItemIcon ? "expected Sprite or Texture2D." : "expected Material."));
             }
 
             Require("modelAssetId", gear.ModelAssetId, AssetContentKind.ItemModel);
