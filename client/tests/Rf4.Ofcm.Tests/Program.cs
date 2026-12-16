@@ -21,6 +21,7 @@ var tests = new (string Name, Action Run)[]
     ("superseded and stale item bindings cannot win", StaleBindings),
     ("required client files gate dependencies", RequiredClientFiles),
     ("dependency order", DependencyOrder),
+    ("loadAfter orders available mods without requiring them", OptionalLoadOrder),
     ("missing dependency is isolated", MissingDependencyIsIsolated),
     ("cycle is rejected", CycleIsRejected),
     ("data-only mod loads", DataOnlyModLoads),
@@ -227,6 +228,29 @@ static void DependencyOrder()
     var result = new DependencyResolver().Resolve(manifests, "4.0.25034", OfcmApi.ParsedVersion);
     AssertEqual(0, result.Issues.Count);
     AssertSequence(new[] { "example.a", "example.b", "example.c" }, result.Ordered.Select(m => m.Id));
+}
+
+static void OptionalLoadOrder()
+{
+    var map = Manifest("example.map", loadAfter: new[] { "example.weather" });
+    var weather = Manifest("example.weather");
+    var addon = Manifest("example.addon", dependencies: new[] { map.Id });
+    DependencyResolution Resolve(params ModManifest[] manifests) =>
+        new DependencyResolver().Resolve(manifests, GameBaseline.Version, OfcmApi.ParsedVersion);
+
+    foreach (var result in new[] { Resolve(addon, map), Resolve(addon, map, weather.WithEnabled(false)) })
+    {
+        AssertEqual(0, result.Issues.Count);
+        AssertSequence(new[] { map.Id, addon.Id }, result.Ordered.Select(m => m.Id));
+    }
+    var broken = Resolve(addon, map, Manifest(weather.Id, new[] { "example.missing" }));
+    AssertEqual(weather.Id, broken.Issues.Single().ModId);
+    AssertSequence(new[] { map.Id, addon.Id }, broken.Ordered.Select(m => m.Id));
+
+    AssertSequence(new[] { weather.Id, map.Id, addon.Id }, Resolve(addon, map, weather).Ordered.Select(m => m.Id));
+    var cycle = Resolve(map, Manifest(weather.Id, loadAfter: new[] { map.Id }));
+    AssertEqual(0, cycle.Ordered.Count);
+    AssertEqual(2, cycle.Issues.Count(i => i.Message.Contains("cycle", StringComparison.OrdinalIgnoreCase)));
 }
 
 static void MissingDependencyIsIsolated()

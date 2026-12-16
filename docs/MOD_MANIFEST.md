@@ -14,7 +14,7 @@
 | `scope` | 是 | `player` 或 `global` |
 | `enabled` | 否 | 默认 `true` |
 | `dependencies` | 否 | 必须存在的 Mod ID |
-| `loadAfter` | 否 | 仅影响排序，不要求依赖存在 |
+| `loadAfter` | 否 | 仅在目标可加载时排在其后。目标缺失、禁用或校验失败时，声明方仍可加载。可加载的 Mod 之间不能形成排序环。 |
 | `client` | 否 | 客户端部分 |
 | `server` | 否 | 服务端部分 |
 | `shared` | 否 | 双端共享契约 |

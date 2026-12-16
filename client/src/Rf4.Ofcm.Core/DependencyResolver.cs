@@ -85,7 +85,7 @@ public sealed class DependencyResolver
 
         foreach (var manifest in byId.Values.Where(manifest => manifest.Enabled && !errors.ContainsKey(manifest.Id)))
         {
-            foreach (var requirement in manifest.AllOrderingRequirements)
+            foreach (var requirement in manifest.Dependencies)
             {
                 if (!byId.TryGetValue(requirement, out var dependency))
                 {
@@ -154,7 +154,7 @@ public sealed class DependencyResolver
                          .Where(manifest => manifest.Enabled && !errors.ContainsKey(manifest.Id))
                          .OrderBy(manifest => manifest.Id, StringComparer.Ordinal))
             {
-                foreach (var requirement in manifest.AllOrderingRequirements)
+                foreach (var requirement in manifest.Dependencies)
                 {
                     if (errors.TryGetValue(requirement, out var reason))
                     {
