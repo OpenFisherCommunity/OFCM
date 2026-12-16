@@ -106,3 +106,24 @@ func TestTravelExactFieldNames(t *testing.T) {
 		t.Error("explicit null treated as defaultSpot 0")
 	}
 }
+
+func TestTravelSpawnTargetIdentity(t *testing.T) {
+	props := map[string]string{"mapKey": "lake", "sceneName": "scene"}
+	for _, tc := range []struct {
+		points, ref string
+		valid       bool
+	}{
+		{`{"id":" dock ","kind":"\tspawn ","position":[0,0,0],"displayName":"Camp"}`, "DoCK", true},
+		{`{"ID":"dock","kind":"spawn"}`, "dock", false},
+		{`{"id":"dock","Kind":"spawn"}`, "dock", false},
+		{`{"id":" dock ","kind":"spawn"}`, " dock ", false},
+		{`{"id":"dock","kind":"spawn"},{"id":" DOCK ","kind":"npc"}`, "dock", false},
+		{`{"id":"dock","kind":"spawn"},{"id":"trail","kind":"custom","position":[1,2]}`, "dock", true},
+	} {
+		raw := json.RawMessage(`{"travel":{"templateLevelKey":"base"},"pointsOfInterest":[` + tc.points + `],"spotSpawns":[{"spot":0,"poiId":"` + tc.ref + `"}]}`)
+		_, err := ParseMapTravel(props, raw)
+		if (err == nil) != tc.valid {
+			t.Errorf("%s -> %q: want valid=%t, got %v", tc.points, tc.ref, tc.valid, err)
+		}
+	}
+}

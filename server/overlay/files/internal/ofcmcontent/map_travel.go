@@ -75,12 +75,24 @@ func ParseMapTravel(props map[string]string, data json.RawMessage) (*MapTravel, 
 	}
 	if bindings, ok := fields["spotSpawns"]; ok {
 		var rows []map[string]json.RawMessage
-		var points []struct {
-			ID   string `json:"id"`
-			Kind string `json:"kind"`
-		}
+		var points []map[string]json.RawMessage
 		if json.Unmarshal(bindings, &rows) != nil || rows == nil || len(rows) > 0 && json.Unmarshal(fields["pointsOfInterest"], &points) != nil {
 			return nil, fmt.Errorf("invalid spotSpawns or missing pointsOfInterest")
+		}
+		// The client reads exact POI keys and trims the point's values, not
+		// the binding's poiId. A namesake of any kind makes a target ambiguous.
+		type target struct {
+			id    string
+			spawn bool
+		}
+		targets := make([]target, 0, len(points))
+		for _, point := range points {
+			var id, kind string
+			if json.Unmarshal(point["id"], &id) != nil || strings.TrimSpace(id) == "" {
+				continue
+			}
+			spawn := json.Unmarshal(point["kind"], &kind) == nil && strings.TrimSpace(kind) == "spawn"
+			targets = append(targets, target{strings.TrimSpace(id), spawn})
 		}
 		seen := map[uint32]bool{}
 		for i, row := range rows {
@@ -90,14 +102,22 @@ func ParseMapTravel(props map[string]string, data json.RawMessage) (*MapTravel, 
 				json.Unmarshal(row["poiId"], &id) != nil || strings.TrimSpace(id) == "" {
 				return nil, fmt.Errorf("invalid spotSpawns[%d]: expected uint32 spot and poiId", i)
 			}
-			matches := 0
-			for _, poi := range points {
-				if strings.EqualFold(poi.ID, id) && poi.Kind == "spawn" {
-					matches++
+			match := false
+			for _, p := range targets {
+				if !strings.EqualFold(p.id, id) {
+					continue
 				}
+				if match || !p.spawn {
+					match = false
+					break
+				}
+				match = true
 			}
-			if seen[*spot] || matches != 1 {
-				return nil, fmt.Errorf("invalid or duplicate spotSpawns entry for %q", id)
+			if !match {
+				return nil, fmt.Errorf("spotSpawns[%d]: %q must reference one spawn POI", i, id)
+			}
+			if seen[*spot] {
+				return nil, fmt.Errorf("spotSpawns[%d]: duplicate spot %d", i, *spot)
 			}
 			seen[*spot] = true
 		}
