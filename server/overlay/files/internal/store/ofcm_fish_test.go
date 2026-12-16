@@ -24,6 +24,38 @@ func TestMapLocationKey(t *testing.T) {
 	}
 }
 
+func TestHandshakeFishMapAliasesAreOwnerScoped(t *testing.T) {
+	db := openIntegrityTestDB(t)
+	ctx := context.Background()
+	if err := ofcmschema.Apply(ctx, db.SQL); err != nil {
+		t.Fatal(err)
+	}
+	const hash = "shared-handshake"
+	activateTestOfcmBindingWithMods(t, db.SQL, 7, hash, []string{"a", "b"})
+	defs := []OfcmContentDefinition{
+		{ModID: "a", ContentID: "a.lake", Kind: "map", PropertiesJSON: `{"map_key":"Shore","server_location_key":"Zone","scene_name":"Scene"}`, DataJSON: `{}`},
+		{ModID: "a", ContentID: "a.fish", Kind: "fish", PropertiesJSON: `{}`, DataJSON: `{"fishKey":"local","mapKeys":["shore","a.lake","Scene","zone"]}`},
+		{ModID: "b", ContentID: "b.fish", Kind: "fish", PropertiesJSON: `{}`, DataJSON: `{"fishKey":"foreign","mapKeys":["shore"]}`},
+	}
+	if err := db.SaveOfcmContentDefinitions(ctx, hash, defs); err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]string{"Zone": "local", "shore": "foreign"} {
+		rows, err := db.OfcmFishRoster(ctx, 7, key)
+		if err != nil || len(rows) != 1 || rows[0].FishKey != want {
+			t.Fatalf("%s: got %+v, want %q, err=%v", key, rows, want, err)
+		}
+	}
+	for _, key := range []string{"a.lake", "Scene", "zone"} {
+		if db.OfcmMapRosterExists(ctx, 7, key) {
+			t.Errorf("unexpected separate location %q", key)
+		}
+	}
+	if db.OfcmMapRosterExists(ctx, 8, "Zone") {
+		t.Error("unbound player can see map roster")
+	}
+}
+
 func TestOfcmFishRosterAndDefinitionsArePlayerScoped(t *testing.T) {
 	db, err := Open(filepath.Join(t.TempDir(), "ofcm-fish.db"))
 	if err != nil {

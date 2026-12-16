@@ -105,6 +105,10 @@ go test -count=1 ./...
 
 `data.travel` 的 `templateLevelKey`、`defaultSpot` 以及 `data.spotSpawns` 每行的 `spot`、`poiId` 区分大小写。省略 `defaultSpot` 时取 0；显式填写时必须是无符号 32 位整数。SDK 和服务端在安装前按[客户端落点约定](CONTENT_API.md#绑定独立地图的出生点)检查这些字段。
 
+## 地图鱼种名册
+
+安装和握手建立鱼种索引时，按所属 Mod 将 `mapKeys` 中的本地地图别名归到旅行地点键。未匹配的值原样保留。地图显式声明的 `fishRoster` 权重优先，声明顺序不影响结果。已有包重新安装或重新建立握手索引后生效。
+
 ## 独立地图水域边界
 
 抛竿时按玩家当前可用的地图查找 `waterRects` 或旧版 `waterBounds`。查询可使用内容 ID、服务端地点键、地图键或场景名。`properties` 和 `data` 里的 `server_location_key`、`map_key`、`scene_name` 与对应的驼峰写法都能匹配。按地点键分组的矩形使用地图的正式地点键读取，例如通过场景名进入 `harbor` 后仍读取 `waterRects.harbor`。未配置矩形时沿用原版水域判定。
