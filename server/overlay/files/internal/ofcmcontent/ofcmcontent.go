@@ -444,7 +444,7 @@ func NormalizeItems(values []ItemDefinition) ([]ItemDefinition, error) {
 	return normalizeItems(values)
 }
 
-func normalizeContent(values []ContentDefinition, checkServices bool) ([]ContentDefinition, error) {
+func normalizeContent(values []ContentDefinition, completePackage bool) ([]ContentDefinition, error) {
 	if len(values) > 4096 {
 		return nil, fmt.Errorf("too_many_content_definitions")
 	}
@@ -488,10 +488,10 @@ func normalizeContent(values []ContentDefinition, checkServices bool) ([]Content
 			if err != nil {
 				return nil, fmt.Errorf("map %s: %w", id, err)
 			}
-			if checkServices {
+			if completePackage {
 				travel[id] = dest != nil
 			}
-			if err := claimMapAliases(mapAliases, id, properties, data); err != nil {
+			if err := validateMapDefinition(mapAliases, id, properties, data, completePackage); err != nil {
 				return nil, err
 			}
 		}
@@ -524,15 +524,17 @@ func normalizeContent(values []ContentDefinition, checkServices bool) ([]Content
 }
 
 // Keep one map per alias in the active content set, including legacy data fields.
-func claimMapAliases(owners map[string]string, id string, properties map[string]string, raw json.RawMessage) error {
+func validateMapDefinition(owners map[string]string, id string, properties map[string]string, raw json.RawMessage, completePackage bool) error {
 	var data map[string]any
 	if err := json.Unmarshal(raw, &data); err != nil {
 		return err
 	}
 	aliases := []string{id}
+	// Grouped water uses the same key precedence as store.MapLocationKey.
+	var location string
 	for _, field := range []struct{ name, legacy string }{
-		{"mapKey", "map_key"}, {"sceneName", "scene_name"},
-		{"serverLocationKey", "server_location_key"}, {"sceneAssetPath", "scene_asset_path"},
+		{"serverLocationKey", "server_location_key"}, {"mapKey", "map_key"},
+		{"sceneName", "scene_name"}, {"sceneAssetPath", "scene_asset_path"},
 	} {
 		var chosen string
 		for _, key := range []string{field.name, field.legacy} {
@@ -556,6 +558,14 @@ func claimMapAliases(owners map[string]string, id string, properties map[string]
 		}
 		if chosen != "" {
 			aliases = append(aliases, chosen)
+			if location == "" && field.name != "sceneAssetPath" {
+				location = chosen
+			}
+		}
+	}
+	if completePackage {
+		if err := validateMapWater(data, location); err != nil {
+			return fmt.Errorf("map %s: %w", id, err)
 		}
 	}
 	for _, alias := range aliases {

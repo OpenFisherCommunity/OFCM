@@ -3,23 +3,16 @@ package ofcmstore
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"strings"
 
 	"rf4server/internal/gameserver/assets"
 	"rf4server/internal/ofcmcontent"
-	"rf4server/internal/store"
 )
 
 func validateMapTravel(d ofcmcontent.ContentDefinition) (*ofcmcontent.MapTravel, error) {
 	dest, err := ofcmcontent.ParseMapTravel(d.Properties, d.Data)
 	if err != nil {
-		return nil, fmt.Errorf("map %s: %w", d.ID, err)
-	}
-	props, _ := json.Marshal(d.Properties)
-	m := store.OfcmContentMatch{PropertiesJSON: string(props), DataJSON: string(d.Data)}
-	if err := store.ValidateOfcmWater(string(d.Data), m.MapLocationKey()); err != nil {
 		return nil, fmt.Errorf("map %s: %w", d.ID, err)
 	}
 	if dest == nil {
