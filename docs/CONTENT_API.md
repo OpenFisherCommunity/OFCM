@@ -526,6 +526,10 @@ OFCM 握手并包含在玩家内容绑定中。
   未登记的地图仅回推场景请求，返回 `{"queued":true}`。对客户端声明了
   `data.travel` 的地图，这种回显会让 `TeleportAsync` 返回 `Ok=false`。
 
+客户端正在等待地图面板或聊天命令发起的旅行时，只处理目标地图的切图事件。
+显式指定的钓点（含 `0`）也必须匹配；未指定时接受服务端选定的钓点。
+没有待确认请求时，服务端仍可主动发起切图。
+
 在聊天框输入 `!map` 或 `!ofcm maps` 打开 OFCM 地图面板，每页 6 张。
 关闭 `EnableDefaultOverlay` 或面板不可用时，命令改为输出文字列表。
 也可直接输入 `!map <地图 ID 或地图键> [spot]`。指定编号必须已在目标图的 `spotSpawns` 中绑定，编号 0 有效。SDK 使用 `Maps.TeleportToSpotAsync(mapId, spot)`。服务端返回的编号必须与请求一致。

@@ -8,6 +8,10 @@ internal enum ArrivalStep { Wait, Load, Place, Complete, Cancelled, TimedOut }
 // One main-thread arrival per player. Native travel and SSE can arrive in either order.
 internal sealed class MapArrival
 {
+    internal static bool MatchesRequest(MapContentDefinition? pending, uint? requestedSpot,
+        MapContentDefinition target, uint? confirmedSpot) =>
+        pending is null || (pending.Id == target.Id && (!requestedSpot.HasValue || requestedSpot == confirmedSpot));
+
     private readonly long _start;
     private bool _loading;
     private int? _activeHandle;
