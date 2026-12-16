@@ -12,6 +12,7 @@ var tests = new (string Name, Action Run)[]
     ("boat hulls, engines and skin textures are scoped and validated", BoatBindings),
     ("gear models follow scoped item identities", StandaloneGear),
     ("gear model claims and invalid bindings are isolated", GearModelConflicts),
+    ("gear icons and bound materials reject GameObject requests", GearVisualLoadTypes),
     ("gear visual bindings validate part types, branded requests and sockets", GearVisualBindings),
     ("map fish providers require explicit exports and direct dependencies", MapFishProviders),
     ("independent fish packs resolve scoped family and model requests", StandaloneFish),
@@ -1441,7 +1442,7 @@ static void WriteGearPack(string root, string owner, string kind = "rod", string
     object Asset(string role, string type) => new
     {
         id = $"{owner}.{role}", kind = "asset", assetKind = type, bundleFile = "models.bundle",
-        assetPath = $"assets/{role}.prefab",
+        assetPath = role switch { "icon" => "assets/icon.png", "material" => "assets/item.mat", _ => "assets/model.prefab" },
         properties = new { sha256 = Sha256Hex(Path.Combine(folder, "models.bundle")), unityVersion = "2022.3.62f3" }
     };
     var content = new object[]
@@ -1550,6 +1551,35 @@ static void BoatBindings()
         host.Load();
         AssertSequence(new[] { "example.beta", "example.beta" },
             GearModelRoutes.Build(host.Content).Select(r => r.ModId));
+    });
+}
+
+static void GearVisualLoadTypes()
+{
+    WithTempRoot(root =>
+    {
+        WriteGearPack(root, "example.good");
+        // A material reference without a renderer is metadata only.
+        var good = Path.Combine(root, "example.good", "gear.json");
+        File.WriteAllText(good, File.ReadAllText(good).Replace("assets/item.mat", "assets/unused.prefab"));
+        foreach (var role in new[] { "icon", "material" })
+        {
+            var owner = "example." + role;
+            WriteGearPack(root, owner);
+            var path = Path.Combine(root, owner, "gear.json");
+            var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!;
+            var rows = json["content"]!.AsArray();
+            var asset = rows.Single(row => row!["id"]!.GetValue<string>() == owner + "." + role)!;
+            asset["assetPath"] = "assets/wrong.PREFAB";
+            if (role == "material") rows[0]!["properties"]!["materialRenderer"] = ".";
+            File.WriteAllText(path, json.ToJsonString());
+        }
+        var plan = ContentPreflight.Inspect(new DependencyResolver().Resolve(
+            ModDiscovery.Discover(root).Manifests, GameBaseline.Version, OfcmApi.ParsedVersion));
+        AssertSequence(new[] { "example.good" }, plan.Ordered.Select(m => m.Id));
+        foreach (var role in new[] { "icon", "material" })
+            AssertTrue(plan.Issues.Any(i => i.ModId == "example." + role &&
+                i.Message.Contains(role + "AssetId") && i.Message.Contains("assets/wrong.PREFAB")));
     });
 }
 
