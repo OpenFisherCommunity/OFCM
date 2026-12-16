@@ -257,7 +257,7 @@ index 3e5f2aa..dac2626 100644
 +	}
 +}
 diff --git a/internal/gameserver/economy_tx.go b/internal/gameserver/economy_tx.go
-index 4c3cc0f..127a7fc 100644
+index 4c3cc0f..f6ccaa3 100644
 --- a/internal/gameserver/economy_tx.go
 +++ b/internal/gameserver/economy_tx.go
 @@ -159,12 +159,30 @@ func listItemsTx(ctx context.Context, tx *sql.Tx, uid int64, containers []string
@@ -356,7 +356,7 @@ index 4c3cc0f..127a7fc 100644
  		Durability: 1, Workmanship: 1, CreatedTS: float64(time.Now().Unix()),
  	}
  	if cls.Class == "cnolibojkao" {
-@@ -325,6 +366,7 @@ func grantPreparedItemTx(ctx context.Context, tx *sql.Tx, prepared *store.Item,
+@@ -325,15 +366,13 @@ func grantPreparedItemTx(ctx context.Context, tx *sql.Tx, prepared *store.Item,
  	if prepared == nil {
  		return nil, false, errors.New("空物品")
  	}
@@ -364,16 +364,16 @@ index 4c3cc0f..127a7fc 100644
  	def, err := itemDefByItemIDTx(ctx, tx, prepared.ItemID)
  	if err != nil {
  		return nil, false, err
-@@ -363,6 +405,9 @@ func grantPreparedItemTx(ctx context.Context, tx *sql.Tx, prepared *store.Item,
- 			}
- 			row.FieldsJSON = fj
- 			row.Qty = newQty
-+			if err := store.RecordOfcmItemOriginTx(ctx, tx, row.GUID, prepared.OfcmContentHash, prepared.ItemID); err != nil {
-+				return nil, false, err
-+			}
- 			return row, true, nil
- 		}
- 		if !errors.Is(err, sql.ErrNoRows) {
+ 	}
+ 	if merge && countableCategories[def.Category] {
+-		row, err := scanTxItem(tx.QueryRowContext(ctx, `SELECT `+txItemCols+`
+-			FROM item WHERE uid=? AND container=? AND item_id=?
+-			ORDER BY slot, created_ts, guid LIMIT 1`,
+-			prepared.UID, prepared.Container, prepared.ItemID))
++		row, err := findMergeStackTx(ctx, tx, prepared)
+ 		if err == nil {
+ 			fields, err := FieldsFromJSON(row.FieldsJSON)
+ 			if err != nil {
 diff --git a/internal/gameserver/fishing_roll_cache.go b/internal/gameserver/fishing_roll_cache.go
 index 8091b0f..48a9bbf 100644
 --- a/internal/gameserver/fishing_roll_cache.go
@@ -864,7 +864,7 @@ index eee3def..d11a31f 100644
  			}
  			changed := anim != st.LastAnim
 diff --git a/internal/gameserver/items.go b/internal/gameserver/items.go
-index c1fa45f..5b0ea98 100644
+index c1fa45f..53b89c2 100644
 --- a/internal/gameserver/items.go
 +++ b/internal/gameserver/items.go
 @@ -386,6 +386,9 @@ func fieldCSName(class string, idx int) string {
@@ -971,6 +971,26 @@ index c1fa45f..5b0ea98 100644
  	def, err := s.DB.GetItemDefByItemID(ctx, itemID)
  	if err != nil || def == nil {
  		return nil, false, fmt.Errorf("物品定义不存在: %s", itemID)
+@@ -1636,7 +1654,18 @@ func (s *Server) AddToStack(ctx context.Context, uid int64, itemID, container st
+ 	// dip 定义单位量是 100，乘了会把「再来 1 件」变成「再来 100 件」。
+ 	addQty := units
+ 	// 找同类同 ID 堆
+-	guids, _ := s.DB.ItemGUIDsByContainers(ctx, uid, []string{container})
++	var guids []string
++	if def.ContentHash != "" {
++		guid, err := ofcmStackGUID(ctx, s.DB.SQL, uid, container, itemID, def.ContentHash)
++		if err != nil {
++			return nil, false, err
++		}
++		if guid != "" {
++			guids = []string{guid}
++		}
++	} else {
++		guids, _ = s.DB.ItemGUIDsByContainers(ctx, uid, []string{container})
++	}
+ 	for _, g := range guids {
+ 		row, err := s.DB.GetItemByGUID(ctx, g)
+ 		if err != nil || row.ItemID != itemID {
 diff --git a/internal/gameserver/profilebuild.go b/internal/gameserver/profilebuild.go
 index 8ac4410..1367b37 100644
 --- a/internal/gameserver/profilebuild.go
