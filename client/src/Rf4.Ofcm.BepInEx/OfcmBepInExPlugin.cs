@@ -247,6 +247,8 @@ public sealed class OfcmBepInExPlugin : BasePlugin
                 _ofcmOverlayUi = AddComponent<OfcmOverlayUi>();
                 _ofcmOverlayUi.GearIcon = _assetService.LoadGearIcon;
                 _contentRuntime.MapMenu = _ofcmOverlayUi;
+                _ofcmOverlayUi.ShopIsCurrent = shop => MapPlaceReply.MayUseShop(shop,
+                    id => MapRoutes.Find(_host.Content.Maps, id), _contentRuntime.ActiveMapId);
                 _ofcmOverlayUi.ShopPageRequested = (map, poi, page) =>
                     _contentRuntime.ShowTravelMessage(_contentRuntime.RequestPlace(map, poi, page));
                 _ofcmUiService.AttachOverlay(_ofcmOverlayUi);
@@ -389,6 +391,7 @@ public sealed class OfcmBepInExPlugin : BasePlugin
         _ofcmUiAdapter = null;
         if (_ofcmOverlayUi is not null)
         {
+            _ofcmOverlayUi.ShopIsCurrent = null;
             _ofcmOverlayUi.GearIcon = null;
             UnityEngine.Object.Destroy(_ofcmOverlayUi);
             _ofcmOverlayUi = null;
@@ -1094,6 +1097,7 @@ public sealed class OfcmBepInExPlugin : BasePlugin
             {
                 _lastSceneKey = sceneKey;
                 _sceneStableSinceUtc = now;
+                _ofcmOverlayUi?.RetireDepartedShop();
                 host.Publish(new SceneChangedEvent(scene));
             }
         }
