@@ -45,7 +45,13 @@ public sealed class OfcmRpcClient : IModRpcTransport, IDisposable
             (string.IsNullOrWhiteSpace(_eventName) ||
              string.Equals(_eventName, eventName, StringComparison.Ordinal));
 
-        public void Invoke(ModRpcEvent value) => _handler(value);
+        public void Invoke(ModRpcEvent value)
+        {
+            if (Volatile.Read(ref _disposed) == 0)
+            {
+                _handler(value);
+            }
+        }
 
         public void Dispose()
         {
@@ -72,7 +78,6 @@ public sealed class OfcmRpcClient : IModRpcTransport, IDisposable
     private readonly List<EventSubscription> _subscriptions = new();
     private CancellationTokenSource? _streamCts;
     private Task? _streamTask;
-    private string _lastEventId = string.Empty;
     private bool _disposed;
 
     public OfcmRpcClient(
@@ -210,7 +215,8 @@ public sealed class OfcmRpcClient : IModRpcTransport, IDisposable
             if (_streamTask is null)
             {
                 _streamCts = new CancellationTokenSource();
-                _streamTask = Task.Run(() => RunEventStreamAsync(_streamCts.Token));
+                var cancellation = _streamCts.Token;
+                _streamTask = Task.Run(() => RunEventStreamAsync(cancellation), cancellation);
             }
         }
         return subscription;
@@ -233,9 +239,18 @@ public sealed class OfcmRpcClient : IModRpcTransport, IDisposable
 
     private async Task RunEventStreamAsync(CancellationToken cancellationToken)
     {
+        // The server replays history per player. A new stream must not inherit a
+        // cursor from another identity or an already cancelled subscription.
+        string? cursorOwner = null;
+        string? lastEventId = null;
         while (!cancellationToken.IsCancellationRequested)
         {
-            var token = _tokenProvider();
+            var token = _tokenProvider()?.Trim();
+            if (!string.Equals(cursorOwner, token, StringComparison.Ordinal))
+            {
+                cursorOwner = token;
+                lastEventId = null;
+            }
             if (string.IsNullOrWhiteSpace(token))
             {
                 await Task.Delay(1000, cancellationToken).ConfigureAwait(false);
@@ -245,11 +260,11 @@ public sealed class OfcmRpcClient : IModRpcTransport, IDisposable
             try
             {
                 using var request = new HttpRequestMessage(HttpMethod.Get, _eventsEndpoint);
-                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token.Trim());
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
                 request.Headers.UserAgent.ParseAdd($"OFCM/{OfcmApi.CurrentVersion}");
-                if (!string.IsNullOrWhiteSpace(_lastEventId))
+                if (!string.IsNullOrWhiteSpace(lastEventId))
                 {
-                    request.Headers.TryAddWithoutValidation("Last-Event-ID", _lastEventId);
+                    request.Headers.TryAddWithoutValidation("Last-Event-ID", lastEventId);
                 }
                 using var response = await _http.SendAsync(
                     request,
@@ -269,7 +284,7 @@ public sealed class OfcmRpcClient : IModRpcTransport, IDisposable
                 var data = new StringBuilder();
                 while (!cancellationToken.IsCancellationRequested)
                 {
-                    var line = await reader.ReadLineAsync().ConfigureAwait(false);
+                    var line = await reader.ReadLineAsync().WaitAsync(cancellationToken).ConfigureAwait(false);
                     if (line is null)
                     {
                         break;
@@ -288,9 +303,14 @@ public sealed class OfcmRpcClient : IModRpcTransport, IDisposable
                     }
                     else if (line.Length == 0)
                     {
+                        // Check frame boundaries (including heartbeats) even on a healthy connection.
+                        if (!string.Equals(token, _tokenProvider()?.Trim(), StringComparison.Ordinal))
+                        {
+                            break;
+                        }
                         if (eventName == "ofcm" && data.Length > 0)
                         {
-                            DispatchEvent(data.ToString(), streamEventId);
+                            lastEventId = DispatchEvent(data.ToString(), streamEventId, cancellationToken) ?? lastEventId;
                         }
                         eventName = null;
                         streamEventId = null;
@@ -318,7 +338,7 @@ public sealed class OfcmRpcClient : IModRpcTransport, IDisposable
         }
     }
 
-    private void DispatchEvent(string json, string? streamEventId)
+    private string? DispatchEvent(string json, string? streamEventId, CancellationToken cancellationToken)
     {
         try
         {
@@ -336,10 +356,12 @@ public sealed class OfcmRpcClient : IModRpcTransport, IDisposable
             EventSubscription[] subscriptions;
             lock (_gate)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 subscriptions = _subscriptions.ToArray();
             }
             foreach (var subscription in subscriptions)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 if (!subscription.Matches(modId, eventName))
                 {
                     continue;
@@ -353,14 +375,12 @@ public sealed class OfcmRpcClient : IModRpcTransport, IDisposable
                     _onError?.Invoke($"OFCM SSE handler failed for {eventName}: {exception.Message}");
                 }
             }
-            if (!string.IsNullOrWhiteSpace(eventId))
-            {
-                _lastEventId = eventId;
-            }
+            return string.IsNullOrWhiteSpace(eventId) ? null : eventId;
         }
         catch (JsonException exception)
         {
             _onError?.Invoke($"OFCM SSE event JSON invalid: {exception.Message}");
+            return null;
         }
     }
 
