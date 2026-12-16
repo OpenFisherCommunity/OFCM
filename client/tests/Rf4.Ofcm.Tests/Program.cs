@@ -66,6 +66,7 @@ var tests = new (string Name, Action Run)[]
     ("reflection player profile reader handles projected GUIDs", ReflectionPlayerProfileReaderHandlesProjectedGuids),
     ("reflection rig state reader reads state", ReflectionRigStateReaderReadsState),
     ("fishing detector emits ordered signals", FishingDetectorEmitsOrderedSignals),
+    ("Host isolates cached state and delayed replies between players", HostIsolatesPlayerState),
     ("host tracks session lifecycle", HostTracksSessionLifecycle),
     ("safety gate denies disabled startup", SafetyGateDeniesDisabledStartup),
     ("safety gate requires private server acknowledgement", SafetyGateRequiresAcknowledgement),
@@ -2485,6 +2486,70 @@ static void FishingDetectorEmitsOrderedSignals()
     AssertEqual(TimeSpan.FromSeconds(2), roundEnded.Duration);
 }
 
+static void HostIsolatesPlayerState()
+{
+    WithTempRoot(root =>
+    {
+        var mod = Path.Combine(root, "community.example");
+        Directory.CreateDirectory(mod);
+        File.WriteAllText(Path.Combine(mod, "mod.json"), """
+            {"id":"community.example","version":"1.0.0","apiVersion":"0.8.0"}
+            """);
+        using var transport = new FakeStateTransport();
+        using var host = new OfcmHost(new OfcmHostOptions(root) { RpcTransport = transport });
+        AssertTrue(!host.Load().HasIssues);
+        var state = host.StateServices.Single();
+        var changed = new List<long>();
+        state.Changed += snapshot => changed.Add(snapshot.Revision);
+
+        var first = new TestSession("first", "A");
+        host.StartSession(first);
+        const string name = "ofcm.state.snapshot";
+        transport.Emit(name, """{"revision":3,"state":{"player":"A"}}""");
+        host.StartSession(first);
+        AssertEqual(3L, state.Revision);
+        var oldHandler = transport.SnapshotHandler;
+        var reply = new TaskCompletionSource<ModRpcResult>();
+        transport.PendingStateCall = reply.Task;
+        var refresh = state.RefreshAsync();
+        var write = state.UpdateAsync("{}");
+        transport.PendingStateCall = null;
+
+        host.StartSession(new TestSession("second", "B"));
+        AssertTrue(state.Current is null);
+        AssertEqual(0L, state.Revision);
+        host.Tick();
+        AssertEqual(0, changed.Count);
+        AssertEqual(0L, state.RefreshAsync().GetAwaiter().GetResult()!.Revision);
+        AssertTrue(state.UpdateAsync("{}").GetAwaiter().GetResult().Ok);
+        AssertTrue(transport.LastStateSetPayload.Contains("\"expectedRevision\":0", StringComparison.Ordinal));
+
+        const string late = """{"revision":4,"state":{"player":"A"}}""";
+        oldHandler(new ModRpcEvent("old", "community.example", name, late, 1));
+        reply.SetResult(new ModRpcResult(true, late));
+        AssertTrue(refresh.GetAwaiter().GetResult() is null);
+        var result = write.GetAwaiter().GetResult();
+        AssertTrue(!result.Ok && result.Snapshot is null);
+        AssertEqual(1L, state.Revision);
+        transport.Emit(name, """{"revision":2,"state":{"player":"B"}}""");
+        host.Tick();
+        AssertTrue(changed.SequenceEqual(new long[] { 0, 1, 2 }));
+        host.EndSession();
+        AssertTrue(state.Current is null);
+        AssertTrue(state.RefreshAsync().GetAwaiter().GetResult() is null);
+        AssertTrue(!state.UpdateAsync("{}").GetAwaiter().GetResult().Ok);
+
+        // The client can reuse a player ID as its session ID after a map reload.
+        host.StartSession(first);
+        oldHandler(new ModRpcEvent("old", "community.example", name, late, 1));
+        AssertTrue(state.Current is null);
+        transport.Emit(name, """{"revision":1,"state":{}}""");
+        AssertEqual(1L, state.Revision);
+        host.Tick();
+        AssertTrue(changed.SequenceEqual(new long[] { 0, 1, 2, 1 }));
+    });
+}
+
 static void HostTracksSessionLifecycle()
 {
     WithTempRoot(root =>
@@ -4561,6 +4626,9 @@ internal sealed class FakeNativePanelInterop : IGameInteropApi
 internal sealed class FakeStateTransport : IModRpcTransport, IDisposable
 {
     private readonly List<(string EventName, Action<ModRpcEvent> Handler)> _subscriptions = new();
+    public Task<ModRpcResult>? PendingStateCall { get; set; }
+    public Action<ModRpcEvent> SnapshotHandler =>
+        _subscriptions.Single(item => item.EventName == "ofcm.state.snapshot").Handler;
     public ModRpcResult? TeleportResult { get; set; }
     public string LastTeleportPayload { get; private set; } = string.Empty;
     public string LastStateSetPayload { get; private set; } = string.Empty;
@@ -4571,6 +4639,10 @@ internal sealed class FakeStateTransport : IModRpcTransport, IDisposable
         string payloadJson,
         CancellationToken cancellationToken)
     {
+        if (PendingStateCall is not null && method is "ofcm.state.get" or "ofcm.state.set")
+        {
+            return PendingStateCall;
+        }
         if (method == "ofcm.map.teleport" && TeleportResult != null)
         {
             LastTeleportPayload = payloadJson;

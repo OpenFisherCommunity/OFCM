@@ -94,6 +94,8 @@ public sealed class OfcmHost : IDisposable
     public IAssetService Assets => _options.Assets;
     public IModRpcTransport RpcTransport => _options.RpcTransport;
     public ISessionContext? ActiveSession => _activeSession;
+    internal IEnumerable<ScopedModStateService> StateServices =>
+        _loaded.Select(mod => (ScopedModStateService)mod.Context.State);
 
     public string? GetContentDirectory(string contentId)
     {
@@ -257,6 +259,10 @@ public sealed class OfcmHost : IDisposable
         }
 
         _activeSession = session;
+        foreach (var state in StateServices)
+        {
+            state.StartSession();
+        }
         foreach (var loaded in _loaded)
         {
             try
@@ -298,6 +304,10 @@ public sealed class OfcmHost : IDisposable
         }
 
         _eventBus.Publish(new SessionEndedEvent(session));
+        foreach (var state in StateServices)
+        {
+            state.EndSession();
+        }
     }
 
     public void Shutdown()
