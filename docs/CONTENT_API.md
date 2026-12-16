@@ -307,6 +307,8 @@ OFCM 在真实游戏物品目录中按稳定顺序为所有已启用 Mod 分配�
 鱼种字符串，也可以是 `{"fishKey":"...","weight":...}`。服务端只对当前
 玩家绑定的内容包可见，不会写上游只读静态库。
 
+服务端按数组下标报告无效条目，例如 `fishRoster[1]` 指第二条。旧版的本地条目也可用 `fish_key`、`systemId` 或 `id`；局部名按地图所属 Mod 展开。跨包引用仍需提供 `providerModId` 和 `fishKey`。
+
 ```json
 {
   "fishRoster": [
