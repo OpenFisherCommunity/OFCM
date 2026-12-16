@@ -12,6 +12,11 @@ func TestLinkedShopUsesPurchaseRowShape(t *testing.T) {
 	for _, tc := range []struct{ data, want string }{
 		{`{"items":[]}`, ""},
 		{`{"items":[{"id":"first","itemId":"line","price":12,"label":{"extra":"text"}},{"systemId":"line","currency":"gold","gold":3}]}`, ""},
+		{`{"items":[{"id":"day","itemId":"line"},{"id":"night","itemId":"line"},{"id":"line"}]}`, ""},
+		{`{"items":[{"id":"same"},{},{},{},{"id":" SAME "}]}`, "items[4] repeats purchase key from data.items[0]"},
+		{`{"items":[{"id":"net"},{"id":" ","itemId":"NET","systemId":"bait"}]}`, "items[1] repeats purchase key from data.items[0]"},
+		{`{"items":[{"itemId":"Σ"},{"systemId":"ς"}]}`, "items[1] repeats purchase key from data.items[0]"},
+		{`{"items":[{"id":"i"},{"id":"ı"},{},{}]}`, ""},
 		{`{"Items":[]}`, "data.items"},
 		{`{"items":[],"Items":[{}]}`, "data.items"},
 		{`{"items":null}`, "data.items"},
