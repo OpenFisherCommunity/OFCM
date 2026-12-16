@@ -545,7 +545,7 @@ OFCM 握手并包含在玩家内容绑定中。
 
 `onMap: true` 和带 `shopId` 的商店会校验服务端保存的地图、所属 Mod 和场景。这里提供地图级服务，不检查玩家与物件的距离。商店需 `content.items` 和本 Mod 的服务端 shop 定义。打包和安装阶段会核对旅行配置、兴趣点 ID、货架归属和小写的 `data.items` 数组。每行是一个对象，`id`、`itemId`、`systemId`、`currency` 用字符串，`price`、`silver`、`gold` 用整数。这些购买字段名区分大小写。错误中的 `items[4]` 表示第 5 件商品。升级后已移除的地点与货架不再从旧握手中恢复。服务端从兴趣点读取货架 ID，每页返回四件商品。关闭默认 UI 时可在聊天框查看并用 `!ofcm buy <shopId> <商品行 ID> [数量]` 购买。购买沿用独立的服务端交易规则。没有 `shopId` 的旧兴趣点继续发送交互提示。
 
-商品的购买行 ID 取 `id`、`itemId`、`systemId` 中首个非空值。按钮和聊天命令使用完整编号。只有展示名称的行只显示文字。图标仍按 `itemId`、`systemId`、`id` 的顺序查找。
+商品的购买行 ID 取 `id`、`itemId`、`systemId` 中首个非空值。按钮和聊天命令使用完整编号，允许使用 `preview_` 前缀。只想展示而不提供购买按钮时，省略三个标识字段。图标仍按 `itemId`、`systemId`、`id` 的顺序查找。
 
 - `Server` 表示客户端声明了 `data.travel`。客户端先检查场景包，再请求传送。
   只有收到 `teleported:true` 且地图 ID、地点键和场景名都匹配的事件后，

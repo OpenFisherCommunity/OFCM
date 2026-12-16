@@ -180,8 +180,9 @@ public sealed partial class OfcmOverlayUi : MonoBehaviour
     public void ShowDemo()
     {
         ShowNotification("OFCM overlay preview is active", 8);
+        // Display-only demo rows have no purchase key. Real shops can use any ID prefix.
         ShowShop("""
-{"shopId":"preview_shop","displayName":"OFCM Preview Shop","data":{"items":[{"id":"preview_float","displayName":"Preview Float","price":12,"currency":"coin","description":"Local overlay rendering test."},{"id":"preview_rod","displayName":"Preview Rod","price":240,"currency":"coin","description":"No purchase is performed."}]}}
+{"shopId":"preview_shop","displayName":"OFCM Preview Shop","data":{"items":[{"displayName":"Preview Float","price":12,"currency":"coin","description":"Local overlay rendering test."},{"displayName":"Preview Rod","price":240,"currency":"coin","description":"No purchase is performed."}]}}
 """);
         ShowInteractionPrompt("""
 {"mapId":"preview_map","poiId":"preview_dock","kind":"shop","interaction":"ofcm.preview.shop","properties":{"displayName":"Preview Dock","prompt":"OFCM interaction overlay is working"}}
@@ -496,8 +497,7 @@ public sealed partial class OfcmOverlayUi : MonoBehaviour
             new Vector2(435, 16), new Vector2(110, 32),
             ForPage(() => ShopPageRequested?.Invoke(shop.MapId, shop.PoiId, shop.Page + 1))));
         var items = _shop.Items
-            .Where(item => !string.IsNullOrWhiteSpace(item.Id) &&
-                           !item.Id.StartsWith("preview_", StringComparison.OrdinalIgnoreCase))
+            .Where(item => !string.IsNullOrWhiteSpace(item.Id))
             .Take(4)
             .ToList();
         for (var index = 0; index < items.Count; index++)
