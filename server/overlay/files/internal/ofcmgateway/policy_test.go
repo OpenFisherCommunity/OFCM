@@ -1,11 +1,13 @@
 package ofcmgateway
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"rf4server/internal/config"
+	"rf4server/internal/ofcmcontent"
 )
 
 func TestPolicyBuildsModRequirements(t *testing.T) {
@@ -42,6 +44,59 @@ func TestPolicyBuildsModRequirements(t *testing.T) {
 	if len(policy.RequiredMods) != 1 || policy.RequiredMods[0].ID != "community.example.dual" ||
 		policy.RequiredMods[0].ContractHash == "" {
 		t.Fatalf("policy=%+v", policy)
+	}
+}
+
+func TestPolicyDeclarativeClientContent(t *testing.T) {
+	for _, tc := range []struct {
+		name, client     string
+		required, listed bool
+	}{
+		{"nested", `"client":{"enabled":true,"runtime":"declarative","contentFiles":["data.json"]},`, true, true},
+		{"optional", `"client":{"contentFiles":["data.json"]},`, false, true},
+		{"disabled", `"client":{"enabled":false,"contentFiles":["data.json"]},`, true, false},
+		{"empty", `"client":{"runtime":"none"},`, true, false},
+		{"server only", "", true, false},
+		{"legacy", `"contentFiles":["data.json"],`, true, true},
+		{"both", `"contentFiles":["data.json"],"client":{"contentFiles":["data.json"]},`, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			manifest := fmt.Sprintf(`{"id":"example.dual","version":"1.0",%s"server":{"required":%t,"contentFiles":["data.json"]}}`, tc.client, tc.required)
+			for name, body := range map[string]string{"mod.json": manifest, "data.json": `{"content":[]}`} {
+				if err := os.WriteFile(filepath.Join(root, name), []byte(body), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			p, err := ofcmPolicy(config.OFCM{ModsDirectory: root})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !tc.listed {
+				if len(p.RequiredMods) != 0 {
+					t.Fatalf("unexpected client requirement: %+v", p.RequiredMods)
+				}
+				return
+			}
+			if len(p.RequiredMods) != 1 || p.RequiredMods[0].Required != tc.required {
+				t.Fatalf("requirements: %+v", p.RequiredMods)
+			}
+			missing := ""
+			if tc.required {
+				missing = "missing_client_mod:example.dual"
+			}
+			if got := p.ValidateMods(nil); got != missing {
+				t.Fatalf("absent: %q, want %q", got, missing)
+			}
+			mods := []ofcmcontent.Mod{{ID: "example.dual", Version: "1.0", Sides: []string{"client"}}}
+			if got := p.ValidateMods(mods); got != "" {
+				t.Fatalf("matching client: %s", got)
+			}
+			mods[0].Version = "0.9"
+			if got := p.ValidateMods(mods); got != "mod_version_mismatch:example.dual" {
+				t.Fatalf("old client: %q", got)
+			}
+		})
 	}
 }
 

@@ -26,6 +26,17 @@ type ClientPart struct {
 	Hooks        []HookDescriptor `json:"hooks,omitempty"`
 }
 
+// Match the client loader: omitting client.enabled enables the client part.
+func (c *ClientPart) UnmarshalJSON(data []byte) error {
+	type plain ClientPart
+	v := plain{Enabled: true}
+	if err := json.Unmarshal(data, &v); err != nil {
+		return err
+	}
+	*c = ClientPart(v)
+	return nil
+}
+
 type HookDescriptor struct {
 	ID       string `json:"id"`
 	Module   string `json:"module"`
