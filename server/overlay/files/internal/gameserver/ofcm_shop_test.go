@@ -110,6 +110,101 @@ func TestPurchaseOfcmShopItemResolvesShelfRow(t *testing.T) {
 	}
 }
 
+func TestOfcmStackKeepsItsOriginalDefinition(t *testing.T) {
+	for _, path := range []string{"shop", "grant"} {
+		t.Run(path, func(t *testing.T) {
+			db := openItemTestDB(t)
+			ctx := context.Background()
+			const uid int64 = 1000001
+			const id = "example.bait"
+			if err := ofcmschema.Apply(ctx, db.SQL); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.EnsureProfile(ctx, uid); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.SQL.ExecContext(ctx, "UPDATE profile SET silver=100 WHERE uid=?", uid); err != nil {
+				t.Fatal(err)
+			}
+			srv := NewServer(config.Game{}, logging.Discard(), nil)
+			srv.SetDB(db)
+			activate := func(hash, attrs string, number int64) {
+				t.Helper()
+				if err := db.SaveOfcmContentPack(ctx, store.OfcmContentPack{
+					ContentHash: hash, APIVersion: "ofcm.v1", ClientID: "test",
+					ModsJSON: "[]", CapabilitiesJSON: "[]", ManifestJSON: "{}",
+				}, []store.OfcmItemDef{{ItemID: id, Category: catBait, AttrsJSON: attrs}}); err != nil {
+					t.Fatal(err)
+				}
+				seedVisibleOfcmShop(t, db, uid, hash, "example", "example.shop", `{"items":[{"id":"bait","itemId":"example.bait","silver":1}]}`)
+				if err := db.BindOfcmItemNumericIDs(ctx, uid, hash, []store.OfcmItemBinding{{SystemID: id, NumericID: number}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			receive := func() string {
+				t.Helper()
+				if path == "shop" {
+					result, err := srv.PurchaseOfcmShopItem(ctx, uid, "example", "example.shop", "bait", 1)
+					if err != nil {
+						t.Fatal(err)
+					}
+					return result.ItemGUID
+				}
+				it, _, err := srv.AddToStack(ctx, uid, id, "backpack", 1)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return it.GUID
+			}
+			assertStack := func(guid, origin string, want int64) {
+				t.Helper()
+				row, err := db.GetItemByGUID(ctx, guid)
+				if err != nil {
+					t.Fatal(err)
+				}
+				def, err := db.GetItemDefForItem(store.WithItemOwner(ctx, uid), row)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if row.Qty != want || def.ContentHash != origin {
+					t.Errorf("want %s x%d; got %s x%d", origin, want, def.ContentHash, row.Qty)
+				}
+			}
+			activate("first", `{"quality":1}`, 16434)
+			first := receive()
+			activate("same", `{"quality":1}`, 16435)
+			if receive() != first {
+				t.Fatal("unchanged definition split the stack")
+			}
+			assertStack(first, "first", 2)
+			activate("changed", `{"quality":2}`, 16435)
+			second := receive()
+			if second == first {
+				t.Fatal("changed attributes merged into the old stack")
+			}
+			if receive() != second {
+				t.Fatal("did not find the second compatible stack")
+			}
+			assertStack(first, "first", 2)
+			assertStack(second, "changed", 2)
+
+			// The older row has no trustworthy provenance. Keep it intact.
+			if _, err := db.SQL.ExecContext(ctx, "DELETE FROM ofcm_item_origin WHERE guid=?", second); err != nil {
+				t.Fatal(err)
+			}
+			third := receive()
+			if third == first || third == second {
+				t.Fatal("missing provenance must not authorize a merge")
+			}
+			assertStack(third, "changed", 1)
+			row, err := db.GetItemByGUID(ctx, second)
+			if err != nil || row.Qty != 2 {
+				t.Fatalf("legacy stack changed: %+v, %v", row, err)
+			}
+		})
+	}
+}
+
 func TestPurchaseOfcmShopItemInsufficientFundsLeavesNoItem(t *testing.T) {
 	db := openItemTestDB(t)
 	ctx := context.Background()
