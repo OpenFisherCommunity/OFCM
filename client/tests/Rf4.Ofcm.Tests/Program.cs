@@ -125,6 +125,7 @@ var tests = new (string Name, Action Run)[]
     ("host exposes injected asset service", HostExposesInjectedAssetService),
     ("manifest parses declared capabilities", ManifestParsesDeclaredCapabilities),
     ("native panel descriptor parses", NativePanelDescriptorParses),
+    ("native panel shutdown settles requests even during enqueue", NativePanelShutdownResolvesPendingRequests),
     ("native panel opens matching object", NativePanelOpensMatchingObject),
     ("native cafe uses static action", NativeCafeUsesStaticAction),
     ("Mod state refresh and CAS update", ModStateRefreshAndCasUpdate)
@@ -3676,6 +3677,41 @@ static void NativePanelDescriptorParses()
     AssertTrue(parseError?.Contains("unsupported", StringComparison.Ordinal) == true);
 }
 
+static void NativePanelShutdownResolvesPendingRequests()
+{
+    var interop = new FakeNativePanelInterop();
+    using var service = new BepInExNativePanelService(
+        interop, UnavailableGameReadOnlyApi.Instance, NullOfcmLogger.Instance);
+    var shop = new NativePanelRequest(NativePanelKind.Shop, "fishing_store_01");
+    var opened = service.OpenAsync(new NativePanelRequest(NativePanelKind.Cafe, "fmarket_01"));
+    AssertTrue(!opened.IsCompleted);
+    service.DrainMainThread();
+    AssertTrue(opened.IsCompletedSuccessfully && opened.Result.Opened);
+
+    using var cancellation = new CancellationTokenSource();
+    var cancelled = service.OpenAsync(shop, cancellation.Token);
+    cancellation.Cancel();
+    service.DrainMainThread();
+    AssertTrue(cancelled.IsCanceled);
+
+    var queued = service.OpenAsync(shop);
+    AssertTrue(!queued.IsCompleted);
+
+    // Pause at the last interop call before enqueue, exactly where shutdown can win.
+    interop.OnAvailabilityCheck = service.Dispose;
+    var racing = service.OpenAsync(shop);
+    var after = service.OpenAsync(shop);
+    foreach (var task in new[] { queued, racing, after })
+    {
+        AssertTrue(task.IsCompletedSuccessfully);
+        AssertTrue(!task.Result.Opened);
+        AssertEqual(shop.GameObjectId, task.Result.GameObjectId);
+        AssertTrue(task.Result.Error?.Contains("disposed", StringComparison.Ordinal) == true);
+    }
+    service.DrainMainThread();
+    AssertTrue(!interop.Shop.Opened);
+}
+
 static void NativePanelOpensMatchingObject()
 {
     var interop = new FakeNativePanelInterop();
@@ -4444,7 +4480,15 @@ internal sealed class FakeNativePanelInterop : IGameInteropApi
     public FakeShopPanel Shop { get; } = new();
     public FakeCafePanel Cafe { get; } = new();
     public FakeCafeAction CafeAction => FakeCafeAction.__9;
-    public bool IsAvailable => true;
+    public Action? OnAvailabilityCheck { get; set; }
+    public bool IsAvailable
+    {
+        get
+        {
+            OnAvailabilityCheck?.Invoke();
+            return true;
+        }
+    }
     public string StatusMessage => "fake native interop";
 
     public IReadOnlyList<GameTypeDescriptor> FindTypes(

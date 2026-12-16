@@ -25,7 +25,8 @@ internal sealed class BepInExNativePanelService : INativePanelService, IDisposab
 
     private readonly NativePanelService _inner;
     private readonly ConcurrentQueue<PendingRequest> _pending = new();
-    private int _disposed;
+    private readonly object _lifetime = new();
+    private volatile bool _disposed;
 
     public BepInExNativePanelService(
         IGameInteropApi interop,
@@ -35,7 +36,7 @@ internal sealed class BepInExNativePanelService : INativePanelService, IDisposab
         _inner = new NativePanelService(interop, game, logger);
     }
 
-    public bool IsAvailable => Volatile.Read(ref _disposed) == 0 && _inner.IsAvailable;
+    public bool IsAvailable => !_disposed && _inner.IsAvailable;
     public string StatusMessage => _inner.StatusMessage;
 
     public Task<NativePanelResult> OpenAsync(
@@ -43,10 +44,9 @@ internal sealed class BepInExNativePanelService : INativePanelService, IDisposab
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (Volatile.Read(ref _disposed) != 0)
+        if (_disposed)
         {
-            return Task.FromResult(new NativePanelResult(
-                false, request.Kind, request.GameObjectId, error: "native panel service is disposed"));
+            return Task.FromResult(Disposed(request));
         }
         if (!_inner.IsAvailable)
         {
@@ -57,19 +57,29 @@ internal sealed class BepInExNativePanelService : INativePanelService, IDisposab
             return Task.FromCanceled<NativePanelResult>(cancellationToken);
         }
 
-        var completion = new TaskCompletionSource<NativePanelResult>(
-            TaskCreationOptions.RunContinuationsAsynchronously);
-        _pending.Enqueue(new PendingRequest(request, cancellationToken, completion));
-        return completion.Task;
+        // Interop can race with shutdown. Commit the enqueue before Dispose drains.
+        lock (_lifetime)
+        {
+            if (_disposed)
+            {
+                return Task.FromResult(Disposed(request));
+            }
+            var completion = new TaskCompletionSource<NativePanelResult>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            _pending.Enqueue(new PendingRequest(request, cancellationToken, completion));
+            return completion.Task;
+        }
     }
+
+    private static NativePanelResult Disposed(NativePanelRequest request) =>
+        new(false, request.Kind, request.GameObjectId, error: "native panel service is disposed");
 
     public NativePanelResult OpenNow(NativePanelRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (Volatile.Read(ref _disposed) != 0)
+        if (_disposed)
         {
-            return new NativePanelResult(
-                false, request.Kind, request.GameObjectId, error: "native panel service is disposed");
+            return Disposed(request);
         }
         return _inner.OpenAsync(request).GetAwaiter().GetResult();
     }
@@ -108,17 +118,17 @@ internal sealed class BepInExNativePanelService : INativePanelService, IDisposab
 
     public void Dispose()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        lock (_lifetime)
         {
-            return;
+            if (_disposed)
+            {
+                return;
+            }
+            _disposed = true;
         }
         while (_pending.TryDequeue(out var pending))
         {
-            pending.Completion.TrySetResult(new NativePanelResult(
-                false,
-                pending.Request.Kind,
-                pending.Request.GameObjectId,
-                error: "native panel service is disposed"));
+            pending.Completion.TrySetResult(Disposed(pending.Request));
         }
     }
 }
