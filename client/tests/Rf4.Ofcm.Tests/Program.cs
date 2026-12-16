@@ -92,6 +92,7 @@ var tests = new (string Name, Action Run)[]
     ("ofcm rpc client posts authenticated request", OfcmRpcClientPostsAuthenticatedRequest),
     ("ofcm rpc client exposes rate limit metadata", OfcmRpcClientExposesRateLimitMetadata),
     ("ofcm rpc client dispatches filtered sse events", OfcmRpcClientDispatchesFilteredSseEvents),
+    ("shop purchases keep complete row IDs and ignore display labels", ShopPurchaseRowIds),
     ("ofcm ui presentation parses server payloads", OfcmUiPresentationParsesServerPayloads),
     ("large plain UnityFS blocks use unsigned lengths", LargeUnityBlock),
     ("malformed UnityFS directories fail before activation", InvalidUnityDirectory),
@@ -3046,6 +3047,29 @@ data: {"eventId":"evt-match","modId":"community.test","event":"ofcm.shop.open","
         AssertEqual(3L, received[0].ServerTime);
         AssertTrue(received[0].PayloadJson.Contains("\"bait_shop\"", StringComparison.Ordinal));
     }
+}
+
+static void ShopPurchaseRowIds()
+{
+    var prefix = new string('a', 128);
+    var shop = OfcmUiPresentationParser.ParseShop($$$"""
+        {"shopId":"gear","data":{"items":[
+          {"id":"{{{prefix}}}north","itemId":"rod","displayName":"Same name"},
+          {"id":"{{{prefix}}}south","systemId":"reel","displayName":"Same name"},
+          {"displayName":"rod"},
+          {"id":" ","itemId":" rod "},
+          {"systemId":"spool"}
+        ]}}
+        """)!;
+    AssertEqual(prefix + "north", shop.Items[0].Id);
+    AssertEqual(prefix + "south", shop.Items[1].Id);
+    AssertEqual("rod", shop.Items[0].IconItemId);
+    AssertEqual("reel", shop.Items[1].IconItemId);
+    AssertEqual("rod", shop.Items[2].Title);
+    AssertEqual("", shop.Items[2].Id);
+    AssertEqual("rod", shop.Items[3].Id);
+    AssertEqual("spool", shop.Items[4].Id);
+    AssertTrue(shop.ChatText.Contains($"[{prefix}north]") && !shop.ChatText.Contains("[]"));
 }
 
 static void OfcmUiPresentationParsesServerPayloads()

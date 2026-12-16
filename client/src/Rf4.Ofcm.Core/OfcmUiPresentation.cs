@@ -20,7 +20,11 @@ public sealed class OfcmShopPresentation
     public int Pages { get; init; } = 1;
     public string Heading => Pages > 1 ? $"{Title}   {Page + 1} / {Pages}" : Title;
     public string ChatText => $"{Heading} ({Id}) " + string.Join("; ",
-        Items.Take(4).Select(item => $"{item.Title} [{item.Id}] {item.Detail.Split('\n')[0]}"));
+        Items.Take(4).Select(item =>
+        {
+            var key = item.Id.Length == 0 ? "" : $" [{item.Id}]";
+            return $"{item.Title}{key} {item.Detail.Split('\n')[0]}";
+        }));
 }
 
 public sealed class OfcmShopItemPresentation
@@ -126,7 +130,7 @@ public static class OfcmUiPresentationParser
                 if (iconItemId.Length == 0) iconItemId = ReadString(item, "systemId");
                 if (iconItemId.Length == 0) iconItemId = itemId;
                 items.Add(new OfcmShopItemPresentation(
-                    Truncate(string.IsNullOrWhiteSpace(itemId) ? itemName : itemId, 128),
+                    itemId,
                     Truncate(itemName, 96),
                     Truncate(string.IsNullOrWhiteSpace(detail) ? "No description." : detail, 512))
                     { IconItemId = iconItemId });
