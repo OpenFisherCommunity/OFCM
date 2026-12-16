@@ -400,6 +400,10 @@ static void MapSceneSelection()
     AssertTrue(MapRoutes.Find(maps, " NORTH_SERVER ") == north);
     AssertTrue(MapRoutes.Find(maps, "assets/north/lake.unity") == north);
     AssertTrue(MapRoutes.ForScene(maps, new SceneSnapshot("Lake", paths[1], -1)) == north);
+    var builtInScene = new SceneSnapshot("Lake", paths[1], 0);
+    AssertTrue(MapRoutes.ForScene(maps, builtInScene) == null);
+    var builtInMap = new MapContentDefinition("c.lake", "inland", "Inland", "Lake", sceneAssetPath: paths[1]);
+    AssertEqual(builtInMap, MapRoutes.ForScene(new[] { builtInMap }, builtInScene));
     AssertTrue(MapRoutes.ForScene(maps, new SceneSnapshot("Lake", "Assets/Other/Lake.unity", -1)) == null);
     AssertTrue(MapRoutes.ForScene(maps, new SceneSnapshot("north", "", -1)) == north);
     AssertTrue(MapRoutes.ForScene(maps, new SceneSnapshot("north", "", 4)) == null);
