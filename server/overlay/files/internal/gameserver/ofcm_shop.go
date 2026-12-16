@@ -2,10 +2,12 @@ package gameserver
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"math"
 	"strings"
+	"time"
 
 	"rf4server/internal/ofcmcontent"
 	"rf4server/internal/proto"
@@ -58,6 +60,12 @@ func resolveOfcmShopRow(items []OfcmShopPurchaseItem, key string) (*OfcmShopPurc
 // PurchaseOfcmShopItem performs a server-authoritative OFCM shop purchase.
 // Wallet mutation and item creation happen in one SQLite transaction.
 func (s *Server) PurchaseOfcmShopItem(ctx context.Context, userID int64, requestedModID, shopID, requestedItemID string, quantity int64) (OfcmShopPurchaseResult, error) {
+	return s.PurchaseOfcmShopItemOnce(ctx, userID, "", requestedModID, shopID, requestedItemID, quantity)
+}
+
+// PurchaseOfcmShopItemOnce replays a successful purchase for the same player
+// and request ID for 24 hours. Calls without an ID remain independent.
+func (s *Server) PurchaseOfcmShopItemOnce(ctx context.Context, userID int64, requestID, requestedModID, shopID, requestedItemID string, quantity int64) (OfcmShopPurchaseResult, error) {
 	var result OfcmShopPurchaseResult
 	if s == nil || s.DB == nil || s.DB.SQL == nil {
 		return result, fmt.Errorf("store unavailable")
@@ -65,7 +73,7 @@ func (s *Server) PurchaseOfcmShopItem(ctx context.Context, userID int64, request
 	ctx = store.WithItemOwner(ctx, userID)
 	shopID = strings.TrimSpace(shopID)
 	requestedItemID = strings.TrimSpace(requestedItemID)
-	if userID <= 0 || shopID == "" || requestedItemID == "" || quantity <= 0 || quantity > 99 {
+	if userID <= 0 || len(requestID) > 128 || shopID == "" || requestedItemID == "" || quantity <= 0 || quantity > 99 {
 		return result, fmt.Errorf("invalid shop purchase")
 	}
 
@@ -144,6 +152,34 @@ func (s *Server) PurchaseOfcmShopItem(ctx context.Context, userID int64, request
 		return result, err
 	}
 	defer tx.Rollback()
+	if requestID != "" {
+		// Acquire the SQLite writer before reading. A concurrent retry then
+		// observes the first purchase's committed receipt.
+		cutoff := time.Now().Add(-24 * time.Hour).Unix()
+		if _, err := tx.ExecContext(ctx, "DELETE FROM ofcm_shop_receipt WHERE created_at < ?", cutoff); err != nil {
+			return result, err
+		}
+		var owner, shopKey, rowKey, encoded string
+		err := tx.QueryRowContext(ctx, `
+			SELECT mod_id,shop_id,row_key,result_json FROM ofcm_shop_receipt
+			 WHERE userid=? AND request_id=?`, userID, requestID).Scan(&owner, &shopKey, &rowKey, &encoded)
+		switch err {
+		case nil:
+			var prior OfcmShopPurchaseResult
+			if err := json.Unmarshal([]byte(encoded), &prior); err != nil {
+				return result, err
+			}
+			if owner != modID || shopKey != shop.ShopID || rowKey != requestedItemID ||
+				prior.ShopID != shopID || prior.ItemID != itemID || prior.Quantity != quantity {
+				return result, fmt.Errorf("shop_request_conflict")
+			}
+			return prior, nil
+		case sql.ErrNoRows:
+			// First submission. Record the result in this same transaction.
+		default:
+			return result, err
+		}
+	}
 	if err := applyWalletTx(ctx, tx, userID, -silver, -gold, "ofcm_shop_buy", itemID, "",
 		fmt.Sprintf("shop=%s quantity=%d", shopID, quantity)); err != nil {
 		return result, err
@@ -152,19 +188,30 @@ func (s *Server) PurchaseOfcmShopItem(ctx context.Context, userID int64, request
 	if err != nil {
 		return result, err
 	}
+	result = OfcmShopPurchaseResult{
+		ShopID: shopID, ItemID: itemID, Quantity: quantity,
+		ChargedSilver: silver, ChargedGold: gold,
+		ItemGUID: granted.GUID, Merged: merged,
+	}
+	if requestID != "" {
+		encoded, err := json.Marshal(result)
+		if err != nil {
+			return OfcmShopPurchaseResult{}, err
+		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO ofcm_shop_receipt(userid,request_id,mod_id,shop_id,row_key,result_json,created_at)
+			VALUES(?,?,?,?,?,?,?)`, userID, requestID, modID, shop.ShopID, requestedItemID, string(encoded), time.Now().Unix()); err != nil {
+			return OfcmShopPurchaseResult{}, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
-		return result, err
+		return OfcmShopPurchaseResult{}, err
 	}
 
 	for _, sess := range s.sessionsForUID(userID) {
 		if tree, treeErr := s.ItemToTree(ctx, granted); treeErr == nil {
 			sess.Push(4, 22, proto.Args(proto.S("61"), tree))
 		}
-	}
-	result = OfcmShopPurchaseResult{
-		ShopID: shopID, ItemID: itemID, Quantity: quantity,
-		ChargedSilver: silver, ChargedGold: gold,
-		ItemGUID: granted.GUID, Merged: merged,
 	}
 	return result, nil
 }
