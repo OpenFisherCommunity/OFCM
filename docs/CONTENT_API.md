@@ -593,7 +593,8 @@ RPC 只接受已绑定登录 token、已协商的内容哈希和已批准的能�
 - `ofcm.shop.open`：带 `mapId` 和 `poiId` 的独立地图商店回包在客户端主线程核对当前场景。
   若玩家已离开该资源包地图，客户端会跳过通知和面板展示（含翻页）。普通商店和内置地图沿用原流程。
 - `ofcm.map.teleport`
-- `ofcm.interaction.prompt`
+- `ofcm.interaction.prompt` 和 `ofcm.map.poi.interact`：带 `onMap: true` 的 NPC、商店及关联货架的商店
+  只在玩家仍处于对应的独立地图时通知 Mod、打开面板或显示提示。允许跨图的提示沿用原流程。
 - `ofcm.state.snapshot`
 - `ofcm.chat.message`
 
