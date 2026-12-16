@@ -1,7 +1,6 @@
 package gameserver
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -34,8 +33,7 @@ func resolveOfcmShopRow(items []OfcmShopPurchaseItem, key string) (*OfcmShopPurc
 		item := &items[i]
 		itemID := strings.TrimSpace(item.ItemID)
 		systemID := strings.TrimSpace(item.SystemID)
-		rowID := cmp.Or(strings.TrimSpace(item.ID), itemID, systemID)
-		if strings.EqualFold(rowID, key) {
+		if strings.EqualFold(item.PurchaseKey(), key) {
 			if row != nil {
 				return nil, fmt.Errorf("shop_item_ambiguous")
 			}
