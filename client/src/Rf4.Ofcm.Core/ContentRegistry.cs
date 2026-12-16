@@ -330,8 +330,24 @@ internal sealed class ContentRegistry : IContentCatalog
                     Require(map.Id, "thumbnailAssetId", map.ThumbnailAssetId);
                 foreach (var id in map.Dependencies)
                     Require(map.Id, "dependencies", id);
-                foreach (var id in MapViews.ForMap(map).TextureIds())
-                    Require(map.Id, "mapViews", id);
+                var views = MapViews.ForMap(map);
+                CheckTexture("previewAssetId", views.PreviewAssetId);
+                CheckTexture("minimapAssetId", views.MinimapAssetId);
+                CheckTexture("maskAssetId", views.MaskAssetId);
+
+                void CheckTexture(string field, string? id)
+                {
+                    if (id == null) return;
+                    Require(map.Id, $"mapViews.{field}", id);
+                    var asset = _assets.TryGetValue(id, out var local)
+                        ? local.Definition : providers?.GetValueOrDefault(id);
+                    // Untyped legacy textures and assets provided at runtime remain valid.
+                    if (asset == null || asset.Kind is AssetContentKind.UiTexture or AssetContentKind.ItemTexture) return;
+                    if (asset.Kind is AssetContentKind.AudioClip or AssetContentKind.UiSprite ||
+                        asset.AssetPath.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException($"Map '{map.Id}' mapViews.{field} requires Texture2D; " +
+                            $"'{id}' loads as {asset.Kind} at '{asset.AssetPath}'.");
+                }
                 foreach (var media in MapSceneMedia.ForMap(map))
                 {
                     Require(map.Id, $"sceneMedia[{media.Id}].assetId", media.AssetId);

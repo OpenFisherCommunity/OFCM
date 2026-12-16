@@ -38,6 +38,7 @@ var tests = new (string Name, Action Run)[]
     ("scene media preflights same-name packages, migration and rollback", SceneMediaMigration),
     ("map environment validates scoped water and render overrides", MapEnvironmentSettings),
     ("map places select exact spots and page server shops", MapPlacesAndShops),
+    ("map views reject incompatible local and shared asset types", MapViewTextureReferences),
     ("map previews and minimaps use scoped texture assets", IndependentMapViews),
     ("map arrivals load once and cancel stale placement", MapArrivalSteps),
     ("stripped interop reads streamed scene indexes", StreamedMapIndex),
@@ -522,6 +523,34 @@ static void MapPlacesAndShops()
     AssertEqual(1, OfcmUiPresentationParser.ParseShop("""
         {"shopId":"gear","mapId":"lake","poiId":"dock","page":2,"pages":2}
         """)!.Pages);
+}
+
+static void MapViewTextureReferences()
+{
+    var map = ArrivalMap("""
+        {"mapViews":{"previewAssetId":"author.cover","minimapAssetId":"lib.chart","maskAssetId":"lib.mask"}}
+        """);
+    void Check(AssetContentKind cover, AssetContentKind chart, string maskPath, string? error = null)
+    {
+        var registry = new ContentRegistry();
+        registry.RegisterMap("author", map);
+        registry.RegisterAsset("author", new AssetContentDefinition("author.cover", cover,
+            "art.bundle", "assets/cover.png", map.Properties));
+        var shared = new Dictionary<string, AssetContentDefinition>
+        {
+            ["lib.chart"] = new("lib.chart", chart, "views.bundle", "assets/chart", map.Properties),
+            ["lib.mask"] = new("lib.mask", AssetContentKind.Generic, "views.bundle", maskPath, map.Properties)
+        };
+        try { registry.ValidateOwnerReferences("author", shared.ContainsKey, shared); }
+        catch (InvalidDataException e) when (error != null && e.Message.Contains(map.Id) &&
+            e.Message.Contains("mapViews." + error) && e.Message.Contains("Texture2D")) { return; }
+        if (error != null) throw new Exception($"Expected incompatible map texture: {error}");
+    }
+    Check(AssetContentKind.MapThumbnail, AssetContentKind.UiTexture, "assets/mask.png");
+    Check(AssetContentKind.Generic, AssetContentKind.ItemTexture, "assets/mask.png");
+    Check(AssetContentKind.UiSprite, AssetContentKind.UiTexture, "assets/mask.png", "previewAssetId");
+    Check(AssetContentKind.UiTexture, AssetContentKind.AudioClip, "assets/mask.png", "minimapAssetId");
+    Check(AssetContentKind.UiTexture, AssetContentKind.UiTexture, "assets/mask.PREFAB", "maskAssetId");
 }
 
 static void IndependentMapViews()
