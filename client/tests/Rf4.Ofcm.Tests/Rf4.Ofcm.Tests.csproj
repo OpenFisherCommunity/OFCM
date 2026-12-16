@@ -15,7 +15,7 @@
     <Compile Include="..\..\src\Rf4.Ofcm.BepInEx\OverlayAction.cs" Link="OverlayAction.cs" />
     <Compile Include="..\..\src\Rf4.Ofcm.BepInEx\MapSceneMediaRuntime.cs" Link="MapSceneMediaRuntime.cs" />
     <Compile Include="..\..\src\Rf4.Ofcm.BepInEx\MapArrival.cs" Link="MapArrival.cs" />
-    <Compile Include="..\..\src\Rf4.Ofcm.BepInEx\MapShopReply.cs" Link="MapShopReply.cs" />
+    <Compile Include="..\..\src\Rf4.Ofcm.BepInEx\MapPlaceReply.cs" Link="MapPlaceReply.cs" />
     <Compile Include="..\..\src\Rf4.Ofcm.BepInEx\ItemTemplateCopier.cs" Link="ItemTemplateCopier.cs" />
   </ItemGroup>
 </Project>

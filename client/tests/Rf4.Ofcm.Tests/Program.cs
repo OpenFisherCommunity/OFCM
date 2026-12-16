@@ -104,6 +104,7 @@ var tests = new (string Name, Action Run)[]
     ("ofcm rpc client dispatches filtered sse events", OfcmRpcClientDispatchesFilteredSseEvents),
     ("overlay clicks belong to the current page or confirmation", OverlayActionOwnership),
     ("shop purchases keep complete row IDs and ignore display labels", ShopPurchaseRowIds),
+    ("only location-bound prompts follow the active bundle map", MapBoundPrompts),
     ("ignore late shop pages after leaving a bundle map", MapShopReplyAfterTravel),
     ("ofcm ui presentation parses server payloads", OfcmUiPresentationParsesServerPayloads),
     ("large plain UnityFS blocks use unsigned lengths", LargeUnityBlock),
@@ -3383,6 +3384,34 @@ static void ShopPurchaseRowIds()
     AssertTrue(shop.ChatText.Contains($"[{prefix}north]") && !shop.ChatText.Contains("[]"));
 }
 
+static void MapBoundPrompts()
+{
+    var lake = new MapContentDefinition("example.lake", "lake", "Lake", "Harbor", "world.bundle");
+    var town = new MapContentDefinition("example.town", "town", "Town", "TownScene");
+    MapContentDefinition? Find(string id) => MapRoutes.Find(new[] { lake, town }, id);
+    bool Show(string kind, string properties, Func<string?> active, string id = "example.lake")
+    {
+        using var document = JsonDocument.Parse($$$"""
+            {"mapId":"{{{id}}}","poiId":"guide","kind":"{{{kind}}}","properties":{{{properties}}}}
+            """);
+        return MapPlaceReply.MayShowPrompt(document.RootElement, Find, active);
+    }
+
+    string? NoLookup() => throw new Exception("Remote prompts do not need the active scene.");
+    const string bound = """{"onMap":true}""";
+    AssertTrue(Show("npc", bound, () => lake.Id));
+    AssertTrue(!Show("npc", bound, () => "elsewhere"));
+    AssertTrue(!Show("shop", bound, () => null));
+    AssertTrue(!Show("shop", """{"shopId":"example.shop"}""", () => null));
+    AssertTrue(!Show("npc", """{"OnMap":true}""", () => null));
+    AssertTrue(Show("npc", """{"OnMap":true,"onMap":false}""", NoLookup));
+    AssertTrue(Show("npc", "{}", NoLookup));
+    AssertTrue(Show("sign", bound, NoLookup));
+    AssertTrue(Show("shop", """{"onMap":false}""", NoLookup));
+    AssertTrue(Show("npc", bound, NoLookup, town.Id));
+    AssertTrue(Show("npc", bound, NoLookup, "unknown"));
+}
+
 static void MapShopReplyAfterTravel()
 {
     var lake = new MapContentDefinition("example.lake", "lake", "Lake", "Harbor", "world.bundle");
@@ -3392,7 +3421,7 @@ static void MapShopReplyAfterTravel()
     bool Open(string json, Func<string?> active)
     {
         using var document = JsonDocument.Parse(json);
-        return MapShopReply.MayOpen(document.RootElement, Find, active);
+        return MapPlaceReply.MayOpen(document.RootElement, Find, active);
     }
 
     AssertTrue(Open(page, () => lake.Id));

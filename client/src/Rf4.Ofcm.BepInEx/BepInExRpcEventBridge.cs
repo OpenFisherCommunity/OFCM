@@ -217,7 +217,7 @@ internal sealed class BepInExRpcEventBridge : IDisposable
     {
         using var document = JsonDocument.Parse(value.PayloadJson);
         var shopId = ReadRequiredString(document.RootElement, "shopId");
-        if (!MapShopReply.MayOpen(document.RootElement, FindMap, _contentRuntime.ActiveMapId))
+        if (!MapPlaceReply.MayOpen(document.RootElement, FindMap, _contentRuntime.ActiveMapId))
         {
             _log.LogInfo($"OFCM shop ignored after a map change: {shopId}.");
             return;
@@ -243,8 +243,14 @@ internal sealed class BepInExRpcEventBridge : IDisposable
 
     private void HandleInteractionPrompt(ModRpcEvent value)
     {
-        var mapId = ReadRequiredString(value.PayloadJson, "mapId");
-        var poiId = ReadRequiredString(value.PayloadJson, "poiId");
+        using var document = JsonDocument.Parse(value.PayloadJson);
+        var mapId = ReadRequiredString(document.RootElement, "mapId");
+        var poiId = ReadRequiredString(document.RootElement, "poiId");
+        if (!MapPlaceReply.MayShowPrompt(document.RootElement, FindMap, _contentRuntime.ActiveMapId))
+        {
+            _log.LogInfo($"OFCM prompt ignored after a map change: {mapId}/{poiId}.");
+            return;
+        }
         _host.Publish(new InteractionPromptEvent(mapId, poiId, value.PayloadJson));
         if (TryOpenNativePanel(value.PayloadJson, "properties", out var nativeResult))
         {
