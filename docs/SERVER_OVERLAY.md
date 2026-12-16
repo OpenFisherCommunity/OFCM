@@ -94,7 +94,8 @@ go test -count=1 ./...
 
 - `config.example.yaml` 和 `internal/config` 增加 OFCM 配置。
 - gateway 构建 OFCM handler、realtime admission、RPC forwarder 和 SSE 事件转发。
-- tunnel 增加 sidecar/RPC 元数据和事件通道。
+- tunnel 增加 sidecar/RPC 元数据和事件通道。RPC 帧头中的 64 位编号区分每次发送，客户端的 `requestId`（隧道消息中的 `id`）仍标识同一次业务请求。重复发送、取消或迟到的响应只影响各自那次调用。
+- 升级时先更新游戏服，再更新网关。旧网关的零编号可原样往返；旧游戏服始终回复零编号，新网关只能在该请求编号仅有一个待处理调用时匹配。并发重试需要两端都更新。
 - 游戏服启动时注册内置 RPC。仅安装声明式内容包时也能调用 `ofcm.shop.buy` 和 `ofcm.map.teleport`，玩家绑定和内容归属校验照常执行。仅在有 sidecar 时转发外部事件。
 - gameserver 增加玩家级内容解析、物品、商店、地图、水体边界和动作执行接入点。
 - 扩展鱼的重量模型与结算使用同一组达标、奖杯和蓝冠线。关闭档位比例抽样（`grade_ratio_enabled=0`）或回退到对数正态模型时，省略的档位仍按结算规则补齐。
