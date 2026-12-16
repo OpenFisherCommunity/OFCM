@@ -126,8 +126,8 @@ func (r *Runtime) ExecuteServerRPC(ctx context.Context, request tunnel.RPCReques
 		if value.Quantity == 0 {
 			value.Quantity = 1
 		}
-		result, err := r.server.PurchaseOfcmShopItem(
-			ctx, request.UserID, request.ModID, value.ShopID, value.ItemID, value.Quantity)
+		result, err := r.server.PurchaseOfcmShopItemOnce(
+			ctx, request.UserID, request.ID, request.ModID, value.ShopID, value.ItemID, value.Quantity)
 		if err != nil {
 			return nil, err
 		}

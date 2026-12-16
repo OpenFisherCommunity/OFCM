@@ -1721,7 +1721,7 @@ index 304726f..0de74df 100644
  		if p.ItemID == itemID {
  			v := *p
 diff --git a/internal/store/repos_integrity.go b/internal/store/repos_integrity.go
-index 2462206..7c8946d 100644
+index 2462206..e5beee2 100644
 --- a/internal/store/repos_integrity.go
 +++ b/internal/store/repos_integrity.go
 @@ -4,6 +4,7 @@ import (
@@ -1743,7 +1743,7 @@ index 2462206..7c8946d 100644
 +	"ofcm_mod_install", "ofcm_mod_state", "ofcm_player_mod_state",
 +	"ofcm_item_definition", "ofcm_player_item_numeric", "ofcm_item_origin",
 +	"ofcm_content_definition", "ofcm_map_poi", "ofcm_shop", "ofcm_hook_status",
-+	"ofcm_fish_definition", "ofcm_map_fish_roster", "ofcm_map_travel",
++	"ofcm_fish_definition", "ofcm_map_fish_roster", "ofcm_map_travel", "ofcm_shop_receipt",
  	"kv", "admin_queue", "achievement_def", "static_dataset_meta", "schema_migrations",
  	"request_receipts", "market_offer", "shop_item_override",
  	"fish_weight_override", "fish_weight_base", "fish_bite_setting", "fish_grade_lines", "skill_link",
