@@ -121,6 +121,8 @@ public static class MapRoutes
             if (eventPayload && doc.RootElement.TryGetProperty("spot", out var outer) &&
                 (outer.ValueKind != JsonValueKind.Number || !outer.TryGetUInt32(out var requested) ||
                  requested != confirmed)) return false;
+            var bindings = SpotSpawns(map);
+            if (bindings.Count > 0 && !bindings.ContainsKey(confirmed)) return false;
             spot = confirmed;
             return true;
         }
