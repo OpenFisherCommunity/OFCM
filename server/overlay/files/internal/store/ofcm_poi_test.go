@@ -46,3 +46,25 @@ func TestBadPOIDoesNotDropValidSiblings(t *testing.T) {
 		t.Fatalf("legacy defaults: %v %v %v %v (%v)", x, y, z, w, err)
 	}
 }
+
+func TestResolveLegacyMapServiceKind(t *testing.T) {
+	db := openIntegrityTestDB(t)
+	ctx := context.Background()
+	if err := ofcmschema.Apply(ctx, db.SQL); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SaveOfcmContentDefinitions(ctx, "places", []OfcmContentDefinition{{
+		ContentID: "a.map", ModID: "a", Kind: "map", DataJSON: `{"pointsOfInterest":[{"id":"dock","kind":"shop"}]}`,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	activateTestOfcmBindingWithMods(t, db.SQL, 2001, "places", []string{"a"})
+	// Simulate a point persisted before service kind normalization.
+	if _, err := db.SQL.ExecContext(ctx, "UPDATE ofcm_map_poi SET kind=' shop ' WHERE poi_id='dock'"); err != nil {
+		t.Fatal(err)
+	}
+	poi, ok, err := db.ResolveOfcmPOI(ctx, 2001, "a.map", "dock")
+	if err != nil || !ok || poi.Kind != "shop" {
+		t.Fatalf("legacy shop: %+v %v %v", poi, ok, err)
+	}
+}

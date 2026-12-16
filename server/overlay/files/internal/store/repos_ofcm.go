@@ -643,6 +643,8 @@ func (d *DB) ResolveOfcmPOI(ctx context.Context, userID int64, mapID, poiID stri
 		}
 		return poi, false, err
 	}
+	// Existing installations may still contain the untrimmed kind.
+	poi.Kind = ofcmcontent.NormalizeMapServiceKind(poi.Kind)
 	return poi, true, nil
 }
 
