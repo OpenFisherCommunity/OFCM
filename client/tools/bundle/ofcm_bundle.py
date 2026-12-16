@@ -91,6 +91,23 @@ def typed_asset(container, asset_path: str, expected: str):
     return matches[0]
 
 
+def hint_root_script(obj, path: str, role: str) -> None:
+    # The client uses GetComponent on the root. A Mod can still supply it at runtime.
+    try:
+        for pair in obj.read_typetree()["m_Component"]:
+            ref = pair["component"]
+            if ref["m_FileID"] != 0:
+                return
+            component = obj.assets_file.objects.get(ref["m_PathID"])
+            if component is None or component.type.name in ("MonoBehaviour", "UnknownType"):
+                return
+    except Exception:
+        # An unreadable or unfamiliar component layout is inconclusive.
+        return
+    print(f"ofcm-bundle: {role} {path!r} has no MonoBehaviour on its root; "
+          "check the runtime component binding.", file=sys.stderr)
+
+
 def gear_assets(owner: str, local: str, bundle: Path, bundle_file: str, kind: str, item: dict,
                 model: str, icon: str | None = None, material: str | None = None, *,
                 brand_bundle: str | None = None, game_bundle: str | None = None, material_renderer: str | None = None,
@@ -169,6 +186,8 @@ def gear_assets(owner: str, local: str, bundle: Path, bundle_file: str, kind: st
             if identity["bundleName"].lower() in GAME_CABS or set(identity["cabNames"].lower().split(",")) & {
                     name.lower() for name in GAME_CABS.values()}:
                 raise ValueError("A Mod cannot reuse original bundle or CAB names")
+        if role == "model":
+            hint_root_script(obj, path, kind)
         key = f"{gear_id}.{role}"
         bindings[role + "AssetId"] = key
         entries.append({"id": key, "kind": "asset", "assetKind": "Item" + role.title(),
@@ -231,6 +250,7 @@ def fish_assets(owner: str, local: str, bundle: Path, bundle_file: str, family: 
         obj = container[path].deref()
         if obj.type.name != "GameObject":
             raise ValueError(f"Expected a GameObject for {path}")
+        hint_root_script(obj, path, "FishFamilyAsset" if role == "family" else "FishAsset")
         entries.append({
             "id": f"{owner}.fish.{local}.{role}", "kind": "asset", "assetKind": "FishModel",
             "bundleFile": relative, "assetPath": path,

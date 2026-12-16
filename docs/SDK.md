@@ -165,7 +165,9 @@ $gear | Set-Content -Encoding utf8 gear.json
 
 当一个物品继承另一个扩展物品时，`templateSystemId` 填模板的系统标识。引用同一 Mod 的局部名称用 `@名称`，引用其他 Mod 要声明依赖并填写对方展开后的标识。客户端先准备模板再准备派生物品，物品 ID 的字母顺序不影响继承，数字 ID 仍按原规则分配。预检会列出循环引用链。指向游戏原版的模板需要在运行时查询目录，缺失时整批配置会在写入前停止。
 
-可加 `--icon` 和 `--material` 并传入包内路径。工具检查模型为 GameObject、图标为 Sprite 或 Texture2D、材质为 Material。模型根组件要在游戏内确认。工具保留物品上已有的资源引用，模型依赖其他包时，另在模型声明中填写 `dependencies`。
+可加 `--icon` 和 `--material` 并传入包内路径。工具检查模型为 GameObject、图标为 Sprite 或 Texture2D、材质为 Material。工具保留物品上已有的资源引用，模型依赖其他包时，另在模型声明中填写 `dependencies`。
+
+`gear` 和 `fish` 能确认预制体根节点没有 MonoBehaviour 时，会在标准错误流提示资源路径，标准输出仍是 JSON。客户端直接在根节点查询组件；只有子节点挂了脚本时也会提示。请在游戏内确认 Mod 是否已挂接所需组件。存在脚本、外部引用或无法读取组件时，工具跳过这条提示。
 
 手写时，在 `kind: "gear"` 的 `properties` 中填写 `modelAssetId`，按需填写 `iconAssetId` 和 `materialAssetId`。三者分别指向本 Mod 的 ItemModel、ItemIcon 和 ItemMaterial，均须列入 `item.assetIds`，且不能同时声明原生覆盖。图标应加载为 Sprite 或 Texture2D，指定 `materialRenderer` 的材质应加载为 Material。预检会拒绝这两处触发 GameObject 加载的 `.prefab` 路径；其他路径仍需确认包内对象类型。仅有旧式物品引用的装备沿用原行为。
 
@@ -275,7 +277,7 @@ python tools/bundle/ofcm_bundle.py fish example.alpha silver models.bundle --bun
 
 第一条命令生成实际的鱼种键 ofcm_63321a3533541def_silver。导出前将鱼族根对象的游戏标识设为这个键，模型标识和鱼族中的模型引用使用同一键加 _m。各 Mod 还应使用独立的内部 Bundle 名和 CAB 名。已有预制体的内嵌引用不会自动改写。
 
-第二条命令检查两个路径是否指向 GameObject，生成带摘要和 Unity 版本的声明。将输出的 content 数组保存为模型文件的 content 字段，将 modelAssetIds 复制到鱼种声明中。工具无法确认游戏组件是否有效，需要在离线游戏中验证 FishFamilyAsset 和 FishAsset。鱼族角色 family 用于目录注册，model 按后缀 _m 匹配单体请求。两者均不填写 sourceBundle 与 sourceAssetId。用 validate --json 对照 fish 数组及 nativeFiles，独立鱼包无需声明原生文件。完整鱼种参数、地图名册和权重仍需部署到服务端。
+第二条命令检查两个路径是否指向 GameObject，生成带摘要和 Unity 版本的声明。将输出的 content 数组保存为模型文件的 content 字段，将 modelAssetIds 复制到鱼种声明中。若导出时提示根节点缺少 MonoBehaviour，请检查鱼族和鱼体各自的挂接逻辑。最终在离线游戏中验证 FishFamilyAsset 和 FishAsset。鱼族角色 family 用于目录注册，model 按后缀 _m 匹配单体请求。两者均不填写 sourceBundle 与 sourceAssetId。用 validate --json 对照 fish 数组及 nativeFiles，独立鱼包无需声明原生文件。完整鱼种参数、地图名册和权重仍需部署到服务端。
 
 #### 原生增量兼容
 
