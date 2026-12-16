@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace Rf4.Ofcm.Api;
 
@@ -242,7 +243,14 @@ public sealed class MapContentDefinition
         BundleMetadata = AssetBundleMetadata.FromProperties(Properties);
         DataJson = string.IsNullOrWhiteSpace(dataJson) ? "{}" : dataJson;
         PointsOfInterest = MapPointOfInterestDefinition.Parse(DataJson);
-        FishRoster = MapFishRosterEntryDefinition.Parse(DataJson);
+        // Registration resolves local @ references from data.fishRoster, not just the typed projection.
+        JsonNode? normalized = null;
+        FishRoster = MapFishRosterEntryDefinition.Parse(DataJson, (index, key) =>
+        {
+            normalized ??= JsonNode.Parse(DataJson)!;
+            normalized["fishRoster"]![index]!["fishKey"] = key;
+        });
+        if (normalized != null) DataJson = normalized.ToJsonString();
     }
 
     public string Id { get; }
@@ -263,6 +271,8 @@ public sealed class MapContentDefinition
 
 public sealed class MapFishRosterEntryDefinition
 {
+    private static readonly string[] LocalAliases = { "fish_key", "systemId", "id" };
+
     public MapFishRosterEntryDefinition(string fishKey, double weight)
     {
         FishKey = fishKey;
@@ -273,7 +283,9 @@ public sealed class MapFishRosterEntryDefinition
     public double Weight { get; }
     public string? ProviderModId { get; init; }
 
-    public static IReadOnlyList<MapFishRosterEntryDefinition> Parse(string? dataJson)
+    public static IReadOnlyList<MapFishRosterEntryDefinition> Parse(string? dataJson) => Parse(dataJson, null);
+
+    internal static IReadOnlyList<MapFishRosterEntryDefinition> Parse(string? dataJson, Action<int, string>? onAlias)
     {
         if (string.IsNullOrWhiteSpace(dataJson))
         {
@@ -292,8 +304,10 @@ public sealed class MapFishRosterEntryDefinition
             }
 
             var result = new List<MapFishRosterEntryDefinition>();
+            var index = -1;
             foreach (var entry in roster.EnumerateArray())
             {
+                index++;
                 string? fishKey = null;
                 string? provider = null;
                 if (entry.ValueKind == JsonValueKind.Object && entry.TryGetProperty("providerModId", out var source))
@@ -312,11 +326,24 @@ public sealed class MapFishRosterEntryDefinition
                 {
                     fishKey = entry.GetString();
                 }
-                else if (entry.ValueKind == JsonValueKind.Object &&
-                         entry.TryGetProperty("fishKey", out var keyValue) &&
-                         keyValue.ValueKind == JsonValueKind.String)
+                else if (entry.ValueKind == JsonValueKind.Object)
                 {
-                    fishKey = keyValue.GetString();
+                    if (entry.TryGetProperty("fishKey", out var keyValue) && keyValue.ValueKind != JsonValueKind.Null)
+                    {
+                        if (keyValue.ValueKind != JsonValueKind.String) continue;
+                        fishKey = keyValue.GetString();
+                    }
+                    if (provider == null && string.IsNullOrWhiteSpace(fishKey))
+                    {
+                        foreach (var field in LocalAliases)
+                        {
+                            if (!entry.TryGetProperty(field, out var alias) || alias.ValueKind != JsonValueKind.String ||
+                                string.IsNullOrWhiteSpace(alias.GetString())) continue;
+                            fishKey = alias.GetString()!.Trim();
+                            onAlias?.Invoke(index, fishKey);
+                            break;
+                        }
+                    }
                     if (entry.TryGetProperty("weight", out var weightValue) &&
                         weightValue.ValueKind == JsonValueKind.Number &&
                         weightValue.TryGetDouble(out var parsedWeight))
