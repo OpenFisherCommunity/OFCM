@@ -40,6 +40,7 @@ scripts/                仓库级验证脚本
 | Unity | `2022.3.62f3` |
 | OFCM API | `0.8.0` |
 | rf4_server_simulator | `main@97d95121be2724dc0bca185eca5158e42c9a9227` |
+| 钓组装配 | 换客户端后按物品原定义识别竿型和鱼饵，见[钓组与拆分](docs/SERVER_OVERLAY.md#钓组与拆分) |
 | 双端内容包 | 握手支持顶层 `contentFiles` 和 `client.contentFiles`，见[版本检查](docs/SERVER_OVERLAY.md#双端内容包的版本检查) |
 | 背包物品 | 更换客户端后，已购物品按玩家当前目录显示，见[物品编号](docs/SERVER_OVERLAY.md#背包物品编号)；[同类物品合并](docs/SERVER_OVERLAY.md#可堆叠物品)保留原来源 |
 | 存档兼容 | 支持首次初始化与已完成 OFCM 迁移的数据库，见[表归属检查](docs/SERVER_OVERLAY.md#表归属检查) |

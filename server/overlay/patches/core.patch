@@ -2112,3 +2112,122 @@ index 01977e4..4b9b11e 100644
  	if err != nil {
  		return err
  	}
+diff --git a/internal/gameserver/rigops.go b/internal/gameserver/rigops.go
+index d6d3251..d318114 100644
+--- a/internal/gameserver/rigops.go
++++ b/internal/gameserver/rigops.go
+@@ -979,7 +979,7 @@ func (s *Server) itemTree(ctx context.Context, row *store.Item) (*proto.Value, e
+
+ // itemCategoryOf 返回物品定义中的品类；未知时返回 (0,false)。
+ func (s *Server) itemCategoryOf(ctx context.Context, it *store.Item) (int64, bool) {
+-	def, err := s.DB.GetItemDef(ctx, it.NumericID)
++	def, err := s.itemDefForRow(ctx, it)
+ 	if err != nil || def == nil {
+ 		return 0, false
+ 	}
+@@ -989,11 +989,16 @@ func (s *Server) itemCategoryOf(ctx context.Context, it *store.Item) (int64, boo
+ // stackableItem 判断物品是否按个数堆叠。
+ // 钓线和前导虽然也有相关字段，但该字段表示长度而不是数量。
+ func (s *Server) stackableItem(ctx context.Context, it *store.Item) bool {
+-	def, err := s.DB.GetItemDef(ctx, it.NumericID)
+-	if err != nil || def == nil {
+-		return false
++	return s.stackableItemDef(ctx, it) != nil
++}
++
++// Split children keep the same definition as their source stack.
++func (s *Server) stackableItemDef(ctx context.Context, it *store.Item) *store.ItemDef {
++	def, err := s.itemDefForRow(ctx, it)
++	if err != nil || def == nil || !countableCategories[def.Category] {
++		return nil
+ 	}
+-	return countableCategories[def.Category]
++	return def
+ }
+
+ // stackCountOf 返回计件物品的当前数量；非计件或缺失时返回 1。
+@@ -1005,7 +1010,7 @@ func (s *Server) stackCountOf(ctx context.Context, it *store.Item) int64 {
+ 	q := stackQtyFieldIdx(it.WireClass)
+ 	if q < 0 || q >= len(fields) {
+ 		// 字段缺失时使用定义中的默认数量，仍缺失则返回 1。
+-		if def, derr := s.DB.GetItemDef(ctx, it.NumericID); derr == nil && def != nil {
++		if def, derr := s.itemDefForRow(ctx, it); derr == nil && def != nil {
+ 			if v, ok := defAttrU64(def, csQty); ok && v > 1 {
+ 				return int64(v)
+ 			}
+@@ -1165,7 +1170,8 @@ func (s *Server) splitMountableChild(ctx context.Context, uid int64, parentGUID,
+ 	if err != nil || row == nil {
+ 		return itemGUID, ""
+ 	}
+-	if !s.stackableItem(ctx, row) {
++	def := s.stackableItemDef(ctx, row)
++	if def == nil {
+ 		return itemGUID, "" // 非计件物品（钓线的同名字段是"米数"）不拆，整件挂装
+ 	}
+ 	count := s.stackCountOf(ctx, row)
+@@ -1216,7 +1222,8 @@ func (s *Server) splitMountableChild(ctx context.Context, uid int64, parentGUID,
+ 	}
+ 	child := &store.Item{
+ 		GUID: childGUID, UID: uid, ItemID: row.ItemID, NumericID: row.NumericID,
+-		WireClass: row.WireClass, TypeID: row.TypeID, Container: "rig", Slot: 0,
++		OfcmContentHash: def.ContentHash,
++		WireClass:       row.WireClass, TypeID: row.TypeID, Container: "rig", Slot: 0,
+ 		RigGUID: parentGUID, Qty: n, FieldsJSON: fj,
+ 		Durability: row.Durability, Workmanship: row.Workmanship,
+ 		CreatedTS: float64(time.Now().Unix()),
+@@ -1255,7 +1262,8 @@ func (s *Server) materializeHanditemChild(ctx context.Context, uid int64, parent
+ 	if err != nil || row == nil {
+ 		return itemGUID, ""
+ 	}
+-	if !s.stackableItem(ctx, row) {
++	def := s.stackableItemDef(ctx, row)
++	if def == nil {
+ 		return itemGUID, "" // 非计件（单件工具）：就地挂，没有可搬的堆
+ 	}
+ 	count := s.stackCountOf(ctx, row)
+@@ -1296,7 +1304,8 @@ func (s *Server) materializeHanditemChild(ctx context.Context, uid int64, parent
+ 	}
+ 	child := &store.Item{
+ 		GUID: childGUID, UID: uid, ItemID: row.ItemID, NumericID: row.NumericID,
+-		WireClass: row.WireClass, TypeID: row.TypeID, Container: "rig", Slot: 0,
++		OfcmContentHash: def.ContentHash,
++		WireClass:       row.WireClass, TypeID: row.TypeID, Container: "rig", Slot: 0,
+ 		RigGUID: parentGUID, Qty: load, FieldsJSON: fj,
+ 		Durability: row.Durability, Workmanship: row.Workmanship,
+ 		CreatedTS: float64(time.Now().Unix()),
+@@ -1916,7 +1925,7 @@ func (s *Server) mutateRodRig(ctx context.Context, rodGUID string, slot *int64,
+ 		// 落库、再等下一次 ensureRig 修。FD390 装食笼(31) 时由 12 自动切到 16。
+ 		if comp != nil && rigType == nil && !s.rigTypeExplicit(ctx, rodGUID) &&
+ 			!rigTypeFitsInstalledComps(curType, comps) {
+-			if def, derr := s.DB.GetItemDef(ctx, row.NumericID); derr == nil && def != nil {
++			if def, derr := s.itemDefForRow(ctx, row); derr == nil && def != nil {
+ 				if fitted, ok := firstCompatibleRigType(rodRigAllowed[rodDefRodType(def)], comps); ok {
+ 					curType = fitted
+ 					if mapped := rigNameForType(curType); mapped != "" {
+@@ -2396,7 +2405,7 @@ func (s *Server) rigSetType(ctx context.Context, uid int64, rodGUID string, rigT
+ 	// 17/1 来自客户端，不能只信任物品归属。已知竿型必须只能选用
+ 	// 自己的钓组集合，否则会把海钓、路亚等无效类型写进普通鱼竿实例。
+ 	// 未知竿型沿用矩阵的一贯口径：不在此处拦截，交给后续兼容性矫正。
+-	def, derr := s.DB.GetItemDef(ctx, row.NumericID)
++	def, derr := s.itemDefForRow(ctx, row)
+ 	if derr != nil || def == nil || def.Category != gearCatRod {
+ 		return false
+ 	}
+@@ -2500,7 +2509,7 @@ func (s *Server) correctStaleRigType(ctx context.Context, rigGUID string) {
+ 	if err != nil || row == nil {
+ 		return
+ 	}
+-	def, derr := s.DB.GetItemDef(ctx, row.NumericID)
++	def, derr := s.itemDefForRow(ctx, row)
+ 	if derr != nil || def == nil {
+ 		return
+ 	}
+@@ -2749,7 +2758,7 @@ func (s *Server) buildRigSnapshotFull(ctx context.Context, uid int64) *proto.Val
+ func (s *Server) liveRig153(ctx context.Context, row *store.Item, storedF5 *proto.Value) *proto.Value {
+ 	comps := rigCompsOf(storedF5)
+ 	name, curType, typeOK := rigIdentity(storedF5)
+-	if def, derr := s.DB.GetItemDef(ctx, row.NumericID); derr == nil && def != nil {
++	if def, derr := s.itemDefForRow(ctx, row); derr == nil && def != nil {
+ 		if allowed, ok := rodRigAllowed[rodDefRodType(def)]; ok && len(allowed) > 0 {
+ 			if !typeOK || !allowedContains(allowed, curType) {
+ 				// 类型缺失或不兼容时按竿定义派生默认类型，并同步资源名。
