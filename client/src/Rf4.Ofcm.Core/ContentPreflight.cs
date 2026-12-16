@@ -82,7 +82,12 @@ public sealed class ContentPreflight
             foreach (var fish in registry.Fish)
             {
                 claims.Add(new Claim("fish key", fish.FishKey, mod.Id, fish.Id));
-                species.Add(new PlannedFish(mod.Id, fish.Id, fish.FishKey, fish.ModelAssetIds));
+                species.Add(new PlannedFish(mod.Id, fish.Id, fish.FishKey, fish.ModelAssetIds)
+                {
+                    MapKeys = fish.MapKeys,
+                    Weight = fish.Weight,
+                    ExportFish = ContentRegistry.ExportsFish(fish)
+                });
             }
             foreach (var map in registry.Maps)
             {
