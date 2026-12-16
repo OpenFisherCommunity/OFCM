@@ -114,6 +114,8 @@ OFCM 在真实游戏物品目录中按稳定顺序为所有已启用 Mod 分配�
 地图 ID、`mapKey`、`sceneName`、`sceneAssetPath` 和 `serverLocationKey`
 都可以用来查找地图。比较时忽略大小写并统一斜杠。同一张地图可以重复使用
 自己的键。两张地图不能共用任何一个别名。场景就绪回调优先匹配完整路径。
+地图未声明路径时按场景名匹配。地图 ID、地图键和服务端地点键可用于订阅，
+不能单独触发回调。内置场景与外部 Bundle 场景同名时，仅凭短名不会触发外部地图的回调。
 
 双端共用内容文件时，可以直接使用上例的顶层字段。服务端仍接受已有的
 `properties` 和 `data` 写法，同一字段的值必须一致。带 `spot` 的传送请求
@@ -439,12 +441,14 @@ foreach (var poi in context.Maps.GetPointsOfInterest("community_example_lake"))
     context.Logger.Info($"{poi.Kind}: {poi.Id}");
 }
 
-using var ready = context.Maps.RegisterSceneReadyHandler(
+var ready = context.Maps.RegisterSceneReadyHandler(
     "community_example_lake",
-    scene => context.Logger.Info($"Scene ready: {scene.Scene.SceneName}"));
+    ctx => context.Logger.Info($"Scene ready: {ctx.Scene.Name}"));
 
 var teleport = await context.Maps.TeleportAsync("community_example_lake");
 ```
+
+在 Mod 初始化时注册一次回调。传送请求完成时场景可能还在加载；如需提前取消订阅，调用 `ready.Dispose()`，否则由宿主在 Mod 卸载时清理。
 
 `TeleportAsync` 和 `InteractAsync` 通过服务端 RPC 返回意图结果；客户端不会自行修改权威位置或库存。
 

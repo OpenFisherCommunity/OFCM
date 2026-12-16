@@ -89,6 +89,7 @@ var tests = new (string Name, Action Run)[]
     ("manifest rejects escaped server entry", ManifestRejectsEscapedServerEntry),
     ("contract hash matches server vector", ContractHashMatchesServerVector),
     ("map runtime emits scene ready with points", MapRuntimeEmitsSceneReadyWithPoints),
+    ("scene callbacks ignore catalog aliases and unrelated build scenes", SceneReadyIdentity),
     ("ofcm rpc client posts authenticated request", OfcmRpcClientPostsAuthenticatedRequest),
     ("ofcm rpc client exposes rate limit metadata", OfcmRpcClientExposesRateLimitMetadata),
     ("ofcm rpc client dispatches filtered sse events", OfcmRpcClientDispatchesFilteredSseEvents),
@@ -2849,6 +2850,41 @@ static void ContractHashMatchesServerVector()
             "f1665239b5942f4407db5938416eb3ecd10a6b4716d19fc5db042799fcf85885",
             hash);
     });
+}
+
+static void SceneReadyIdentity()
+{
+    WithTempRoot(root =>
+    {
+        var dir = Directory.CreateDirectory(Path.Combine(root, "example.harbor")).FullName;
+        var bundle = Path.Combine(dir, "world.bundle");
+        File.WriteAllText(bundle, "fixture");
+        WriteManifest(dir, """{"id":"example.harbor","version":"1.0.0","contentFiles":["map.json"]}""");
+        File.WriteAllText(Path.Combine(dir, "map.json"), JsonSerializer.Serialize(new
+        {
+            content = new[] { new { id = "example.harbor.map", kind = "map", sceneName = "Harbor",
+                mapKey = "port", serverLocationKey = "dock", assetBundleFile = "world.bundle",
+                properties = new { sha256 = Sha256Hex(bundle), unityVersion = "2022.3.62f3" } } }
+        }));
+        using var host = new OfcmHost(new OfcmHostOptions(root));
+        AssertEqual(0, host.Load().Issues.Count);
+        var scenes = new List<string>();
+        using var subscription = host.Maps.RegisterSceneReadyHandler("dock", ctx => scenes.Add(ctx.Map.Id));
+        void Enter(string name, string path, int index) =>
+            host.Publish(new SceneChangedEvent(new SceneSnapshot(name, path, index)));
+
+        Enter("Harbor", "Assets/BuiltIn/Harbor.unity", 4);
+        Enter("Harbor", "", 4);
+        foreach (var alias in new[] { "port", "dock", "example.harbor.map" })
+            Enter(alias, $"Assets/Other/{alias}.unity", -1);
+        AssertEqual(0, scenes.Count);
+        Enter("HARBOR", "Assets/World/Harbor.unity", -1);
+        Enter("Harbor", "", -1);
+        AssertSequence(new[] { "example.harbor.map", "example.harbor.map" }, scenes);
+    });
+
+    var builtIn = new MapContentDefinition("a.harbor", "port", "Port", "Harbor");
+    AssertEqual(builtIn, MapRoutes.ForScene(new[] { builtIn }, new SceneSnapshot("Harbor", "Assets/Harbor.unity", 4)));
 }
 
 static void MapRuntimeEmitsSceneReadyWithPoints()
