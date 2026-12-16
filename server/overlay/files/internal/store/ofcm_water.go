@@ -3,19 +3,14 @@ package store
 import (
 	"context"
 	"database/sql"
-	"fmt"
-	"math"
 	"strings"
 	"time"
+
+	"rf4server/internal/ofcmcontent"
 )
 
 // OfcmWaterRect is the XZ-plane water footprint declared by an OFCM map.
-type OfcmWaterRect struct {
-	X  float64
-	Z  float64
-	SX float64
-	SZ float64
-}
+type OfcmWaterRect = ofcmcontent.WaterRect
 
 // OfcmWaterRects resolves the active player's map-scoped water rectangles.
 // The static water table remains the fallback when no OFCM rectangles exist.
@@ -63,114 +58,18 @@ func (d *DB) OfcmWaterRects(
 	if canonical := mapLocationKey(data, properties); canonical != "" {
 		mapKey = canonical
 	}
-	rects := parseOfcmWaterRects(data["waterRects"], mapKey)
+	rects := ofcmcontent.ParseWaterRects(data["waterRects"], mapKey)
 	if len(rects) == 0 {
-		rects = parseOfcmWaterRects(data["waterBounds"], mapKey)
+		rects = ofcmcontent.ParseWaterRects(data["waterBounds"], mapKey)
 	}
 	if len(rects) > 0 {
 		return rects, true, nil
 	}
 
 	// Older content files may put the rectangles on the map properties object.
-	rects = parseOfcmWaterRects(properties["waterRects"], mapKey)
+	rects = ofcmcontent.ParseWaterRects(properties["waterRects"], mapKey)
 	if len(rects) == 0 {
-		rects = parseOfcmWaterRects(properties["waterBounds"], mapKey)
+		rects = ofcmcontent.ParseWaterRects(properties["waterBounds"], mapKey)
 	}
 	return rects, len(rects) > 0, nil
-}
-
-func parseOfcmWaterRects(value any, mapKey string) []OfcmWaterRect {
-	if object, ok := value.(map[string]any); ok {
-		if scoped, exists := object[mapKey]; exists {
-			value = scoped
-		} else {
-			for key, scoped := range object {
-				if strings.EqualFold(key, mapKey) {
-					value = scoped
-					break
-				}
-			}
-		}
-	}
-
-	values, ok := value.([]any)
-	if !ok {
-		return nil
-	}
-	rects := make([]OfcmWaterRect, 0, len(values))
-	for _, raw := range values {
-		entry, ok := raw.(map[string]any)
-		if !ok {
-			continue
-		}
-		if _, ok := entry["x"].(float64); !ok {
-			continue
-		}
-		if _, ok := entry["z"].(float64); !ok {
-			continue
-		}
-		rect := OfcmWaterRect{
-			X:  ofcmFloat(entry["x"]),
-			Z:  ofcmFloat(entry["z"]),
-			SX: ofcmFloat(entry["sx"]),
-			SZ: ofcmFloat(entry["sz"]),
-		}
-		if rect.SX <= 0 || rect.SZ <= 0 ||
-			math.IsNaN(rect.X) || math.IsNaN(rect.Z) ||
-			math.IsNaN(rect.SX) || math.IsNaN(rect.SZ) ||
-			math.IsInf(rect.X, 0) || math.IsInf(rect.Z, 0) ||
-			math.IsInf(rect.SX, 0) || math.IsInf(rect.SZ, 0) {
-			continue
-		}
-		rects = append(rects, rect)
-	}
-	return rects
-}
-
-func ofcmFloat(value any) float64 {
-	switch typed := value.(type) {
-	case float64:
-		return typed
-	case float32:
-		return float64(typed)
-	case int:
-		return float64(typed)
-	case int64:
-		return float64(typed)
-	}
-	return 0
-}
-
-// ValidateOfcmWater rejects partial footprints at install time. A typo must
-// not silently move a rectangle to the coordinate origin.
-func ValidateOfcmWater(raw, key string) error {
-	data := parseOfcmJSONObject(raw)
-	for _, name := range []string{"waterRects", "waterBounds"} {
-		value, exists := data[name]
-		if !exists {
-			continue
-		}
-		if scoped, ok := value.(map[string]any); ok {
-			matches := 0
-			for name, rows := range scoped {
-				if strings.EqualFold(name, key) {
-					matches++
-					value = rows
-				}
-			}
-			if matches != 1 {
-				return fmt.Errorf("%s needs one entry for %q", name, key)
-			}
-		}
-		rows, ok := value.([]any)
-		if !ok {
-			return fmt.Errorf("%s must be an array", name)
-		}
-		for i, row := range rows {
-			if len(parseOfcmWaterRects([]any{row}, key)) != 1 {
-				return fmt.Errorf("%s[%d] requires finite x,z and positive sx,sz", name, i)
-			}
-		}
-	}
-	return nil
 }

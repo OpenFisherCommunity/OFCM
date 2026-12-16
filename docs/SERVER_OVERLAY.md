@@ -103,6 +103,8 @@ go test -count=1 ./...
 
 抛竿时按玩家当前可用的地图查找 `waterRects` 或旧版 `waterBounds`。查询可使用内容 ID、服务端地点键、地图键或场景名。`properties` 和 `data` 里的 `server_location_key`、`map_key`、`scene_name` 与对应的驼峰写法都能匹配。按地点键分组的矩形使用地图的正式地点键读取，例如通过场景名进入 `harbor` 后仍读取 `waterRects.harbor`。未配置矩形时沿用原版水域判定。
 
+SDK 的 `check`、`pack` 和服务端安装器使用相同的规则检查完整包中声明的 `data.waterRects` 和 `data.waterBounds`。分组时必须有且仅有一组匹配正式地点键（忽略大小写）。每个矩形都要提供有限数值 `x`、`z`、`sx`、`sz`，且 `sx`、`sz` 大于零。
+
 ## 与 SDK 共用的校验
 
 SDK 和安装器调用 `ofcmmod.LoadContent` 读完同一 Mod 的全部服务端内容文件，再检查地图服务点的 ID、旅行配置和商店引用。登录握手可以只携带部分定义。依赖服务端目录的地点模板、鱼种提供方等检查仍在安装时执行。

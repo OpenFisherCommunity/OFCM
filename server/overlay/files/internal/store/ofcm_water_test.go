@@ -73,18 +73,3 @@ func TestOfcmWaterRectsArePlayerScoped(t *testing.T) {
 		t.Fatalf("unbound player found=%v err=%v", found, err)
 	}
 }
-
-func TestOfcmWaterValidation(t *testing.T) {
-	for _, bad := range []string{
-		`{"waterRects":[{"x":10,"sx":6,"sz":4}]}`, `{"waterRects":[{"x":"10","z":2,"sx":6,"sz":4}]}`,
-		`{"waterBounds":[{"x":0,"z":0,"sx":0,"sz":4}]}`, `{"waterRects":{"other":[]}}`,
-		`{"waterRects":{"lake":[],"LAKE":[]}}`,
-	} {
-		if ValidateOfcmWater(bad, "lake") == nil {
-			t.Errorf("accepted %s", bad)
-		}
-	}
-	if err := ValidateOfcmWater(`{"waterBounds":{"LAKE":[{"x":0,"z":-1,"sx":2,"sz":4}]}}`, "lake"); err != nil {
-		t.Fatal(err)
-	}
-}
