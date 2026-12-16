@@ -107,6 +107,7 @@ var tests = new (string Name, Action Run)[]
     ("ofcm rpc client dispatches filtered sse events", OfcmRpcClientDispatchesFilteredSseEvents),
     ("map menu actions retire on navigation and close", MapPageCallbacks),
     ("overlay clicks belong to the current page or confirmation", OverlayActionOwnership),
+    ("shop clicks wait for the same purchase row only", PendingShopPurchases),
     ("shop purchases keep complete row IDs and ignore display labels", ShopPurchaseRowIds),
     ("map prompts fall back to the matching local place title", MapPromptTitles),
     ("only location-bound prompts follow the active bundle map", MapBoundPrompts),
@@ -3534,6 +3535,50 @@ static void OverlayActionOwnership()
     confirm();
     confirm();
     AssertEqual(1, calls);
+}
+
+static void PendingShopPurchases()
+{
+    var ui = new OfcmOverlayUi();
+    var calls = new List<TaskCompletionSource<ModRpcResult>>();
+    using var adapter = new BepInExOfcmUiAdapter(ui, purchase: (_, _, _) =>
+    {
+        var call = new TaskCompletionSource<ModRpcResult>();
+        calls.Add(call);
+        return call.Task;
+    });
+    void Open(string mod, string shop) => adapter.ShowShop(new ModRpcEvent(
+        "open", mod, "ofcm.shop.open",
+        JsonSerializer.Serialize(new { shopId = shop, data = new { items = new[] { new { id = "a" }, new { id = "b" } } } }), 0));
+
+    Open("one", "gear");
+    ui.PurchaseRequested!("a");
+    ui.PurchaseRequested!("a");
+    AssertEqual(1, calls.Count);
+    ui.PurchaseRequested!("b");
+    Open("one", "dock");
+    ui.PurchaseRequested!("a");
+    Open("two", "gear");
+    ui.PurchaseRequested!("a");
+    AssertEqual(4, calls.Count);
+
+    Open("one", "gear");
+    ui.PurchaseRequested!("a");
+    AssertEqual(4, calls.Count);
+    Open("two", "dock");
+    calls[0].SetResult(new ModRpcResult(true, "{}"));
+    Open("one", "gear");
+    ui.PurchaseRequested!("a");
+    calls[1].SetException(new IOException("offline"));
+    ui.PurchaseRequested!("b");
+    AssertEqual(6, calls.Count);
+    calls[4].SetResult(new ModRpcResult(false, "{}", "declined"));
+    ui.PurchaseRequested!("a");
+    AssertEqual(7, calls.Count);
+    calls[6].SetCanceled();
+    ui.PurchaseRequested!("a");
+    AssertEqual(8, calls.Count);
+    foreach (var call in calls) call.TrySetResult(new ModRpcResult(true, "{}"));
 }
 
 static void ShopPurchaseRowIds()

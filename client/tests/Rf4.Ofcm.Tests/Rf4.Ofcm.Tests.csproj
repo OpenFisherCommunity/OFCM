@@ -14,6 +14,7 @@
     <Compile Include="..\..\src\Rf4.Ofcm.BepInEx\BepInExNativePanelService.cs" Link="BepInExNativePanelService.cs" />
     <Compile Include="..\..\src\Rf4.Ofcm.BepInEx\AssetLoaderPlan.cs" Link="AssetLoaderPlan.cs" />
     <Compile Include="..\..\src\Rf4.Ofcm.BepInEx\OverlayAction.cs" Link="OverlayAction.cs" />
+    <Compile Include="..\..\src\Rf4.Ofcm.BepInEx\BepInExOfcmUiAdapter.cs" Link="BepInExOfcmUiAdapter.cs" />
     <Compile Include="..\..\src\Rf4.Ofcm.BepInEx\MapSceneMediaRuntime.cs" Link="MapSceneMediaRuntime.cs" />
     <Compile Include="..\..\src\Rf4.Ofcm.BepInEx\MapArrival.cs" Link="MapArrival.cs" />
     <Compile Include="..\..\src\Rf4.Ofcm.BepInEx\MapPlaceReply.cs" Link="MapPlaceReply.cs" />
