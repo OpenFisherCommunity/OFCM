@@ -342,9 +342,8 @@ internal sealed class ContentRegistry : IContentCatalog
                     var asset = _assets.TryGetValue(id, out var local)
                         ? local.Definition : providers?.GetValueOrDefault(id);
                     // Untyped legacy textures and assets provided at runtime remain valid.
-                    if (asset == null || asset.Kind is AssetContentKind.UiTexture or AssetContentKind.ItemTexture) return;
-                    if (asset.Kind is AssetContentKind.AudioClip or AssetContentKind.UiSprite ||
-                        asset.AssetPath.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase))
+                    if (asset == null) return;
+                    if (AssetLoadPlan.For(asset.Kind, asset.AssetPath) is not (AssetLoadType.Untyped or AssetLoadType.Texture2D))
                         throw new InvalidDataException($"Map '{map.Id}' mapViews.{field} requires Texture2D; " +
                             $"'{id}' loads as {asset.Kind} at '{asset.AssetPath}'.");
                 }
@@ -362,7 +361,7 @@ internal sealed class ContentRegistry : IContentCatalog
                     Require(map.Id, $"sceneObjects[{obj.Id}].assetId", obj.AssetId);
                     var prefab = _assets.TryGetValue(obj.AssetId, out var asset)
                         ? asset.Definition : providers?.GetValueOrDefault(obj.AssetId);
-                    if (prefab != null && !prefab.AssetPath.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase))
+                    if (prefab != null && AssetLoadPlan.For(prefab.Kind, prefab.AssetPath) != AssetLoadType.GameObject)
                         throw new InvalidDataException($"Map '{map.Id}' object '{obj.Id}' requires a prefab at '{obj.AssetId}'.");
                 }
             }
