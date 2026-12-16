@@ -191,19 +191,21 @@ func TestOfcmItemOriginSurvivesBindingChange(t *testing.T) {
 	if err := ofcmschema.Apply(ctx, db.SQL); err != nil {
 		t.Fatal(err)
 	}
-	save := func(hash string, category int64) {
+	save := func(hash string, category int64, config string) {
 		if err := db.SaveOfcmContentPack(ctx, OfcmContentPack{
 			ContentHash: hash, APIVersion: "ofcm.v1", ClientID: "test",
 			ModsJSON: `[]`, CapabilitiesJSON: `[]`, ManifestJSON: `{}`,
 		}, []OfcmItemDef{{
 			ItemID: "ofcm_origin_item", NumericID: 16435, ContentHash: hash,
-			DisplayName: hash, Category: category, AttrsJSON: `{}`,
+			DisplayName: hash, Category: category, ConfigType: config, AttrsJSON: `{}`,
 		}}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	save("origin-a", 28)
-	save("origin-b", 27)
+	save("origin-a", 28, "float")
+	save("origin-b", 27, "float")
+	save("origin-c", 28, "other")
+	save("origin-d", 28, "float")
 	tx, err := db.SQL.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -214,18 +216,31 @@ func TestOfcmItemOriginSurvivesBindingChange(t *testing.T) {
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	activateTestOfcmBinding(t, db.SQL, 1003, "origin-b")
-	if err := db.BindOfcmItemNumericIDs(ctx, 1003, "origin-b", []OfcmItemBinding{{
-		SystemID: "ofcm_origin_item", NumericID: 26435,
-	}}); err != nil {
+	it := &Item{GUID: "0123456789abcdef0123456789abcdef", UID: 1003, ItemID: "ofcm_origin_item", NumericID: 16435}
+	check := func(owner, want int64) {
+		t.Helper()
+		def, err := db.GetItemDefForItem(WithItemOwner(ctx, owner), it)
+		if err != nil || def == nil || def.Category != 28 || def.ContentHash != "origin-a" || def.NumericID != want {
+			t.Fatalf("owner %d: want original definition with id %d, got %+v err=%v", owner, want, def, err)
+		}
+	}
+	for _, tc := range []struct {
+		hash string
+		want int64
+	}{{"origin-b", 16435}, {"origin-c", 16435}, {"origin-d", 26435}} {
+		activateTestOfcmBinding(t, db.SQL, it.UID, tc.hash)
+		if err := db.BindOfcmItemNumericIDs(ctx, it.UID, tc.hash, []OfcmItemBinding{{
+			SystemID: it.ItemID, NumericID: 26435,
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		check(it.UID, tc.want)
+	}
+	check(1004, 16435)
+	if _, err := db.SQL.ExecContext(ctx, "UPDATE gw_ofcm_binding SET expires_at=0 WHERE userid=?", it.UID); err != nil {
 		t.Fatal(err)
 	}
-	def, err := db.GetItemDefForItem(WithItemOwner(ctx, 1003), &Item{
-		GUID: "0123456789abcdef0123456789abcdef", UID: 1003, ItemID: "ofcm_origin_item", NumericID: 16435,
-	})
-	if err != nil || def.Category != 28 || def.ContentHash != "origin-a" {
-		t.Fatalf("origin def=%+v err=%v", def, err)
-	}
+	check(it.UID, 16435)
 }
 
 func TestOfcmTemplateScopeAndRollback(t *testing.T) {

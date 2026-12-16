@@ -864,7 +864,7 @@ index eee3def..d11a31f 100644
  			}
  			changed := anim != st.LastAnim
 diff --git a/internal/gameserver/items.go b/internal/gameserver/items.go
-index c1fa45f..9684c74 100644
+index c1fa45f..5b0ea98 100644
 --- a/internal/gameserver/items.go
 +++ b/internal/gameserver/items.go
 @@ -386,6 +386,9 @@ func fieldCSName(class string, idx int) string {
@@ -877,16 +877,39 @@ index c1fa45f..9684c74 100644
  	fields, err := FieldsFromJSON(it.FieldsJSON)
  	if err != nil {
  		return nil, err
-@@ -411,7 +414,7 @@ func (s *Server) ItemToTree(ctx context.Context, it *store.Item) (*proto.Value,
+@@ -411,11 +414,18 @@ func (s *Server) ItemToTree(ctx context.Context, it *store.Item) (*proto.Value,
  	}
- 
+
  	// 状态位零值兜底（存量行为 0 → 客户端当未初始化）
 -	def, derr := s.DB.GetItemDef(ctx, it.NumericID)
 +	def, derr := s.DB.GetItemDefForItem(ctx, it)
  	if derr != nil {
  		def = nil
  	}
-@@ -578,6 +581,7 @@ func (s *Server) canonicalizeItemPhysicalFields(ctx context.Context, it *store.I
+ 	if def != nil {
++		// A different client can assign another catalog ID to the same OFCM item.
++		// Only change the outgoing tree, never the saved row or FieldsJSON.
++		if def.ContentHash != "" && def.NumericID > 0 {
++			if idx := fieldIdxByCS(class, csNumericID); idx >= 0 && idx < obj.FieldCount() {
++				obj.Fields[idx].Num = ptrU64(uint64(def.NumericID))
++			}
++		}
+ 		stateFlagsZeroFill(class, obj, def)
+ 		// 先补齐嵌套子配置，再按定义+条件统一投影物理字段。这里不是“零值兜底”：
+ 		// 强度、曳力、成色、容器枚举都由权威数据推导，保证发给客户端的树一致。
+@@ -439,7 +449,10 @@ func (s *Server) ItemToTree(ctx context.Context, it *store.Item) (*proto.Value,
+ 		return nil, err
+ 	}
+ 	if isLureRow(it) {
+-		if err := s.projectLureHookSlots(ctx, it, obj); err != nil {
++		if derr != nil {
++			return nil, fmt.Errorf("lure definition unavailable: %w", derr)
++		}
++		if err := s.projectLureHookSlots(ctx, it, obj, def); err != nil {
+ 			return nil, err
+ 		}
+ 		// 拟饵 f1（nkogmkobfng）现在只承载物理下沉系数：旧的活动钩下标
+@@ -578,6 +591,7 @@ func (s *Server) canonicalizeItemPhysicalFields(ctx context.Context, it *store.I
  	if s.DB == nil || it == nil || len(fields) == 0 {
  		return false
  	}
@@ -894,7 +917,7 @@ index c1fa45f..9684c74 100644
  	changed := false
  	class := it.WireClass
  	for _, pair := range []struct {
-@@ -605,7 +609,7 @@ func (s *Server) canonicalizeItemPhysicalFields(ctx context.Context, it *store.I
+@@ -605,7 +619,7 @@ func (s *Server) canonicalizeItemPhysicalFields(ctx context.Context, it *store.I
  		}
  	}
  
@@ -903,7 +926,18 @@ index c1fa45f..9684c74 100644
  	if err != nil || def == nil {
  		return changed
  	}
-@@ -1407,6 +1411,7 @@ func (s *Server) reclassifyStoredItem(ctx context.Context, it *store.Item, def *
+@@ -823,8 +837,8 @@ func setWireFloat(fields []proto.Field, class string, idx int, v float64) bool {
+
+ // rebuildRod 鱼竿 idx {0,1,2,3,4,5,16,18} 动态重建。
+ func (s *Server) rebuildRod(ctx context.Context, it *store.Item, obj *proto.Value) error {
+-	def, err := s.DB.GetItemDef(ctx, it.NumericID)
+-	if err != nil {
++	def, err := s.DB.GetItemDefForItem(ctx, it)
++	if err != nil || def == nil {
+ 		return nil // 无定义：保留快照
+ 	}
+ 	// 出厂部件 f0/f1/f2（attrs: ajkflmejnih/ofpkgghjmmf/ddbadcmdkcl，值是内嵌
+@@ -1407,6 +1421,7 @@ func (s *Server) reclassifyStoredItem(ctx context.Context, it *store.Item, def *
  // CreateItem 按 itemID 创建新实例并入包，返回数据库行。
  // 查不到定义时返回错误，由调用方处理退款。
  func (s *Server) CreateItem(ctx context.Context, uid int64, itemID, container string, units int64) (*store.Item, error) {
@@ -911,7 +945,7 @@ index c1fa45f..9684c74 100644
  	def, err := s.DB.GetItemDefByItemID(ctx, itemID)
  	if err != nil || def == nil {
  		return nil, fmt.Errorf("物品定义不存在: %s", itemID)
-@@ -1481,7 +1486,8 @@ func (s *Server) CreateItem(ctx context.Context, uid int64, itemID, container st
+@@ -1481,7 +1496,8 @@ func (s *Server) CreateItem(ctx context.Context, uid int64, itemID, container st
  
  	it := &store.Item{
  		GUID: guid, UID: uid, ItemID: def.ItemID, NumericID: def.NumericID,
@@ -921,7 +955,7 @@ index c1fa45f..9684c74 100644
  		Qty: rowQty, Durability: 1.0, Workmanship: 1.0,
  		CreatedTS: float64(time.Now().Unix()),
  	}
-@@ -1584,6 +1590,7 @@ func (s *Server) insertPreparedRows(ctx context.Context, rows []*store.Item) err
+@@ -1584,6 +1600,7 @@ func (s *Server) insertPreparedRows(ctx context.Context, rows []*store.Item) err
  // grantItemUnits 发放 units 件物品并返回全部新行：可堆叠类别合并成一行，
  // 梦鱼券按件建行。管理指令、礼包等按「件数」发东西的入口都走这里。
  func (s *Server) grantItemUnits(ctx context.Context, uid int64, itemID, container string, units int64) ([]*store.Item, error) {
@@ -929,7 +963,7 @@ index c1fa45f..9684c74 100644
  	def, err := s.DB.GetItemDefByItemID(ctx, itemID)
  	if err != nil || def == nil {
  		return nil, fmt.Errorf("物品定义不存在: %s", itemID)
-@@ -1607,6 +1614,7 @@ func (s *Server) grantItemUnits(ctx context.Context, uid int64, itemID, containe
+@@ -1607,6 +1624,7 @@ func (s *Server) grantItemUnits(ctx context.Context, uid int64, itemID, containe
  
  // AddToStack 为可堆叠物品合并数量，返回现有物品或新行。
  func (s *Server) AddToStack(ctx context.Context, uid int64, itemID, container string, units int64) (*store.Item, bool, error) {
@@ -2009,3 +2043,52 @@ index 4095ab6..6238b40 100644
  			sess.weatherMu.RLock()
  			plan, ok = sess.weatherPlans[level]
  			sess.weatherMu.RUnlock()
+diff --git a/internal/gameserver/lure_hook_slots.go b/internal/gameserver/lure_hook_slots.go
+index 01977e4..4b9b11e 100644
+--- a/internal/gameserver/lure_hook_slots.go
++++ b/internal/gameserver/lure_hook_slots.go
+@@ -50,13 +50,17 @@ func (s *Server) loadLureHookPositions(ctx context.Context, lure *store.Item, it
+ 		return nil, fmt.Errorf("lure definition missing")
+ 	}
+ 	cfgs, _ := defAttrs(def)[lureHooksAttr].([]any)
++	return s.readLureHookPositions(ctx, lure, items, len(cfgs))
++}
++
++func (s *Server) readLureHookPositions(ctx context.Context, lure *store.Item, items []*proto.Value, capacity int) ([]string, error) {
+ 	raw, _, err := s.DB.KVGet(ctx, lureHookPositionsKey+lure.GUID)
+ 	// Purchased and legacy lures may not have a position record yet.
+ 	// Match the transactional reader: missing metadata uses factory positions.
+ 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+ 		return nil, err
+ 	}
+-	return reconcileLureHookPositions(lure.GUID, len(cfgs), raw, items)
++	return reconcileLureHookPositions(lure.GUID, capacity, raw, items)
+ }
+
+ func reconcileLureHookPositions(lureGUID string, capacity int, raw string, items []*proto.Value) ([]string, error) {
+@@ -154,15 +158,11 @@ func lureHookConfigs(def *store.ItemDef) ([]any, error) {
+
+ // Project slot positions only into outgoing trees. No nulls are written to
+ // FieldsJSON and no inventory items are created for empty positions.
+-func (s *Server) projectLureHookSlots(ctx context.Context, row *store.Item, obj *proto.Value) error {
++func (s *Server) projectLureHookSlots(ctx context.Context, row *store.Item, obj *proto.Value, def *store.ItemDef) error {
+ 	idx := lureHookFieldIndex(row.WireClass)
+ 	if idx < 0 || idx >= len(obj.Fields) {
+ 		return fmt.Errorf("lure hook field missing")
+ 	}
+-	def, err := s.DB.GetItemDef(ctx, row.NumericID)
+-	if err != nil {
+-		return fmt.Errorf("lure definition unavailable: %w", err)
+-	}
+ 	cfgs, err := lureHookConfigs(def)
+ 	if err != nil {
+ 		return err
+@@ -178,7 +178,7 @@ func (s *Server) projectLureHookSlots(ctx context.Context, row *store.Item, obj
+ 		}
+ 		return fmt.Errorf("lure hook array missing")
+ 	}
+-	positions, err := s.loadLureHookPositions(ctx, row, list.Items)
++	positions, err := s.readLureHookPositions(ctx, row, list.Items, len(cfgs))
+ 	if err != nil {
+ 		return err
+ 	}
