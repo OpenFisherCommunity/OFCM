@@ -285,7 +285,7 @@ internal sealed class ContentRegistry : IContentCatalog
 
     internal IEnumerable<PlannedBundle> Bundles() => _bundles.Values;
 
-    private static bool ExportsFish(FishContentDefinition fish) =>
+    internal static bool ExportsFish(FishContentDefinition fish) =>
         fish.Properties.GetValueOrDefault("exportFish") == "true";
 
     internal void ValidateFishProviders(ModManifest manifest,

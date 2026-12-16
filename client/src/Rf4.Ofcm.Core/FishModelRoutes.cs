@@ -2,7 +2,12 @@ using Rf4.Ofcm.Api;
 
 namespace Rf4.Ofcm.Core;
 
-public sealed record PlannedFish(string ModId, string ContentId, string FishKey, IReadOnlyList<string> ModelAssetIds);
+public sealed record PlannedFish(string ModId, string ContentId, string FishKey, IReadOnlyList<string> ModelAssetIds)
+{
+    public IReadOnlyList<string> MapKeys { get; init; } = Array.Empty<string>();
+    public double Weight { get; init; } = 1;
+    public bool ExportFish { get; init; }
+}
 
 public sealed record FishModelRoute(string FishKey, string RequestId, string AssetId, bool Family);
 

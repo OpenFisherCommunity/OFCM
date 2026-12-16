@@ -61,9 +61,21 @@ function Test-ContentPreflight([string]$Cli, [string]$Work) {
             )
         }}
     }
-    @{content=$maps} | ConvertTo-Json -Depth 8 | Set-Content "$bay\maps.json"
+    $fish = @(
+        @{id='example.bay.silver';kind='fish';fishKey='@silver';mapKeys=@('south','north');weight=2.5}
+        @{id='example.bay.shared';kind='fish';fishKey='perch';properties=@{exportFish='true'}}
+    )
+    @{content=($maps + $fish)} | ConvertTo-Json -Depth 8 | Set-Content "$bay\maps.json"
     $report = Invoke-PackageTest $Cli @('validate',$set,'--json') | ConvertFrom-Json
     if ($report.maps.Count -ne 2) { throw 'Missing map reports' }
+    $resident = $report.fish | Where-Object contentId -eq 'example.bay.silver'
+    $shared = $report.fish | Where-Object contentId -eq 'example.bay.shared'
+    if ($report.fish.Count -ne 2 -or $resident.fishKey -cnotlike 'ofcm_*_silver' -or
+        ($resident.mapKeys -join ',') -cne 'south,north' -or $resident.weight -ne 2.5 -or
+        $resident.exportFish -ne $false -or $shared.exportFish -ne $true -or
+        $null -eq $shared.mapKeys -or $shared.mapKeys.Count -ne 0 -or $shared.weight -ne 1) {
+        throw 'Incorrect fish map bindings'
+    }
     foreach ($map in $report.maps) {
         if ($map.places.Count -ne 2 -or $map.places[0].poiId -cne 'dock' -or
             $map.places[0].shopId -cne "example.bay.shop.$($map.mapKey)" -or $null -ne $map.places[1].shopId) {

@@ -107,6 +107,8 @@ $verified | Select-Object id, version, clientRuntime, serverRuntime, dependencie
 
 静态检查覆盖声明的内容 ID、物品、鱼种、地图标识、资源替换目标、原生文件和场景。发现冲突时，全部冲突方及依赖它们的 Mod 都从加载计划中移除。单包完整性仍用 `check` 检查，补丁基线用玩家端 `native plan` 检查。动态注册的内容只能在执行时校验。
 
+`validate --json` 中，`fish[]` 的 `mapKeys`、`weight`（默认 1）和 `exportFish` 分别表示鱼种声明的水域、权重和是否允许其他 Mod 引用。只导出供其他包引用的鱼种可以有空的 `mapKeys`。`maps[].roster` 仍只列出地图显式声明的鱼种；这两处均为静态声明，实际投放以服务端为准。
+
 签名使用 `bin/ofcm-sign.exe` 的 keygen、sign、verify。签名前确认成品不再变化，密钥另存。参数见 [签名](SIGNING.md)。可选的 Bundle 工具位于 SDK 根目录的 `tools/bundle`，请使用 Python 3.11 或更高版本的独立虚拟环境安装同目录下的 requirements.txt。
 
 ### 独立资源的导出与预检

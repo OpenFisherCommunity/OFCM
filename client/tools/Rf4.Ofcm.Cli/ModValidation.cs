@@ -70,7 +70,8 @@ internal sealed record ModValidation(int Manifests, int Disabled, IReadOnlyList<
                     modelAssetId = g.ModelAssetId, iconAssetId = g.IconAssetId,
                     materialAssetId = g.MaterialAssetId, textureAssetId = g.TextureAssetId, textureProperty = g.TextureProperty }),
                 fish = Fish.Select(row => new { modId = row.ModId, contentId = row.ContentId,
-                    fishKey = row.FishKey, modelAssetIds = row.ModelAssetIds }),
+                    fishKey = row.FishKey, modelAssetIds = row.ModelAssetIds,
+                    mapKeys = row.MapKeys, weight = row.Weight, exportFish = row.ExportFish }),
                 items = Items.Select(item => new { modId = item.ModId, contentId = item.ContentId, systemId = item.SystemId }),
                 issues = Issues.Select(issue => new { stage = issue.Stage, modId = issue.ModId, message = issue.Message })
             }));
