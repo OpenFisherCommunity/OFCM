@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Rf4.Ofcm.Api;
 
 namespace Rf4.Ofcm.Core;
 
@@ -148,12 +149,12 @@ public static class OfcmUiPresentationParser
         return new OfcmShopPresentation(id, title, items);
     }
 
-    public static OfcmInteractionPresentation? ParseInteraction(string payloadJson)
+    public static OfcmInteractionPresentation? ParseInteraction(string payloadJson) =>
+        TryParseObject(payloadJson, out var root) ? ParseInteraction(root, null) : null;
+
+    public static OfcmInteractionPresentation? ParseInteraction(JsonElement root, MapContentDefinition? map)
     {
-        if (!TryParseObject(payloadJson, out var root))
-        {
-            return null;
-        }
+        if (root.ValueKind != JsonValueKind.Object) return null;
         var mapId = ReadString(root, "mapId");
         var poiId = ReadString(root, "poiId");
         if (string.IsNullOrWhiteSpace(mapId) || string.IsNullOrWhiteSpace(poiId))
@@ -167,6 +168,11 @@ public static class OfcmUiPresentationParser
         {
             title = ReadString(properties, "displayName");
             detail = ReadString(properties, "prompt");
+        }
+        // The gateway sends the point's properties, but not its top-level displayName.
+        if (string.IsNullOrWhiteSpace(title) && map != null && map.Id == mapId)
+        {
+            title = map.PointsOfInterest.FirstOrDefault(point => point.Id == poiId)?.DisplayName ?? "";
         }
         if (string.IsNullOrWhiteSpace(title))
         {

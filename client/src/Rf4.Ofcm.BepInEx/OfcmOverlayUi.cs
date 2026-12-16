@@ -136,9 +136,11 @@ public sealed partial class OfcmOverlayUi : MonoBehaviour
             OverlayAction.Bind(confirm, () => _confirm, () => CloseConfirm(runCallback: false))));
     }
 
-    public void ShowInteractionPrompt(string payloadJson)
+    public void ShowInteractionPrompt(string payloadJson) =>
+        ShowInteractionPrompt(OfcmUiPresentationParser.ParseInteraction(payloadJson));
+
+    internal void ShowInteractionPrompt(OfcmInteractionPresentation? prompt)
     {
-        var prompt = OfcmUiPresentationParser.ParseInteraction(payloadJson);
         if (prompt is null)
         {
             return;

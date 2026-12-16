@@ -39,15 +39,10 @@ internal sealed class BepInExOfcmUiAdapter : IDisposable
         _fallback?.Invoke(presentation.ChatText);
     }
 
-    public void ShowInteractionPrompt(ModRpcEvent value)
+    public void ShowInteractionPrompt(OfcmInteractionPresentation prompt)
     {
-        _ui.ShowInteractionPrompt(value.PayloadJson);
-        if (_ui.IsAvailable)
-        {
-            return;
-        }
-        var prompt = OfcmUiPresentationParser.ParseInteraction(value.PayloadJson);
-        if (prompt is not null)
+        _ui.ShowInteractionPrompt(prompt);
+        if (!_ui.IsAvailable)
         {
             _fallback?.Invoke($"{prompt.Title}: {prompt.Detail}");
         }
