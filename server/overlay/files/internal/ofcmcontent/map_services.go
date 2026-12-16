@@ -54,6 +54,7 @@ func validateMapServices(d ContentDefinition, travel bool, shops map[string]Cont
 	if err != nil {
 		return err
 	}
+	checkedShops := map[string]bool{}
 	seen := map[string]bool{}
 	for _, p := range points {
 		id := strings.ToLower(strings.TrimSpace(p.ID))
@@ -81,11 +82,12 @@ func validateMapServices(d ContentDefinition, travel bool, shops map[string]Cont
 		if p.Kind != "shop" || !ok || shop.OwnerModID != d.OwnerModID {
 			return fmt.Errorf("map %s POI %s requires same-Mod shop %q", d.ID, p.ID, *options.ShopID)
 		}
-		var shelf struct {
-			Items []json.RawMessage `json:"items"`
+		if checkedShops[shop.ID] {
+			continue
 		}
-		if json.Unmarshal(shop.Data, &shelf) != nil || shelf.Items == nil {
-			return fmt.Errorf("map %s POI %s: shop %s requires data.items", d.ID, p.ID, shop.ID)
+		checkedShops[shop.ID] = true
+		if err := validateMapShop(shop.Data); err != nil {
+			return fmt.Errorf("map %s POI %s: shop %s %w", d.ID, p.ID, shop.ID, err)
 		}
 	}
 	return nil

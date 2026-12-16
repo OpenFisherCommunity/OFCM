@@ -8,20 +8,12 @@ import (
 	"math"
 	"strings"
 
+	"rf4server/internal/ofcmcontent"
 	"rf4server/internal/proto"
 	"rf4server/internal/store"
 )
 
-type OfcmShopPurchaseItem struct {
-	ID          string `json:"id"`
-	ItemID      string `json:"itemId"`
-	SystemID    string `json:"systemId"`
-	DisplayName string `json:"displayName"`
-	Currency    string `json:"currency"`
-	Price       int64  `json:"price"`
-	Silver      int64  `json:"silver"`
-	Gold        int64  `json:"gold"`
-}
+type OfcmShopPurchaseItem = ofcmcontent.ShopPurchaseItem
 
 type OfcmShopPurchaseResult struct {
 	ShopID        string `json:"shopId"`
