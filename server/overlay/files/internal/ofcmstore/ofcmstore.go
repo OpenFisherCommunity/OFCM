@@ -157,7 +157,7 @@ func (r *Repository) InstallPackage(ctx context.Context, pkg ofcmmod.Package) er
 					return err
 				}
 			}
-			if err := r.replaceMapPOIs(ctx, tx, contentHash, definition.ID, definition.Data); err != nil {
+			if err := store.ReplaceOfcmMapPOIs(ctx, tx, contentHash, definition.ID, definition.Data); err != nil {
 				return err
 			}
 		case "shop":
@@ -213,49 +213,6 @@ func (r *Repository) saveItems(ctx context.Context, pkg ofcmmod.Package, items [
 		ModsJSON: marshalMods(pkg), CapabilitiesJSON: marshalStringSlice(pkg.Manifest.Server.Capabilities),
 		ManifestJSON: marshalManifest(pkg),
 	}, serverItems)
-}
-
-func (r *Repository) replaceMapPOIs(ctx context.Context, tx *sql.Tx, contentHash, mapID string, data json.RawMessage) error {
-	if _, err := tx.ExecContext(ctx, `DELETE FROM ofcm_map_poi WHERE content_hash=? AND map_content_id=?`, contentHash, mapID); err != nil {
-		return err
-	}
-	var parsed struct {
-		PointsOfInterest []struct {
-			ID          string         `json:"id"`
-			Kind        string         `json:"kind"`
-			Position    []float64      `json:"position"`
-			Rotation    []float64      `json:"rotation"`
-			Interaction string         `json:"interaction"`
-			Properties  map[string]any `json:"properties"`
-		} `json:"pointsOfInterest"`
-	}
-	if len(data) == 0 || json.Unmarshal(data, &parsed) != nil {
-		return nil
-	}
-	for _, poi := range parsed.PointsOfInterest {
-		poi.ID = strings.TrimSpace(poi.ID)
-		if poi.ID == "" {
-			return fmt.Errorf("map %s contains POI without id", mapID)
-		}
-		position := [3]float64{}
-		for i := 0; i < len(poi.Position) && i < len(position); i++ {
-			position[i] = poi.Position[i]
-		}
-		rotation := [4]float64{0, 0, 0, 1}
-		for i := 0; i < len(poi.Rotation) && i < len(rotation); i++ {
-			rotation[i] = poi.Rotation[i]
-		}
-		properties, _ := json.Marshal(poi.Properties)
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO ofcm_map_poi(content_hash,map_content_id,poi_id,kind,position_x,position_y,position_z,
-			  rotation_x,rotation_y,rotation_z,rotation_w,interaction,properties_json)
-			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-			contentHash, mapID, poi.ID, poi.Kind, position[0], position[1], position[2],
-			rotation[0], rotation[1], rotation[2], rotation[3], poi.Interaction, string(properties)); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func (r *Repository) replaceShop(ctx context.Context, tx *sql.Tx, contentHash, modID string, definition ofcmcontent.ContentDefinition, now float64) error {
