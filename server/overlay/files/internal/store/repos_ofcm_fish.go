@@ -49,6 +49,18 @@ func (d *DB) IndexOfcmFishContent(
 		return err
 	}
 	defer tx.Rollback()
+	if err := IndexOfcmFishContentTx(ctx, tx, contentHash, definitions); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// IndexOfcmFishContentTx updates both projections before definitions become visible.
+func IndexOfcmFishContentTx(ctx context.Context, tx *sql.Tx, contentHash string, definitions []OfcmContentDefinition) error {
+	contentHash = strings.TrimSpace(contentHash)
+	if contentHash == "" {
+		return fmt.Errorf("invalid OFCM fish content")
+	}
 	if _, err := tx.ExecContext(ctx,
 		`DELETE FROM ofcm_fish_definition WHERE content_hash=?`, contentHash); err != nil {
 		return err
@@ -105,7 +117,7 @@ func (d *DB) IndexOfcmFishContent(
 			}
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 func parseOfcmFishDefinition(

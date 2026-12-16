@@ -82,14 +82,14 @@ func (r *Repository) InstallPackage(ctx context.Context, pkg ofcmmod.Package) er
 			}
 		}
 	}
-	if err := r.saveItems(ctx, pkg, content.Items, contentHash); err != nil {
-		return err
-	}
 	tx, err := r.db.SQL.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	if err := saveItems(ctx, tx, pkg, content.Items, contentHash); err != nil {
+		return err
+	}
 	now := float64(time.Now().Unix())
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO ofcm_mod_install(mod_id,version,protocol,contract_hash,server_hash,expected_client_hash,
@@ -129,6 +129,7 @@ func (r *Repository) InstallPackage(ctx context.Context, pkg ofcmmod.Package) er
 	if _, err := tx.ExecContext(ctx, "DELETE FROM ofcm_map_travel WHERE mod_id=?", pkg.Manifest.ID); err != nil {
 		return err
 	}
+	definitions := make([]store.OfcmContentDefinition, 0, len(content.Definitions))
 	for _, definition := range content.Definitions {
 		properties, err := json.Marshal(definition.Properties)
 		if err != nil {
@@ -138,8 +139,13 @@ func (r *Repository) InstallPackage(ctx context.Context, pkg ofcmmod.Package) er
 		if len(data) == 0 {
 			data = json.RawMessage("{}")
 		}
+		definitions = append(definitions, store.OfcmContentDefinition{
+			ContentHash: contentHash, ContentID: definition.ID, ModID: pkg.Manifest.ID,
+			Kind: definition.Kind, DisplayName: definition.DisplayName,
+			PropertiesJSON: string(properties), DataJSON: string(data),
+		})
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO ofcm_content_definition(content_hash,content_id,mod_id,kind,display_name,
+   INSERT INTO ofcm_content_definition(content_hash,content_id,mod_id,kind,display_name,
 			                                     properties_json,data_json,updated_at)
 			VALUES(?,?,?,?,?,?,?,?)
 			ON CONFLICT(content_hash,content_id) DO UPDATE SET
@@ -166,29 +172,13 @@ func (r *Repository) InstallPackage(ctx context.Context, pkg ofcmmod.Package) er
 			}
 		}
 	}
-	if err := tx.Commit(); err != nil {
+	if err := store.IndexOfcmFishContentTx(ctx, tx, contentHash, definitions); err != nil {
 		return err
 	}
-	definitions := make([]store.OfcmContentDefinition, 0, len(content.Definitions))
-	for _, definition := range content.Definitions {
-		properties, err := json.Marshal(definition.Properties)
-		if err != nil {
-			return err
-		}
-		data := definition.Data
-		if len(data) == 0 {
-			data = json.RawMessage("{}")
-		}
-		definitions = append(definitions, store.OfcmContentDefinition{
-			ContentHash: contentHash, ContentID: definition.ID, ModID: pkg.Manifest.ID,
-			Kind: definition.Kind, DisplayName: definition.DisplayName,
-			PropertiesJSON: string(properties), DataJSON: string(data),
-		})
-	}
-	return r.db.IndexOfcmFishContent(ctx, contentHash, definitions)
+	return tx.Commit()
 }
 
-func (r *Repository) saveItems(ctx context.Context, pkg ofcmmod.Package, items []ofcmcontent.ItemDefinition, contentHash string) error {
+func saveItems(ctx context.Context, tx *sql.Tx, pkg ofcmmod.Package, items []ofcmcontent.ItemDefinition, contentHash string) error {
 	if len(items) == 0 {
 		return nil
 	}
@@ -208,7 +198,7 @@ func (r *Repository) saveItems(ctx context.Context, pkg ofcmmod.Package, items [
 			AssetIDsJSON: string(assets),
 		})
 	}
-	return r.db.SaveOfcmContentPack(ctx, store.OfcmContentPack{
+	return store.SaveOfcmContentPackTx(ctx, tx, store.OfcmContentPack{
 		ContentHash: contentHash, APIVersion: ofcmcontent.APIVersion, ClientID: "server-pack",
 		ModsJSON: marshalMods(pkg), CapabilitiesJSON: marshalStringSlice(pkg.Manifest.Server.Capabilities),
 		ManifestJSON: marshalManifest(pkg),

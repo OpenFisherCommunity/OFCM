@@ -68,17 +68,34 @@ func ItemOwnerFromContext(ctx context.Context) int64 {
 // SaveOfcmContentPack 持久化一个内容哈希对应的物品定义。定义不再拥有全局
 // numericId；同一件物品在不同玩家客户端上可以拿到不同数字 ID。
 func (d *DB) SaveOfcmContentPack(ctx context.Context, pack OfcmContentPack, items []OfcmItemDef) error {
+	return d.SaveOfcmHandshake(ctx, pack, items, nil)
+}
+
+// SaveOfcmHandshake commits the immutable item and content namespaces together.
+// A failed projection must not reserve the hash for a subsequent handshake.
+func (d *DB) SaveOfcmHandshake(ctx context.Context, pack OfcmContentPack, items []OfcmItemDef, definitions []OfcmContentDefinition) error {
 	if d == nil || d.SQL == nil {
 		return fmt.Errorf("store unavailable")
-	}
-	if strings.TrimSpace(pack.ContentHash) == "" {
-		return fmt.Errorf("empty content hash")
 	}
 	tx, err := d.SQL.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	if err := SaveOfcmContentPackTx(ctx, tx, pack, items); err != nil {
+		return err
+	}
+	if err := saveOfcmContentDefinitionsTx(ctx, tx, strings.TrimSpace(pack.ContentHash), definitions); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// SaveOfcmContentPackTx stages items in the caller's install or handshake transaction.
+func SaveOfcmContentPackTx(ctx context.Context, tx *sql.Tx, pack OfcmContentPack, items []OfcmItemDef) error {
+	if strings.TrimSpace(pack.ContentHash) == "" {
+		return fmt.Errorf("empty content hash")
+	}
 	now := float64(time.Now().Unix())
 	result, err := tx.ExecContext(ctx, `
 		INSERT INTO ofcm_content_pack(content_hash, api_version, client_id, mods_json, capabilities_json,
@@ -97,7 +114,7 @@ func (d *DB) SaveOfcmContentPack(ctx context.Context, pack OfcmContentPack, item
 	if inserted == 0 {
 		// A content hash is an immutable namespace. Once definitions exist for it,
 		// a later client cannot replace them by reusing the same hash string.
-		return tx.Commit()
+		return nil
 	}
 	items, err = resolveOfcmItemTemplates(ctx, tx, items)
 	if err != nil {
@@ -131,7 +148,7 @@ func (d *DB) SaveOfcmContentPack(ctx context.Context, pack OfcmContentPack, item
 			return err
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 // BindOfcmItemNumericIDs 将客户端实际分配的 numericId 绑定到当前玩家和内容包。
@@ -366,6 +383,16 @@ func (d *DB) SaveOfcmContentDefinitions(ctx context.Context, contentHash string,
 		return err
 	}
 	defer tx.Rollback()
+	if err := saveOfcmContentDefinitionsTx(ctx, tx, contentHash, definitions); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func saveOfcmContentDefinitionsTx(ctx context.Context, tx *sql.Tx, contentHash string, definitions []OfcmContentDefinition) error {
+	if len(definitions) == 0 {
+		return nil
+	}
 	// Reserve the WAL writer before taking a read snapshot. If the game
 	// server commits during login, upgrading a stale snapshot would fail
 	// with SQLITE_BUSY_SNAPSHOT instead of waiting for busy_timeout.
@@ -379,7 +406,7 @@ func (d *DB) SaveOfcmContentDefinitions(ctx context.Context, contentHash string,
 		return err
 	}
 	if existing > 0 {
-		return tx.Commit()
+		return nil
 	}
 	now := float64(time.Now().Unix())
 	seen := make(map[string]struct{}, len(definitions))
@@ -419,10 +446,7 @@ func (d *DB) SaveOfcmContentDefinitions(ctx context.Context, contentHash string,
 			}
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	return d.IndexOfcmFishContent(ctx, contentHash, definitions)
+	return IndexOfcmFishContentTx(ctx, tx, contentHash, definitions)
 }
 
 func replaceOfcmMapPOIs(ctx context.Context, tx *sql.Tx, contentHash, mapID, dataJSON string) error {
