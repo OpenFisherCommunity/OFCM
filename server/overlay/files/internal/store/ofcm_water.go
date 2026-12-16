@@ -35,19 +35,18 @@ func (d *DB) OfcmWaterRects(
         FROM ofcm_content_definition d
         JOIN active_mods a ON a.mod_id=d.mod_id AND a.content_hash=d.content_hash
         WHERE lower(d.kind)='map'
-		   AND (
-		     lower(COALESCE(json_extract(d.properties_json,'$.serverLocationKey'),''))=lower(?)
-		     OR lower(COALESCE(json_extract(d.properties_json,'$.mapKey'),''))=lower(?)
-		     OR lower(COALESCE(json_extract(d.properties_json,'$.sceneName'),''))=lower(?)
-		     OR lower(COALESCE(json_extract(d.data_json,'$.serverLocationKey'),''))=lower(?)
-		     OR lower(COALESCE(json_extract(d.data_json,'$.mapKey'),''))=lower(?)
-		     OR lower(COALESCE(json_extract(d.data_json,'$.sceneName'),''))=lower(?)
-		     OR lower(d.content_id)=lower(?)
-		   )
+          AND ? COLLATE NOCASE IN (
+              d.content_id,
+              trim(json_extract(d.properties_json,'$.serverLocationKey')), trim(json_extract(d.properties_json,'$.server_location_key')),
+              trim(json_extract(d.properties_json,'$.mapKey')), trim(json_extract(d.properties_json,'$.map_key')),
+              trim(json_extract(d.properties_json,'$.sceneName')), trim(json_extract(d.properties_json,'$.scene_name')),
+              trim(json_extract(d.data_json,'$.serverLocationKey')), trim(json_extract(d.data_json,'$.server_location_key')),
+              trim(json_extract(d.data_json,'$.mapKey')), trim(json_extract(d.data_json,'$.map_key')),
+              trim(json_extract(d.data_json,'$.sceneName')), trim(json_extract(d.data_json,'$.scene_name'))
+          )
         ORDER BY d.mod_id,d.content_id
-		 LIMIT 1`,
-		userID, float64(time.Now().Unix()),
-		mapKey, mapKey, mapKey, mapKey, mapKey, mapKey, mapKey).
+        LIMIT 1`,
+		userID, float64(time.Now().Unix()), mapKey).
 		Scan(&dataJSON, &propertiesJSON)
 	if err == sql.ErrNoRows {
 		return nil, false, nil

@@ -43,6 +43,11 @@ func TestOfcmWaterRectsArePlayerScoped(t *testing.T) {
 		Kind: "map", DisplayName: "Community Water",
 		PropertiesJSON: `{"serverLocationKey":"community_water"}`,
 		DataJSON:       `{"waterRects":[{"x":10,"z":20,"sx":6,"sz":4}]}`,
+	}, {
+		ContentHash: contentHash, ContentID: "community.water.coast", ModID: "community.water",
+		Kind: "map", DisplayName: "Coast",
+		PropertiesJSON: `{"server_location_key":"harbor","map_key":"port"}`,
+		DataJSON:       `{"scene_name":"CoastScene","waterBounds":{"HARBOR":[{"x":-10,"z":7,"sx":8,"sz":9}]}}`,
 	}}); err != nil {
 		t.Fatal(err)
 	}
@@ -55,6 +60,15 @@ func TestOfcmWaterRectsArePlayerScoped(t *testing.T) {
 		t.Fatalf("unexpected water rect: %+v", rects[0])
 	}
 
+	for _, key := range []string{"harbor", "PORT", "CoastScene", "community.water.coast"} {
+		rects, found, err := db.OfcmWaterRects(ctx, userID, key)
+		if err != nil || !found || len(rects) != 1 || rects[0] != (OfcmWaterRect{X: -10, Z: 7, SX: 8, SZ: 9}) {
+			t.Errorf("alias %q: rects=%+v found=%v err=%v", key, rects, found, err)
+		}
+		if _, found, err := db.OfcmWaterRects(ctx, 2000002, key); err != nil || found {
+			t.Errorf("unbound player alias %q: found=%v err=%v", key, found, err)
+		}
+	}
 	if _, found, err := db.OfcmWaterRects(ctx, 2000002, "community_water"); err != nil || found {
 		t.Fatalf("unbound player found=%v err=%v", found, err)
 	}
