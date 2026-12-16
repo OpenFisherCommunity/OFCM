@@ -35,6 +35,7 @@ var tests = new (string Name, Action Run)[]
     ("map travel requires a matching server destination", MapTravelConfirmation),
     ("map travel confirms only registered spots when bindings exist", MapTravelRequiresBoundSpot),
     ("map spots bind explicit POIs and confirmed numbers", MapSpotBindings),
+    ("scene objects require an asset that loads as a prefab", ScenePrefabLoadType),
     ("map objects resolve unique anchors and scoped prefabs", SceneObjectBindings),
     ("scene media binds typed assets to independent map components", SceneMediaBindings),
     ("scene media restores only owned values across visits and unload", SceneMediaLifecycle),
@@ -751,6 +752,31 @@ static void SceneMediaLifecycle()
         runtime.Leave(105);
     }
     finally { UnityEngine.SceneManagement.SceneManager.Active = previous; }
+}
+
+static void ScenePrefabLoadType()
+{
+    foreach (var local in new[] { true, false })
+    foreach (var kind in new[] { AssetContentKind.Generic, AssetContentKind.ItemModel,
+        AssetContentKind.UiTexture, AssetContentKind.ItemTexture, AssetContentKind.UiSprite, AssetContentKind.AudioClip })
+    {
+        var registry = new ContentRegistry();
+        var id = local ? "author.lamp" : "vendor.lamp";
+        var map = ArrivalMap($$"""
+            {"sceneObjects":[{"id":"light","assetId":"{{id}}","anchorPath":"Root/Dock"}]}
+            """);
+        registry.RegisterMap("author", map);
+        var asset = new AssetContentDefinition(id, kind, "light.bundle", "assets/light.PREFAB", map.Properties);
+        var providers = new Dictionary<string, AssetContentDefinition>();
+        if (local) registry.RegisterAsset("author", asset);
+        else providers.Add(id, asset);
+
+        var valid = kind is AssetContentKind.Generic or AssetContentKind.ItemModel;
+        try { registry.ValidateOwnerReferences("author", providers.ContainsKey, providers); }
+        catch (InvalidDataException e) when (!valid && e.Message.Contains(map.Id) &&
+            e.Message.Contains("light") && e.Message.Contains(id) && e.Message.Contains("prefab")) { continue; }
+        if (!valid) throw new Exception($"Accepted {kind} as scene prefab '{id}'");
+    }
 }
 
 static void SceneObjectBindings()

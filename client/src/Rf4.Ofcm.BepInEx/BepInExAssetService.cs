@@ -784,13 +784,12 @@ internal sealed partial class BepInExAssetService : IAssetService
 
         try
         {
-            // A single container path can expose both a Sprite and its Texture2D.
-            var expected = spec.Kind switch
+            var expected = AssetLoadPlan.For(spec.Kind, spec.AssetPath) switch
             {
-                AssetContentKind.UiSprite => typeof(UnityEngine.Sprite),
-                AssetContentKind.UiTexture or AssetContentKind.ItemTexture => typeof(UnityEngine.Texture2D),
-                AssetContentKind.AudioClip => typeof(UnityEngine.AudioClip),
-                _ when spec.AssetPath.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase) => typeof(UnityEngine.GameObject),
+                AssetLoadType.Sprite => typeof(UnityEngine.Sprite),
+                AssetLoadType.Texture2D => typeof(UnityEngine.Texture2D),
+                AssetLoadType.AudioClip => typeof(UnityEngine.AudioClip),
+                AssetLoadType.GameObject => typeof(UnityEngine.GameObject),
                 _ => null
             };
             var method = FindLoadAssetMethod(bundle.GetType(), expected);
