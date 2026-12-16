@@ -24,7 +24,7 @@ func TestBuiltinRPCWithoutSidecars(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	t.Cleanup(func() { _ = db.Close() })
 	if err := db.Migrate(); err != nil {
 		t.Fatal(err)
 	}
@@ -37,21 +37,7 @@ func TestBuiltinRPCWithoutSidecars(t *testing.T) {
 	srv := gameserver.NewServer(cfg, log, nil)
 	srv.SetDB(db)
 	attachRuntime(srv, nil, log)
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		_ = srv.Serve(ln)
-	}()
-	defer func() {
-		ln.Close()
-		<-done
-	}()
-	tm := gateway.NewTunnelManager(ln.Addr().String(), cfg.Tunnel.PSK, log, nil, nil)
-	defer tm.Close()
+	tm := startRPCTunnel(t, srv, cfg)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	for _, tc := range []struct {
@@ -74,4 +60,100 @@ func TestBuiltinRPCWithoutSidecars(t *testing.T) {
 			}
 		})
 	}
+}
+
+func startRPCTunnel(t *testing.T, srv *gameserver.Server, cfg config.Game) *gateway.TunnelManager {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = srv.Serve(ln)
+	}()
+	t.Cleanup(func() {
+		ln.Close()
+		<-done
+	})
+	tm := gateway.NewTunnelManager(ln.Addr().String(), cfg.Tunnel.PSK, logging.Discard(), nil, nil)
+	t.Cleanup(tm.Close)
+	return tm
+}
+
+type rpcAttempts chan chan json.RawMessage
+
+func (a rpcAttempts) ExecuteServerRPC(ctx context.Context, req tunnel.RPCRequest) (json.RawMessage, error) {
+	if req.ID != "order-1" {
+		return json.RawMessage(`"unexpected order ID"`), nil
+	}
+	reply := make(chan json.RawMessage, 1)
+	select {
+	case a <- reply:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	select {
+	case result := <-reply:
+		return result, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func TestTunnelRPCOverlappingRetries(t *testing.T) {
+	cfg := config.Game{Tunnel: config.Tunnel{PSK: "local-retry-test"}}
+	attempts := make(rpcAttempts)
+	srv := gameserver.NewServer(cfg, logging.Discard(), nil)
+	srv.SetRPCExecutor(attempts)
+	manager := startRPCTunnel(t, srv, cfg)
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	start := func(callCtx context.Context) (chan json.RawMessage, chan tunnel.RPCResponse) {
+		t.Helper()
+		got := make(chan tunnel.RPCResponse, 1)
+		go func() {
+			resp, err := manager.RequestRPC(callCtx, tunnel.RPCRequest{ID: "order-1", UserID: 42, Method: "ofcm.shop.buy"})
+			if err != nil {
+				resp.Error = err.Error()
+			}
+			got <- resp
+		}()
+		select {
+		case reply := <-attempts:
+			return reply, got
+		case r := <-got:
+			t.Fatalf("unexpected early response: %+v", r)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+		return nil, nil
+	}
+	expect := func(response chan tunnel.RPCResponse, value string) {
+		t.Helper()
+		r := <-response
+		if !r.OK || r.ID != "order-1" || string(r.Result) != value {
+			t.Fatalf("want %s for order-1, got %+v", value, r)
+		}
+	}
+	first, original := start(ctx)
+	later, retry := start(ctx)
+	later <- json.RawMessage("2")
+	expect(retry, "2")
+	first <- json.RawMessage("1")
+	expect(original, "1")
+
+	// Cancelling one call must leave its overlapping retry subscribed.
+	short, stop := context.WithCancel(ctx)
+	defer stop()
+	stale, abandoned := start(short)
+	current, waiting := start(ctx)
+	stop()
+	if r := <-abandoned; r.Error != context.Canceled.Error() {
+		t.Fatalf("cancelled call: %+v", r)
+	}
+	stale <- json.RawMessage("3")
+	current <- json.RawMessage("4")
+	expect(waiting, "4")
 }
