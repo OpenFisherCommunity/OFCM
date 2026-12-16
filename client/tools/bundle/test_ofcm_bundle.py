@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import tempfile
 import unittest
+from io import StringIO
 from unittest.mock import patch
 from types import SimpleNamespace
 from pathlib import Path
@@ -11,6 +12,33 @@ import ofcm_bundle
 
 
 class NameTests(unittest.TestCase):
+    def test_root_script_hint_preserves_export_and_skips_uncertain_references(self):
+        def prefab(*refs):
+            types = {1: "Transform", 2: "MonoBehaviour", 3: "UnknownType"}
+            objects = {i: SimpleNamespace(type=SimpleNamespace(name=name)) for i, name in types.items()}
+            tree = {"m_Component": [{"component": {"m_FileID": file, "m_PathID": pid}} for file, pid in refs]}
+            obj = SimpleNamespace(type=SimpleNamespace(name="GameObject"), read_typetree=lambda: tree,
+                                  assets_file=SimpleNamespace(unity_version="2022.3.62f3", objects=objects))
+            return SimpleNamespace(deref=lambda: obj)
+
+        plain = prefab((0, 1))
+        container = {"family.prefab": plain, "model.prefab": prefab((0, 1), (0, 2))}
+        args = ("example.alpha", "starter", Path("test"), "assets/models")
+        item = {"id": "example.alpha.rod", "systemId": "rod", "categoryId": 3}
+        with patch.object(ofcm_bundle, "asset_index", return_value=(container, {})):
+            with patch("sys.stderr", new_callable=StringIO) as log:
+                ofcm_bundle.fish_assets(*args, "family.prefab", "model.prefab")
+                self.assertIn("family.prefab", log.getvalue())
+                self.assertNotIn("model.prefab", log.getvalue())
+            with patch("sys.stderr", new_callable=StringIO) as log:
+                output = ofcm_bundle.gear_assets(*args, "rod", item, "family.prefab")
+                self.assertIn("MonoBehaviour", log.getvalue())
+            for ref in ((0, 2), (0, 3), (0, 99), (1, 1)):
+                with self.subTest(ref=ref), patch("sys.stderr", new_callable=StringIO) as log:
+                    container["family.prefab"] = prefab((0, 1), ref)
+                    self.assertEqual(output, ofcm_bundle.gear_assets(*args, "rod", item, "family.prefab"))
+                    self.assertEqual(log.getvalue(), "")
+
     def test_generate_fish_assets(self):
         obj = SimpleNamespace(type=SimpleNamespace(name="GameObject"),
                               assets_file=SimpleNamespace(unity_version="2022.3.62f3"))
