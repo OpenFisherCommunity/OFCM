@@ -32,19 +32,16 @@ public static class MapRoutes
                 path.Equals(Normalize(map.SceneAssetPath), StringComparison.OrdinalIgnoreCase));
             if (exact != null) return exact;
         }
-        if (path.Length == 0)
-        {
-            // Stripped interop only exposes the name. A build scene must never
-            // activate an external bundle's callback based on a short name.
-            var matches = maps.Where(map =>
-                (scene.BuildIndex < 0 || string.IsNullOrWhiteSpace(map.AssetBundleFile)) &&
-                (string.Equals(map.SceneName, scene.Name, StringComparison.OrdinalIgnoreCase) ||
-                 string.Equals(Path.GetFileNameWithoutExtension(Normalize(map.SceneAssetPath)),
-                    scene.Name, StringComparison.OrdinalIgnoreCase))).Take(2).ToArray();
-            return matches.Length == 1 ? matches[0] : null;
-        }
-        var candidate = Find(maps, scene.Name);
-        return string.IsNullOrWhiteSpace(candidate?.SceneAssetPath) ? candidate : null;
+        // A catalog alias is not a scene name. A build scene must never activate
+        // an external bundle's callback based on a short name, even with Scene.path.
+        if (string.IsNullOrWhiteSpace(scene.Name)) return null;
+        var matches = maps.Where(map =>
+            (scene.BuildIndex < 0 || string.IsNullOrWhiteSpace(map.AssetBundleFile)) &&
+            (path.Length == 0 || string.IsNullOrWhiteSpace(map.SceneAssetPath)) &&
+            (string.Equals(map.SceneName, scene.Name, StringComparison.OrdinalIgnoreCase) ||
+             (path.Length == 0 && string.Equals(Path.GetFileNameWithoutExtension(Normalize(map.SceneAssetPath)),
+                scene.Name, StringComparison.OrdinalIgnoreCase)))).Take(2).ToArray();
+        return matches.Length == 1 ? matches[0] : null;
     }
 
     public static string LocationKey(MapContentDefinition map) =>
