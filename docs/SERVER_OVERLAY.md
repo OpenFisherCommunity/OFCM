@@ -52,6 +52,12 @@ git -C D:\Code\rf4_server_simulator checkout 97d95121be2724dc0bca185eca5158e42c9
 .\server\overlay\apply.ps1 -Target ..\rf4_server_simulator -CheckOnly
 ```
 
+## 双端内容包的版本检查
+
+服务端部分启用时，握手策略会识别顶层 `contentFiles` 和已启用的 `client.contentFiles`。省略 `client.enabled` 时按启用处理。两处同时声明时，同一个 Mod 只列一次。
+
+`server.required: false` 允许客户端省略该 Mod；如果客户端装了它，仍会核对版本、客户端侧声明和已配置的哈希。只声明 `server.contentFiles` 的纯服务端包无需玩家安装。
+
 ## 安装与握手的事务边界
 
 安装同一 Mod 的新版本时，安装记录、物品、地图、旅行点、商店、鱼种及鱼群索引在同一事务内提交。索引写入失败会保留原版本。登录握手同样在物品和内容索引全部写入后才提交；失败的首次写入可以重试，已成功保存的哈希仍沿用原定义。

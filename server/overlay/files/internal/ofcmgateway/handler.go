@@ -213,7 +213,9 @@ func ofcmPolicy(cfg config.OFCM) (ofcmcontent.Policy, error) {
 			if pkg.Manifest.Server == nil || !pkg.Manifest.Server.Enabled {
 				continue
 			}
-			if pkg.Manifest.ClientEntryAsset == "" && len(pkg.Manifest.ContentFiles) == 0 {
+			client := pkg.Manifest.Client
+			hasClientContent := len(pkg.Manifest.ContentFiles) > 0 || (client != nil && client.Enabled && len(client.ContentFiles) > 0)
+			if pkg.Manifest.ClientEntryAsset == "" && !hasClientContent {
 				continue
 			}
 			requirements = append(requirements, ofcmcontent.ModRequirement{
