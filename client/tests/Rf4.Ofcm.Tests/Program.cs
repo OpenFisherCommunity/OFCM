@@ -106,6 +106,7 @@ var tests = new (string Name, Action Run)[]
     ("ofcm rpc client dispatches filtered sse events", OfcmRpcClientDispatchesFilteredSseEvents),
     ("overlay clicks belong to the current page or confirmation", OverlayActionOwnership),
     ("shop purchases keep complete row IDs and ignore display labels", ShopPurchaseRowIds),
+    ("map prompts fall back to the matching local place title", MapPromptTitles),
     ("only location-bound prompts follow the active bundle map", MapBoundPrompts),
     ("ignore late shop pages after leaving a bundle map", MapShopReplyAfterTravel),
     ("ofcm ui presentation parses server payloads", OfcmUiPresentationParsesServerPayloads),
@@ -3503,6 +3504,28 @@ static void ShopPurchaseRowIds()
     AssertEqual("rod", shop.Items[3].Id);
     AssertEqual("spool", shop.Items[4].Id);
     AssertTrue(shop.ChatText.Contains($"[{prefix}north]") && !shop.ChatText.Contains("[]"));
+}
+
+static void MapPromptTitles()
+{
+    var map = new MapContentDefinition("example.map", "port", "Port", "harbor", dataJson: """
+        {"pointsOfInterest":[{"id":"pier","kind":"custom","displayName":"East Pier","interaction":"trade"}]}
+        """);
+    const string payload = """{"mapId":"example.map","poiId":"pier","kind":"custom","interaction":"trade"}""";
+    string Title(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        var prompt = OfcmUiPresentationParser.ParseInteraction(doc.RootElement, map)!;
+        AssertTrue(prompt.Detail.Contains("trade", StringComparison.Ordinal));
+        return prompt.Title;
+    }
+    AssertEqual("East Pier", Title(payload));
+    AssertEqual("Special", Title("""
+        {"mapId":"example.map","poiId":"pier","kind":"custom","interaction":"trade","properties":{"displayName":"Special"}}
+        """));
+    AssertEqual("custom", Title(payload.Replace("example.map", "example.other")));
+    AssertEqual("custom", Title(payload.Replace("pier", "gate")));
+    AssertEqual("custom", OfcmUiPresentationParser.ParseInteraction(payload)!.Title);
 }
 
 static void MapBoundPrompts()

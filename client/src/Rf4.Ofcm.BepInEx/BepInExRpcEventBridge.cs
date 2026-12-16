@@ -265,9 +265,10 @@ internal sealed class BepInExRpcEventBridge : IDisposable
                 $"OFCM native POI fallback: {mapId}/{poiId}: " +
                 $"{nativeResult?.Error ?? "native panel unavailable"}");
         }
-        if (_ui != null) _ui.ShowInteractionPrompt(value);
-        else if (OfcmUiPresentationParser.ParseInteraction(value.PayloadJson) is { } prompt)
-            _contentRuntime.ShowTravelMessage($"{prompt.Title}: {prompt.Detail}");
+        var prompt = OfcmUiPresentationParser.ParseInteraction(document.RootElement, FindMap(mapId));
+        if (prompt == null) return;
+        if (_ui != null) _ui.ShowInteractionPrompt(prompt);
+        else _contentRuntime.ShowTravelMessage($"{prompt.Title}: {prompt.Detail}");
         _log.LogInfo($"OFCM interaction prompt requested: {mapId}/{poiId}.");
     }
 
