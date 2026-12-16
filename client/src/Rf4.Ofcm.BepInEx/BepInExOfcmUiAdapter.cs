@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Rf4.Ofcm.Api;
 using Rf4.Ofcm.Core;
 
@@ -8,6 +9,7 @@ internal sealed class BepInExOfcmUiAdapter : IDisposable
     private readonly OfcmOverlayUi _ui;
     private readonly Action<string>? _fallback;
     private readonly Func<string, string, string, Task<ModRpcResult>>? _purchase;
+    private readonly ConcurrentDictionary<(string Mod, string Shop, string Row), byte> _pending = new();
     private string _shopModId = string.Empty;
     private string _shopId = string.Empty;
 
@@ -102,9 +104,17 @@ internal sealed class BepInExOfcmUiAdapter : IDisposable
             _ui.ShowNotification("OFCM purchase service is unavailable.", 4);
             return;
         }
+        // A second click would generate a new RPC ID. Keep the row pending
+        // across page changes, and release the original key even after navigation.
+        var key = (Mod: _shopModId, Shop: _shopId, Row: itemId);
+        if (!_pending.TryAdd(key, 0))
+        {
+            _ui.ShowNotification("OFCM purchase pending.", 2);
+            return;
+        }
         try
         {
-            var result = await _purchase(_shopModId, _shopId, itemId);
+            var result = await _purchase(key.Mod, key.Shop, key.Row);
             if (result.Ok)
             {
                 _ui.ShowNotification("OFCM purchase completed.", 4);
@@ -117,6 +127,10 @@ internal sealed class BepInExOfcmUiAdapter : IDisposable
         catch (Exception exception)
         {
             _ui.ShowNotification($"OFCM purchase failed: {exception.Message}", 6);
+        }
+        finally
+        {
+            _pending.TryRemove(key, out _);
         }
     }
 
