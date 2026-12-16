@@ -148,7 +148,9 @@ OFCM 在真实游戏物品目录中按稳定顺序为所有已启用 Mod 分配�
 ### 地图预览与小地图
 
 在地图顶层用 `thumbnailAssetId` 指定列表缩略图。在 `data` 中添加可选的 `mapViews`。
-贴图引用已注册的 Texture2D 资源 ID，沿用资源依赖和完整性检查。
+贴图引用已注册的 Texture2D 资源 ID，沿用资源依赖和完整性检查。建议使用 `UiTexture`。
+预检会指出 `mapViews` 中误用的 `UiSprite`、`AudioClip` 或按 GameObject 加载的预制体。
+普通贴图仍可使用原有的资源声明。列表缩略图 `thumbnailAssetId` 单独解析，可从精灵或纸质地图预制体取图。
 
 ```json
 {
