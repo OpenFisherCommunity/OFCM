@@ -24,19 +24,22 @@ public static class MapRoutes
 
     public static MapContentDefinition? ForScene(IReadOnlyList<MapContentDefinition> maps, SceneSnapshot scene)
     {
+        // A built-in scene can share its entire path with a scene in an external bundle.
+        bool Eligible(MapContentDefinition map) =>
+            scene.BuildIndex < 0 || string.IsNullOrWhiteSpace(map.AssetBundleFile);
+
         // A full Unity path wins over a coincidental short name in another map.
         var path = Normalize(scene.Path);
         if (path.Length != 0)
         {
-            var exact = maps.FirstOrDefault(map =>
+            var exact = maps.FirstOrDefault(map => Eligible(map) &&
                 path.Equals(Normalize(map.SceneAssetPath), StringComparison.OrdinalIgnoreCase));
             if (exact != null) return exact;
         }
-        // A catalog alias is not a scene name. A build scene must never activate
-        // an external bundle's callback based on a short name, even with Scene.path.
+        // A catalog alias is not a scene name.
         if (string.IsNullOrWhiteSpace(scene.Name)) return null;
         var matches = maps.Where(map =>
-            (scene.BuildIndex < 0 || string.IsNullOrWhiteSpace(map.AssetBundleFile)) &&
+            Eligible(map) &&
             (path.Length == 0 || string.IsNullOrWhiteSpace(map.SceneAssetPath)) &&
             (string.Equals(map.SceneName, scene.Name, StringComparison.OrdinalIgnoreCase) ||
              (path.Length == 0 && string.Equals(Path.GetFileNameWithoutExtension(Normalize(map.SceneAssetPath)),
