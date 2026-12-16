@@ -86,3 +86,23 @@ func TestMapServiceReferences(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestTravelExactFieldNames(t *testing.T) {
+	props := map[string]string{"mapKey": "lake", "sceneName": "scene"}
+	const good = `{"travel":{"templateLevelKey":"base","defaultSpot":7},"pointsOfInterest":[{"id":"pier","kind":"spawn"}],"spotSpawns":[{"spot":7,"poiId":"pier"}]}`
+	for _, tc := range []struct{ from, to string }{
+		{`"spot"`, `"Spot"`},
+		{`"spot"`, `"SPOT":1,"spot"`},
+		{`"poiId"`, `"poiID"`},
+		{`"defaultSpot"`, `"DefaultSpot"`},
+		{`"templateLevelKey"`, `"TemplateLevelKey"`},
+	} {
+		data := strings.Replace(good, tc.from, tc.to, 1)
+		if _, err := ParseMapTravel(props, json.RawMessage(data)); err == nil {
+			t.Errorf("accepted invalid field: %s", data)
+		}
+	}
+	if _, err := ParseMapTravel(props, json.RawMessage(`{"travel":{"templateLevelKey":"base","defaultSpot":null}}`)); err == nil {
+		t.Error("explicit null treated as defaultSpot 0")
+	}
+}

@@ -95,6 +95,10 @@ go test -count=1 ./...
 
 服主安装和玩家握手在首次写入内容哈希时使用相同的模板解析规则。服务端在同一事务中展开包内父物品及其静态模板，再写入物品属性。已保存的哈希继续沿用原定义；发布修正后的内容时应更新对应的内容哈希。
 
+## 地图落点
+
+`data.travel` 的 `templateLevelKey`、`defaultSpot` 以及 `data.spotSpawns` 每行的 `spot`、`poiId` 区分大小写。省略 `defaultSpot` 时取 0；显式填写时必须是无符号 32 位整数。SDK 和服务端在安装前按[客户端落点约定](CONTENT_API.md#绑定独立地图的出生点)检查这些字段。
+
 ## 独立地图水域边界
 
 抛竿时按玩家当前可用的地图查找 `waterRects` 或旧版 `waterBounds`。查询可使用内容 ID、服务端地点键、地图键或场景名。`properties` 和 `data` 里的 `server_location_key`、`map_key`、`scene_name` 与对应的驼峰写法都能匹配。按地点键分组的矩形使用地图的正式地点键读取，例如通过场景名进入 `harbor` 后仍读取 `waterRects.harbor`。未配置矩形时沿用原版水域判定。
