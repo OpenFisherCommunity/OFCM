@@ -50,6 +50,66 @@ func TestPurchaseOfcmShopItemIsAtomic(t *testing.T) {
 	}
 }
 
+func TestPurchaseOfcmShopItemResolvesShelfRow(t *testing.T) {
+	const first = `{"id":"first","itemId":"mono_15065","systemId":"south","price":10}`
+	const south = `{"id":"south","itemId":"mono_15095","price":75}`
+	const other = `{"id":"other","itemId":"mono_15095","systemId":"south","price":75}`
+	for _, tc := range []struct {
+		name, rows, key, want string
+		charge                int64
+	}{
+		{"alias first", first + "," + south, "south", "mono_15095", 75},
+		{"row first", south + "," + first, "south", "mono_15095", 75},
+		{"item alias", first + `,{"id":"mono_15065","itemId":"mono_15095","price":75}`, "mono_15065", "mono_15095", 75},
+		{"unique alias", first, " SOUTH ", "mono_15065", 10},
+		{"old row without id", `{"itemId":"mono_15065","price":10}`, "mono_15065", "mono_15065", 10},
+		{"implicit row collision", first + `,{"id":" ","itemId":"first","price":75}`, "first", "", 0},
+		{"same row twice", `{"id":"first","itemId":"mono_15065","systemId":"mono_15065","price":10}`, "mono_15065", "mono_15065", 10},
+		{"shared alias", first + "," + other, "south", "", 0},
+		{"later row wins", first + "," + other + "," + south, "south", "mono_15095", 75},
+		{"duplicate key", first + `,{"id":"first","itemId":"mono_15095","price":75}`, "first", "", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			srv, db := newEconomyTxTestServer(t)
+			if err := ofcmschema.Apply(ctx, db.SQL); err != nil {
+				t.Fatal(err)
+			}
+			const uid int64 = 1000001
+			if _, err := db.EnsureProfile(ctx, uid); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.SQL.ExecContext(ctx, `UPDATE profile SET silver=1000 WHERE uid=?`, uid); err != nil {
+				t.Fatal(err)
+			}
+			seedVisibleOfcmShop(t, db, uid, "pack", "community.test", "gear", `{"items":[`+tc.rows+`]}`)
+			result, err := srv.PurchaseOfcmShopItem(ctx, uid, "community.test", "gear", tc.key, 1)
+			if tc.want == "" {
+				if err == nil || err.Error() != "shop_item_ambiguous" {
+					t.Fatalf("ambiguous row: result=%+v err=%v", result, err)
+				}
+			} else if err != nil || result.ItemID != tc.want || result.ChargedSilver != tc.charge {
+				t.Fatalf("result=%+v err=%v", result, err)
+			}
+			var silver, txns int64
+			var bag string
+			if err := db.SQL.QueryRowContext(ctx, `SELECT silver,
+                (SELECT COALESCE(group_concat(item_id),'') FROM item WHERE uid=? AND item_id IN ('mono_15065','mono_15095')),
+                (SELECT COUNT(*) FROM txn WHERE uid=? AND kind='ofcm_shop_buy')
+                FROM profile WHERE uid=?`, uid, uid, uid).Scan(&silver, &bag, &txns); err != nil {
+				t.Fatal(err)
+			}
+			var count int64
+			if tc.want != "" {
+				count = 1
+			}
+			if silver != 1000-tc.charge || bag != tc.want || txns != count {
+				t.Fatalf("silver=%d bag=%q txns=%d", silver, bag, txns)
+			}
+		})
+	}
+}
+
 func TestPurchaseOfcmShopItemInsufficientFundsLeavesNoItem(t *testing.T) {
 	db := openItemTestDB(t)
 	ctx := context.Background()
