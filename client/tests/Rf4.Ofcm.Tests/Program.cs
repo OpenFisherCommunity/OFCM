@@ -14,6 +14,7 @@ var tests = new (string Name, Action Run)[]
     ("gear model claims and invalid bindings are isolated", GearModelConflicts),
     ("gear icons and bound materials reject GameObject requests", GearVisualLoadTypes),
     ("gear visual bindings validate part types, branded requests and sockets", GearVisualBindings),
+    ("map roster keeps local aliases, precedence and weights", MapFishRosterAliases),
     ("map fish providers require explicit exports and direct dependencies", MapFishProviders),
     ("independent fish packs resolve scoped family and model requests", StandaloneFish),
     ("fish model conflicts fail before loading", FishModelConflicts),
@@ -1773,6 +1774,36 @@ static void WriteFishPack(string mods, string owner, string key, string role = "
     File.WriteAllText(Path.Combine(folder, "fish.json"), JsonSerializer.Serialize(new { content }));
 }
 
+static void MapFishRosterAliases()
+{
+    WithTempRoot(root =>
+    {
+        var path = Directory.CreateDirectory(Path.Combine(root, "example.alpha")).FullName;
+        File.WriteAllText(Path.Combine(path, "mod.json"), """
+            {"id":"example.alpha","version":"1.0.0","client":{"contentFiles":["lake.json"]}}
+            """);
+        File.WriteAllText(Path.Combine(path, "lake.json"), """
+            {"content":[{"id":"example.alpha.lake","kind":"map","sceneName":"lake","mapKey":"lake",
+              "data":{"fishRoster":[
+                {"fishKey":7,"id":"ignored"},
+                {"fish_key":" @silver ","systemId":"other","weight":0.25,"habitat":"shore"},
+                {"fishKey":" ","systemId":"bream","id":"ignored"},
+                {"fishKey":null,"fish_key":" ","id":"perch","weight":4},{"fishKey":"carp","fish_key":"ignored"},"eel"]}}]}
+            """);
+        using var host = new OfcmHost(new OfcmHostOptions(root));
+        AssertTrue(!host.Load().HasIssues);
+        var map = host.Content.Maps.Single();
+        AssertSequence(new[] { "ofcm_63321a3533541def_silver", "bream", "perch", "carp", "eel" },
+            map.FishRoster.Select(row => row.FishKey));
+        AssertEqual(0.25, map.FishRoster[0].Weight);
+        AssertEqual(4.0, map.FishRoster[2].Weight);
+        using var data = JsonDocument.Parse(map.DataJson);
+        var row = data.RootElement.GetProperty("fishRoster")[1];
+        AssertEqual("shore", row.GetProperty("habitat").GetString());
+        AssertEqual(map.FishRoster[0].FishKey, row.GetProperty("fishKey").GetString());
+    });
+}
+
 static void MapFishProviders()
 {
     WithTempRoot(root =>
@@ -1811,6 +1842,9 @@ static void MapFishProviders()
             AssertEqual(0, host.Content.Maps.Count);
             AssertEqual(1, host.Content.Fish.Count);
         }
+        Pack("example.lake", new { id = "example.lake.map", kind = "map", sceneName = "lake", mapKey = "lake",
+            data = new { fishRoster = new[] { new { id = "@silver", providerModId = "example.alpha" } } } }, "example.alpha");
+        Reject("requires a providerModId and fishKey");
         Target("@silver");
         Reject("direct dependency");
         Target("@missing", "example.alpha");
