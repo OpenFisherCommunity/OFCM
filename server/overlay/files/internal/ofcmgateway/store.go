@@ -63,11 +63,9 @@ func (s *Persistence) SaveOfcmContentPack(ctx context.Context, contentHash strin
 			AssetIDsJSON: string(assetsJSON),
 		})
 	}
-	if err := s.db.SaveOfcmContentPack(ctx, store.OfcmContentPack{
+	pack := store.OfcmContentPack{
 		ContentHash: contentHash, APIVersion: request.APIVersion, ClientID: request.ClientID,
 		ModsJSON: string(modsJSON), CapabilitiesJSON: string(capabilitiesJSON), ManifestJSON: string(manifestJSON),
-	}, items); err != nil {
-		return err
 	}
 	definitions := make([]store.OfcmContentDefinition, 0, len(request.Content))
 	for _, definition := range request.Content {
@@ -85,7 +83,7 @@ func (s *Persistence) SaveOfcmContentPack(ctx context.Context, contentHash strin
 			PropertiesJSON: string(properties), DataJSON: string(data),
 		})
 	}
-	return s.db.SaveOfcmContentDefinitions(ctx, contentHash, definitions)
+	return s.db.SaveOfcmHandshake(ctx, pack, items, definitions)
 }
 
 func (s *Persistence) MapExists(ctx context.Context, userID int64, mapID string) bool {
