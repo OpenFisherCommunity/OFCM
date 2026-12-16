@@ -101,6 +101,7 @@ var tests = new (string Name, Action Run)[]
     ("ofcm rpc client posts authenticated request", OfcmRpcClientPostsAuthenticatedRequest),
     ("ofcm rpc client exposes rate limit metadata", OfcmRpcClientExposesRateLimitMetadata),
     ("ofcm rpc client dispatches filtered sse events", OfcmRpcClientDispatchesFilteredSseEvents),
+    ("overlay clicks belong to the current page or confirmation", OverlayActionOwnership),
     ("shop purchases keep complete row IDs and ignore display labels", ShopPurchaseRowIds),
     ("ofcm ui presentation parses server payloads", OfcmUiPresentationParsesServerPayloads),
     ("large plain UnityFS blocks use unsigned lengths", LargeUnityBlock),
@@ -3310,6 +3311,34 @@ data: {"eventId":"evt-match","modId":"community.test","event":"ofcm.shop.open","
         AssertEqual(3L, received[0].ServerTime);
         AssertTrue(received[0].PayloadJson.Contains("\"bait_shop\"", StringComparison.Ordinal));
     }
+}
+
+static void OverlayActionOwnership()
+{
+    const string payload = """{"shopId":"dock","data":{"items":[{"id":"line"}]}}""";
+    var page = OfcmUiPresentationParser.ParseShop(payload)!;
+    OfcmShopPresentation? current = page;
+    var purchases = 0;
+    var buy = OverlayAction.Bind(page, () => current, () => purchases++);
+    buy();
+    current = OfcmUiPresentationParser.ParseShop(payload)!;
+    buy();
+    var reopened = OverlayAction.Bind(current, () => current, () => purchases++);
+    current = null;
+    reopened();
+    AssertEqual(1, purchases);
+
+    object? pending = new object();
+    var yes = OverlayAction.Bind(pending, () => pending, () => pending = null);
+    var replacement = new object();
+    pending = replacement;
+    yes();
+    AssertTrue(ReferenceEquals(pending, replacement));
+    var calls = 0;
+    var confirm = OverlayAction.Bind(replacement, () => pending, () => { pending = null; calls++; });
+    confirm();
+    confirm();
+    AssertEqual(1, calls);
 }
 
 static void ShopPurchaseRowIds()
