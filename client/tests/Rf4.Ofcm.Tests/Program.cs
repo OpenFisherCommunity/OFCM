@@ -101,6 +101,7 @@ var tests = new (string Name, Action Run)[]
     ("scene callbacks ignore catalog aliases and unrelated build scenes", SceneReadyIdentity),
     ("ofcm rpc client posts authenticated request", OfcmRpcClientPostsAuthenticatedRequest),
     ("ofcm rpc client exposes rate limit metadata", OfcmRpcClientExposesRateLimitMetadata),
+    ("ofcm rpc client isolates stream events and resumes only the same identity", OfcmRpcClientResetsEventStreamOnIdentityChange),
     ("ofcm rpc client dispatches filtered sse events", OfcmRpcClientDispatchesFilteredSseEvents),
     ("overlay clicks belong to the current page or confirmation", OverlayActionOwnership),
     ("shop purchases keep complete row IDs and ignore display labels", ShopPurchaseRowIds),
@@ -3255,6 +3256,60 @@ static void OfcmRpcClientExposesRateLimitMetadata()
     AssertEqual<int?>(429, result.HttpStatusCode);
     AssertEqual("rate_limited", result.Error);
     AssertEqual<TimeSpan?>(TimeSpan.FromSeconds(7), result.RetryAfter);
+}
+
+static void OfcmRpcClientResetsEventStreamOnIdentityChange()
+{
+    var identity = "first";
+    var delivered = new List<string>();
+    var connections = new List<string?>();
+    var retiredCalls = 0;
+    IDisposable? retired = null;
+    using var registered = new ManualResetEventSlim();
+    var cursors = new List<string?>();
+    using var done = new ManualResetEventSlim();
+    var handler = new RpcTestHandler(request =>
+    {
+        AssertTrue(registered.Wait(TimeSpan.FromSeconds(5)));
+        connections.Add(request.Headers.Authorization?.Parameter);
+        cursors.Add(request.Headers.TryGetValues("Last-Event-ID", out var ids) ? ids.Single() : null);
+        var events = cursors.Count switch
+        {
+            1 => Frame("one") + Frame("stale"),
+            2 => Frame("two"),
+            _ => Frame("resumed")
+        };
+        return new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(events, System.Text.Encoding.UTF8, "text/event-stream")
+        };
+    });
+    using var http = new HttpClient(handler);
+    using var client = new OfcmRpcClient(new Uri("https://ofcm.test/"), () => identity, http);
+    using var subscription = client.Subscribe("community.test", "update", value =>
+    {
+        delivered.Add(value.EventId);
+        if (value.EventId == "one")
+        {
+            retired!.Dispose();
+            identity = "second";
+        }
+        if (value.EventId == "resumed") done.Set();
+    });
+    using var listener = client.Subscribe("community.test", "update", _ => retiredCalls++);
+    retired = listener;
+    registered.Set();
+
+    AssertTrue(done.Wait(TimeSpan.FromSeconds(8)));
+    subscription.Dispose();
+    AssertEqual("first,second,second", string.Join(",", connections));
+    AssertEqual("one,two,resumed", string.Join(",", delivered));
+    AssertEqual(null, cursors[1]);
+    AssertEqual("two", cursors[2]);
+    AssertEqual(0, retiredCalls);
+
+    static string Frame(string id) =>
+        "id: " + id + "\nevent: ofcm\ndata: {\"modId\":\"community.test\",\"event\":\"update\",\"payload\":{}}\n\n";
 }
 
 static void OfcmRpcClientDispatchesFilteredSseEvents()
