@@ -12,6 +12,11 @@ public sealed partial class OfcmOverlayUi
     private const int MapsPerPage = 6;
     private string? _mapHeading;
     private readonly List<GameObject> _mapButtons = new();
+    private readonly OverlayPageActions _mapActions = new();
+
+    private GameObject CreateMapButton(GameObject panel, string label, Vector2 position, Vector2 size,
+        Action action, Object? icon = null) =>
+        CreateActionButton(panel, label, position, size, _mapActions.Bind(action), icon);
 
     internal bool ShowMaps(IReadOnlyList<MapContentDefinition> maps, Action<MapContentDefinition> select,
         Func<MapContentDefinition, Object?> thumbnail, Func<MapContentDefinition, Texture2D?> preview)
@@ -43,7 +48,7 @@ public sealed partial class OfcmOverlayUi
                     var mode = MapRoutes.UsesServerTravel(map) ? "Server" : "Local";
                     var title = Truncate(map.DisplayName.Replace('\n', ' ').Replace('\r', ' '), 25);
                     var key = Truncate(map.MapKey.Replace('\n', ' ').Replace('\r', ' '), 30);
-                    _mapButtons.Add(CreateActionButton(_panelRoot, $"[{mode}]  {title}  ({key})",
+                    _mapButtons.Add(CreateMapButton(_panelRoot, $"[{mode}]  {title}  ({key})",
                         new Vector2(20f, 380f - (i - start) * 58f), new Vector2(680f, 48f),
                         () =>
                         {
@@ -57,10 +62,10 @@ public sealed partial class OfcmOverlayUi
                         }, thumbnail(map)));
                 }
                 if (page > 0)
-                    _mapButtons.Add(CreateActionButton(_panelRoot, "Previous", new Vector2(20f, 16f),
+                    _mapButtons.Add(CreateMapButton(_panelRoot, "Previous", new Vector2(20f, 16f),
                         new Vector2(130f, 34f), () => ShowPage(page - 1)));
                 if (page + 1 < pages)
-                    _mapButtons.Add(CreateActionButton(_panelRoot, "Next", new Vector2(164f, 16f),
+                    _mapButtons.Add(CreateMapButton(_panelRoot, "Next", new Vector2(164f, 16f),
                         new Vector2(130f, 34f), () => ShowPage(page + 1)));
                 return true;
             }
@@ -94,8 +99,8 @@ public sealed partial class OfcmOverlayUi
             var image = picture.AddComponent<RawImage>();
             image.raycastTarget = false;
             image.texture = texture;
-            _mapButtons.Add(CreateActionButton(_panelRoot, "Back", new Vector2(20, 16), new Vector2(130, 34), back));
-            _mapButtons.Add(CreateActionButton(_panelRoot, MapRoutes.UsesServerTravel(map) ? "Travel" : "Load scene",
+            _mapButtons.Add(CreateMapButton(_panelRoot, "Back", new Vector2(20, 16), new Vector2(130, 34), back));
+            _mapButtons.Add(CreateMapButton(_panelRoot, MapRoutes.UsesServerTravel(map) ? "Travel" : "Load scene",
                 new Vector2(164, 16), new Vector2(160, 34), () => { ClosePanel(); select(); }));
         }
         catch (Exception ex)
@@ -108,6 +113,7 @@ public sealed partial class OfcmOverlayUi
 
     private void ClearMapMenu()
     {
+        _mapActions.Clear();
         _mapHeading = null;
         foreach (var button in _mapButtons)
         {

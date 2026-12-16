@@ -10,3 +10,13 @@ internal static class OverlayAction
             if (ReferenceEquals(owner, current())) action();
         };
 }
+
+// Map lists, previews and place pages share controls, but each render owns its callbacks.
+internal sealed class OverlayPageActions
+{
+    private object? _page;
+
+    internal Action Bind(Action action) => OverlayAction.Bind(_page ??= new object(), () => _page, action);
+
+    internal void Clear() => _page = null;
+}
