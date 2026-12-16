@@ -490,6 +490,8 @@ func normalizeContent(values []ContentDefinition, completePackage bool) ([]Conte
 			}
 			if completePackage {
 				travel[id] = dest != nil
+			} else if _, err := ParseMapPoints(id, data); err != nil {
+				return nil, err
 			}
 			if err := validateMapDefinition(mapAliases, id, properties, data, completePackage); err != nil {
 				return nil, err

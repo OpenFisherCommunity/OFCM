@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"rf4server/internal/ofcmcontent"
 )
 
 // OfcmContentPack 是客户端协商时提交的完整创意内容包元数据。
@@ -437,7 +439,7 @@ func saveOfcmContentDefinitionsTx(ctx context.Context, tx *sql.Tx, contentHash s
 		}
 		switch strings.ToLower(definition.Kind) {
 		case "map":
-			if err := replaceOfcmMapPOIs(ctx, tx, contentHash, definition.ContentID, definition.DataJSON); err != nil {
+			if err := ReplaceOfcmMapPOIs(ctx, tx, contentHash, definition.ContentID, []byte(definition.DataJSON)); err != nil {
 				return err
 			}
 		case "shop":
@@ -449,29 +451,18 @@ func saveOfcmContentDefinitionsTx(ctx context.Context, tx *sql.Tx, contentHash s
 	return IndexOfcmFishContentTx(ctx, tx, contentHash, definitions)
 }
 
-func replaceOfcmMapPOIs(ctx context.Context, tx *sql.Tx, contentHash, mapID, dataJSON string) error {
+// ReplaceOfcmMapPOIs validates all rows before changing the registry.
+func ReplaceOfcmMapPOIs(ctx context.Context, tx *sql.Tx, contentHash, mapID string, data json.RawMessage) error {
+	points, err := ofcmcontent.ParseMapPoints(mapID, data)
+	if err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx,
 		`DELETE FROM ofcm_map_poi WHERE content_hash=? AND map_content_id=?`, contentHash, mapID); err != nil {
 		return err
 	}
-	var parsed struct {
-		PointsOfInterest []struct {
-			ID          string         `json:"id"`
-			Kind        string         `json:"kind"`
-			Position    []float64      `json:"position"`
-			Rotation    []float64      `json:"rotation"`
-			Interaction string         `json:"interaction"`
-			Properties  map[string]any `json:"properties"`
-		} `json:"pointsOfInterest"`
-	}
-	if strings.TrimSpace(dataJSON) == "" || json.Unmarshal([]byte(dataJSON), &parsed) != nil {
-		return nil
-	}
-	for _, poi := range parsed.PointsOfInterest {
+	for _, poi := range points {
 		poi.ID = strings.TrimSpace(poi.ID)
-		if poi.ID == "" {
-			return fmt.Errorf("map %s contains POI without id", mapID)
-		}
 		position := [3]float64{}
 		for i := 0; i < len(poi.Position) && i < len(position); i++ {
 			position[i] = poi.Position[i]
