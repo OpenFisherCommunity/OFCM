@@ -1,6 +1,7 @@
 package ofcmmod
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -51,6 +52,7 @@ func LoadContent(manifest *Manifest) (PackageContent, error) {
 	}
 	var definitions []ofcmcontent.ContentDefinition
 	var items []ofcmcontent.ItemDefinition
+	localItems := make(map[string]string)
 	seen := make(map[string]struct{})
 	for _, relative := range manifest.Server.ContentFiles {
 		full, err := packageFile(manifest.Directory, relative)
@@ -105,6 +107,9 @@ func LoadContent(manifest *Manifest) (PackageContent, error) {
 					return PackageContent{}, err
 				}
 				items = append(items, item)
+				if key := strings.TrimSpace(entry.SystemID); strings.HasPrefix(key, "@") {
+					localItems[key] = item.SystemID
+				}
 				entry.Properties = itemProperties(item)
 			} else if strings.EqualFold(header.Kind, "item") {
 				return PackageContent{}, fmt.Errorf("item content %s requires systemId", header.ID)
@@ -114,6 +119,17 @@ func LoadContent(manifest *Manifest) (PackageContent, error) {
 				ID: header.ID, OwnerModID: manifest.ID, Kind: header.Kind,
 				DisplayName: header.DisplayName, Properties: entry.Properties, Data: entry.Data,
 			})
+		}
+	}
+	// Shops can precede their items, including in a different content file.
+	for i := range definitions {
+		d := &definitions[i]
+		if len(localItems) != 0 && strings.EqualFold(d.Kind, "shop") && bytes.Contains(d.Data, []byte("@")) {
+			data, err := resolveShopItems(d.Data, localItems)
+			if err != nil {
+				return PackageContent{}, fmt.Errorf("shop %s: %w", d.ID, err)
+			}
+			d.Data = data
 		}
 	}
 	normalizedDefinitions, err := ofcmcontent.NormalizeContent(definitions)
@@ -246,6 +262,45 @@ func normalizeFishAndMapFields(manifest *Manifest, kind string, raw json.RawMess
 	normalized, err := json.Marshal(data)
 	entry.Data = normalized
 	return err
+}
+
+// Resolve only item names declared by this package. Keep the original purchase
+// key even when the author used the item reference as the row's only ID.
+func resolveShopItems(raw json.RawMessage, local map[string]string) (json.RawMessage, error) {
+	var data map[string]any
+	if err := json.Unmarshal(raw, &data); err != nil {
+		return nil, err
+	}
+	items, _ := data["items"].([]any)
+	for _, value := range items {
+		row, _ := value.(map[string]any)
+		// Leave malformed IDs for the normal shelf validator.
+		id, ok := row["id"].(string)
+		if !ok && row["id"] != nil {
+			continue
+		}
+		for _, field := range []string{"itemId", "systemId", "id"} {
+			key, ok := row[field].(string)
+			if !ok && row[field] != nil {
+				break
+			}
+			key = strings.TrimSpace(key)
+			if key == "" {
+				continue
+			}
+			if target, found := local[key]; found {
+				if strings.TrimSpace(id) == "" {
+					row["id"] = key
+				}
+				if field == "id" {
+					field = "itemId"
+				}
+				row[field] = target
+			}
+			break
+		}
+	}
+	return json.Marshal(data)
 }
 
 func resolveSystemID(owner, value string) (string, error) {

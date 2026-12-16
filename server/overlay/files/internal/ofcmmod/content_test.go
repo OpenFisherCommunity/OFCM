@@ -81,6 +81,35 @@ func containsContentKind(content PackageContent, kind string) bool {
 	return false
 }
 
+func TestShopLocalReferencePrecedence(t *testing.T) {
+	raw := json.RawMessage(`{"title":"@float","items":[
+        {"id":"@float","price":20,"label":"keep"},
+        {"id":"@float","itemId":"builtin","systemId":"@float"},
+        {"itemId":"@other"},
+        {"itemId":17,"id":"@float"},
+        {"id":42,"systemId":"@float"},
+        {"displayName":"@float"}
+    ]}`)
+	data, err := resolveShopItems(raw, map[string]string{"@float": "canonical_float"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shelf struct {
+		Title string
+		Items []map[string]any
+	}
+	if err := json.Unmarshal(data, &shelf); err != nil {
+		t.Fatal(err)
+	}
+	rows := shelf.Items
+	if shelf.Title != "@float" || len(rows) != 6 ||
+		rows[0]["id"] != "@float" || rows[0]["itemId"] != "canonical_float" || rows[0]["label"] != "keep" || rows[0]["price"] != float64(20) ||
+		rows[1]["itemId"] != "builtin" || rows[1]["systemId"] != "@float" || rows[2]["itemId"] != "@other" ||
+		rows[3]["itemId"] != float64(17) || rows[4]["id"] != float64(42) || len(rows[5]) != 1 {
+		t.Fatalf("unexpected shelf: %s", data)
+	}
+}
+
 func TestStandaloneFishAndScopedRoster(t *testing.T) {
 	dir := t.TempDir()
 	writePackageFile(t, dir, "mod.json", `{"id":"example.alpha","version":"1.0.0","server":{"contentFiles":["entries.json"]}}`)
