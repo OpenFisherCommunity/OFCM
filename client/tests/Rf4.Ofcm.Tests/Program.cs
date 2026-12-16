@@ -44,6 +44,7 @@ var tests = new (string Name, Action Run)[]
     ("map previews and minimaps use scoped texture assets", IndependentMapViews),
     ("map arrivals load once and cancel stale placement", MapArrivalSteps),
     ("stripped interop reads streamed scene indexes", StreamedMapIndex),
+    ("shared map fields agree across top-level and legacy declarations", SharedMapIdentityFields),
     ("map aliases are shared across lookup and preflight", MapAliasClaims),
     ("templates precede derived items without changing allocations", TemplateOrder),
     ("template cycles isolate only involved mods and dependents", TemplateCycles),
@@ -938,6 +939,45 @@ static void StreamedMapIndex()
         AssertSequence(new[] { "Assets/World/Lake.unity" }, MapRoutes.ReadStreamedScenePaths(file));
         File.WriteAllBytes(file, Bundle(false));
         AssertEqual(0, MapRoutes.ReadStreamedScenePaths(file).Count);
+    });
+}
+
+static void SharedMapIdentityFields()
+{
+    WithTempRoot(root =>
+    {
+        const string owner = "example.harbor";
+        var dir = Directory.CreateDirectory(Path.Combine(root, owner)).FullName;
+        WriteManifest(dir, """{"id":"example.harbor","version":"1.0.0","contentFiles":["map.json"]}""");
+        var mod = ModDiscovery.Discover(root).Manifests.Single();
+        void Write(object properties, object data) =>
+            File.WriteAllText(Path.Combine(dir, "map.json"), JsonSerializer.Serialize(new
+            {
+                content = new[] { new { id = "example.harbor.map", kind = "map", mapKey = "north",
+                    sceneName = "Pier", properties, data } }
+            }));
+
+        Write(new { server_location_key = " dock ", sceneName = "Pier" },
+            new { map_key = "north", sceneAssetPath = "Assets/Pier.unity",
+                travel = new { templateLevelKey = "level_001_lake" } });
+        using var host = new OfcmHost(new OfcmHostOptions(root));
+        AssertEqual(0, host.Load().Issues.Count);
+        var map = host.Content.Maps.Single();
+        AssertEqual("dock", MapRoutes.LocationKey(map));
+        AssertEqual("Assets/Pier.unity", map.SceneAssetPath);
+        AssertTrue(MapRoutes.Matches(map, "dock"));
+
+        void Reject(object properties, object data, string field)
+        {
+            Write(properties, data);
+            try { DeclaredContentValidator.Validate(mod, null); }
+            catch (InvalidDataException e) when (e.Message.Contains(map.Id) && e.Message.Contains(field)) { return; }
+            throw new Exception("Expected invalid map field: " + field);
+        }
+        Reject(new { mapKey = "other" }, new { }, "mapKey");
+        Reject(new { }, new { scene_name = "Other" }, "sceneName");
+        Reject(new { serverLocationKey = "dock" }, new { server_location_key = "bay" }, "serverLocationKey");
+        Reject(new { }, new { sceneAssetPath = 42 }, "sceneAssetPath");
     });
 }
 

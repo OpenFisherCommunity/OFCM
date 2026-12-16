@@ -172,15 +172,38 @@ internal static class ContentFileLoader
         JsonElement entry,
         string relativePath)
     {
+        // Match the server's claimMapAliases rules for shared content files.
+        string? MapField(string name, string legacy, bool required = false)
+        {
+            var value = required ? RequiredString(entry, name, relativePath) : OptionalString(entry, name);
+            foreach (var section in new[] { "properties", "data" })
+            {
+                if (!entry.TryGetProperty(section, out var source) || source.ValueKind != JsonValueKind.Object)
+                    continue;
+                foreach (var key in new[] { name, legacy })
+                {
+                    if (!source.TryGetProperty(key, out var field) || field.ValueKind == JsonValueKind.Null) continue;
+                    if (field.ValueKind != JsonValueKind.String)
+                        throw new InvalidDataException($"Map '{id}' requires a string for {name} ({section}.{key}).");
+                    var candidate = field.GetString()!.Trim();
+                    if (candidate.Length == 0) continue;
+                    if (!string.IsNullOrEmpty(value) && value != candidate)
+                        throw new InvalidDataException($"Map '{id}' has conflicting {name} ({section}.{key}).");
+                    value = candidate;
+                }
+            }
+            return value;
+        }
+
         return new MapContentDefinition(
             id,
-            RequiredString(entry, "mapKey", relativePath),
+            MapField("mapKey", "map_key", required: true)!,
             displayName,
-            RequiredString(entry, "sceneName", relativePath),
+            MapField("sceneName", "scene_name", required: true)!,
             OptionalString(entry, "assetBundleFile"),
-            OptionalString(entry, "sceneAssetPath"),
+            MapField("sceneAssetPath", "scene_asset_path"),
             OptionalString(entry, "thumbnailAssetId"),
-            OptionalString(entry, "serverLocationKey"),
+            MapField("serverLocationKey", "server_location_key"),
             ReadProperties(entry, "properties", relativePath),
             ReadStringArray(entry, "dependencies"),
             ReadRawObjectJson(entry, "data", relativePath));
