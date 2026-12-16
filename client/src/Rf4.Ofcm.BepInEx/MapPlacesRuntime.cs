@@ -86,13 +86,13 @@ public sealed partial class OfcmOverlayUi
                     var place = places[i];
                     var kind = place.Spot is uint spot ? $"Travel • {spot}" : place.Kind;
                     var title = Truncate(place.Title.Replace('\n', ' ').Replace('\r', ' '), 35);
-                    _mapButtons.Add(CreateActionButton(_panelRoot, $"{i + 1}   [{kind}]  {title}",
+                    _mapButtons.Add(CreateMapButton(_panelRoot, $"{i + 1}   [{kind}]  {title}",
                         new Vector2(20, 380 - (i - start) * 58), new Vector2(680, 48),
                         () => { ClosePanel(); select(place); }));
                 }
-                if (page > 0) _mapButtons.Add(CreateActionButton(_panelRoot, "Previous",
+                if (page > 0) _mapButtons.Add(CreateMapButton(_panelRoot, "Previous",
                     new Vector2(20, 16), new Vector2(130, 34), () => Page(page - 1)));
-                if (page + 1 < pages) _mapButtons.Add(CreateActionButton(_panelRoot, "Next",
+                if (page + 1 < pages) _mapButtons.Add(CreateMapButton(_panelRoot, "Next",
                     new Vector2(164, 16), new Vector2(130, 34), () => Page(page + 1)));
                 return true;
             }

@@ -105,6 +105,7 @@ var tests = new (string Name, Action Run)[]
     ("ofcm rpc client exposes rate limit metadata", OfcmRpcClientExposesRateLimitMetadata),
     ("ofcm rpc client isolates stream events and resumes only the same identity", OfcmRpcClientResetsEventStreamOnIdentityChange),
     ("ofcm rpc client dispatches filtered sse events", OfcmRpcClientDispatchesFilteredSseEvents),
+    ("map menu actions retire on navigation and close", MapPageCallbacks),
     ("overlay clicks belong to the current page or confirmation", OverlayActionOwnership),
     ("shop purchases keep complete row IDs and ignore display labels", ShopPurchaseRowIds),
     ("map prompts fall back to the matching local place title", MapPromptTitles),
@@ -3487,6 +3488,24 @@ data: {"eventId":"evt-match","modId":"community.test","event":"ofcm.shop.open","
         AssertEqual(3L, received[0].ServerTime);
         AssertTrue(received[0].PayloadJson.Contains("\"bait_shop\"", StringComparison.Ordinal));
     }
+}
+
+static void MapPageCallbacks()
+{
+    var page = new OverlayPageActions();
+    var visits = new List<string>();
+    var choose = page.Bind(() => visits.Add("old location"));
+    var next = page.Bind(page.Clear);
+    next();
+    var travel = page.Bind(() => { page.Clear(); visits.Add("travel"); });
+    next();
+    choose();
+    travel();
+    travel();
+    var reopened = page.Bind(() => visits.Add("new location"));
+    choose();
+    reopened();
+    AssertSequence(new[] { "travel", "new location" }, visits);
 }
 
 static void OverlayActionOwnership()
