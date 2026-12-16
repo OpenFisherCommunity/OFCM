@@ -31,6 +31,7 @@ var tests = new (string Name, Action Run)[]
     ("map identity conflicts are rejected", MapIdentityConflictsAreRejected),
     ("independent maps resolve one streamed scene", MapSceneSelection),
     ("map travel requires a matching server destination", MapTravelConfirmation),
+    ("map travel confirms only registered spots when bindings exist", MapTravelRequiresBoundSpot),
     ("map spots bind explicit POIs and confirmed numbers", MapSpotBindings),
     ("map objects resolve unique anchors and scoped prefabs", SceneObjectBindings),
     ("scene media binds typed assets to independent map components", SceneMediaBindings),
@@ -742,6 +743,27 @@ static void SceneObjectBindings()
     registry.ValidateOwnerReferences("author", providers.ContainsKey, providers);
     registry.RegisterAsset("vendor", providers["vendor.lamp"]);
     registry.ValidateOwnerReferences("author");
+}
+
+static void MapTravelRequiresBoundSpot()
+{
+    var map = ArrivalMap(); // Only 0 and 7 have a local spawn.
+    var registry = new ContentRegistry();
+    registry.RegisterMap("author", map);
+    var logger = new CollectingOfcmLogger();
+    using var transport = new FakeStateTransport();
+    using var service = new MapRuntimeService(registry, new GameEventBus(logger), logger, transport);
+
+    const string result = """{"level":"lake","scene":"lake_scene","spot":1}""";
+    const string evt = """{"mapId":"author.lake","spot":1,"teleported":true,"result":""" + result + "}";
+    AssertTrue(!MapRoutes.TryReadTravelResult(map, evt, true, out var spot) && spot is null);
+    transport.TeleportResult = new ModRpcResult(true, result);
+    AssertTrue(!service.TeleportAsync("lake").GetAwaiter().GetResult().Ok);
+
+    var legacy = ArrivalMap("""{"travel":{"templateLevelKey":"start"}}""");
+    AssertTrue(MapRoutes.TryReadTravelResult(legacy, evt, true, out spot) && spot == 1);
+    transport.TeleportResult = new ModRpcResult(true, result.Replace(":1", ":7"));
+    AssertTrue(service.TeleportAsync("lake").GetAwaiter().GetResult().Ok);
 }
 
 static void MapSpotBindings()
