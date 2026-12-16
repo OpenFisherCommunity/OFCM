@@ -17,6 +17,15 @@ type MapPoint struct {
 	Properties  json.RawMessage `json:"properties"`
 }
 
+// NormalizeMapServiceKind matches the client's whitespace handling for the two
+// built-in services without rewriting the kind sent to custom POI handlers.
+func NormalizeMapServiceKind(kind string) string {
+	if k := strings.TrimSpace(kind); k == "shop" || k == "npc" {
+		return k
+	}
+	return kind
+}
+
 // ParseMapPoints checks the shape of a single map without requiring other definitions.
 func ParseMapPoints(mapID string, data json.RawMessage) ([]MapPoint, error) {
 	if len(data) == 0 {
@@ -37,6 +46,7 @@ func ParseMapPoints(mapID string, data json.RawMessage) ([]MapPoint, error) {
 		if strings.TrimSpace(p.ID) == "" {
 			return nil, fmt.Errorf("map %s pointsOfInterest[%d]: missing POI id", mapID, i)
 		}
+		p.Kind = NormalizeMapServiceKind(p.Kind)
 		// Keep custom fields opaque, but require the object shape used by POI readers.
 		if len(p.Properties) > 0 {
 			if err := json.Unmarshal(p.Properties, &struct{}{}); err != nil {
