@@ -42,6 +42,7 @@ var tests = new (string Name, Action Run)[]
     ("scene media preflights same-name packages, migration and rollback", SceneMediaMigration),
     ("map environment validates scoped water and render overrides", MapEnvironmentSettings),
     ("map places select exact spots and page server shops", MapPlacesAndShops),
+    ("map thumbnails reject audio but retain sprites, textures and paper maps", MapThumbnailReferences),
     ("map views reject incompatible local and shared asset types", MapViewTextureReferences),
     ("map previews and minimaps use scoped texture assets", IndependentMapViews),
     ("map arrivals load once and cancel stale placement", MapArrivalSteps),
@@ -553,6 +554,32 @@ static void MapPlacesAndShops()
     AssertEqual(1, OfcmUiPresentationParser.ParseShop("""
         {"shopId":"gear","mapId":"lake","poiId":"dock","page":2,"pages":2}
         """)!.Pages);
+}
+
+static void MapThumbnailReferences()
+{
+    static void Check(AssetContentKind kind, string path, bool external, bool reject = false)
+    {
+        var registry = new ContentRegistry();
+        var id = external ? "lib.thumb" : "author.thumb";
+        var map = new MapContentDefinition("author.lake", "lake", "Lake", "lake_scene", thumbnailAssetId: id);
+        registry.RegisterMap("author", map);
+        var asset = new AssetContentDefinition(id, kind, "art.bundle", path, ArrivalMap().Properties);
+        var providers = new Dictionary<string, AssetContentDefinition>();
+        if (external) providers[id] = asset;
+        else registry.RegisterAsset("author", asset);
+        try { registry.ValidateOwnerReferences("author", providers.ContainsKey, providers); }
+        catch (InvalidDataException ex) when (reject && ex.Message.Contains(map.Id) &&
+            ex.Message.Contains("thumbnailAssetId") && ex.Message.Contains(id) && ex.Message.Contains("AudioClip")) { return; }
+        if (reject) throw new Exception($"Accepted audio thumbnail '{id}'.");
+    }
+
+    Check(AssetContentKind.UiSprite, "assets/sprite.png", false);
+    Check(AssetContentKind.UiTexture, "assets/cover.png", true);
+    Check(AssetContentKind.MapThumbnail, "assets/chart.PREFAB", true);
+    Check(AssetContentKind.Generic, "assets/legacy.asset", false);
+    Check(AssetContentKind.AudioClip, "assets/cover.wav", false, true);
+    Check(AssetContentKind.AudioClip, "assets/chart.prefab", true, true);
 }
 
 static void MapViewTextureReferences()
