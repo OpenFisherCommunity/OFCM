@@ -1,7 +1,6 @@
 package ofcmcontent
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"regexp"
@@ -33,11 +32,28 @@ func ParseMapTravel(props map[string]string, data json.RawMessage) (*MapTravel, 
 		}
 		return nil, nil
 	}
+	// Go's struct decoder folds case even with DisallowUnknownFields. The
+	// client and the installed route query use exact JSON property names.
+	var route map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &route); err != nil || route == nil {
+		return nil, fmt.Errorf("invalid map travel: expected an object")
+	}
 	var dest MapTravel
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&dest); err != nil {
-		return nil, fmt.Errorf("invalid map travel: %w", err)
+	for key, value := range route {
+		switch key {
+		case "templateLevelKey":
+			if err := json.Unmarshal(value, &dest.TemplateLevelKey); err != nil {
+				return nil, fmt.Errorf("invalid map travel templateLevelKey: %w", err)
+			}
+		case "defaultSpot":
+			var spot *uint32
+			if err := json.Unmarshal(value, &spot); err != nil || spot == nil {
+				return nil, fmt.Errorf("invalid map travel defaultSpot: expected uint32")
+			}
+			dest.DefaultSpot = *spot
+		default:
+			return nil, fmt.Errorf("invalid map travel: unknown field %q", key)
+		}
 	}
 	lookup := func(keys ...string) string {
 		for _, k := range keys {
@@ -58,31 +74,32 @@ func ParseMapTravel(props map[string]string, data json.RawMessage) (*MapTravel, 
 		return nil, fmt.Errorf("map travel requires a separate location key, sceneName and templateLevelKey")
 	}
 	if bindings, ok := fields["spotSpawns"]; ok {
-		var rows []struct {
-			Spot *uint32 `json:"spot"`
-			ID   string  `json:"poiId"`
-		}
+		var rows []map[string]json.RawMessage
 		var points []struct {
 			ID   string `json:"id"`
 			Kind string `json:"kind"`
 		}
-		dec := json.NewDecoder(bytes.NewReader(bindings))
-		dec.DisallowUnknownFields()
-		if dec.Decode(&rows) != nil || rows == nil || len(rows) > 0 && json.Unmarshal(fields["pointsOfInterest"], &points) != nil {
+		if json.Unmarshal(bindings, &rows) != nil || rows == nil || len(rows) > 0 && json.Unmarshal(fields["pointsOfInterest"], &points) != nil {
 			return nil, fmt.Errorf("invalid spotSpawns or missing pointsOfInterest")
 		}
 		seen := map[uint32]bool{}
-		for _, row := range rows {
+		for i, row := range rows {
+			var spot *uint32
+			var id string
+			if len(row) != 2 || json.Unmarshal(row["spot"], &spot) != nil || spot == nil ||
+				json.Unmarshal(row["poiId"], &id) != nil || strings.TrimSpace(id) == "" {
+				return nil, fmt.Errorf("invalid spotSpawns[%d]: expected uint32 spot and poiId", i)
+			}
 			matches := 0
 			for _, poi := range points {
-				if strings.EqualFold(poi.ID, row.ID) && poi.Kind == "spawn" {
+				if strings.EqualFold(poi.ID, id) && poi.Kind == "spawn" {
 					matches++
 				}
 			}
-			if row.Spot == nil || seen[*row.Spot] || strings.TrimSpace(row.ID) == "" || matches != 1 {
-				return nil, fmt.Errorf("invalid or duplicate spotSpawns entry for %q", row.ID)
+			if seen[*spot] || matches != 1 {
+				return nil, fmt.Errorf("invalid or duplicate spotSpawns entry for %q", id)
 			}
-			seen[*row.Spot] = true
+			seen[*spot] = true
 		}
 		if len(rows) > 0 && !seen[dest.DefaultSpot] {
 			return nil, fmt.Errorf("spotSpawns missing defaultSpot %d", dest.DefaultSpot)
