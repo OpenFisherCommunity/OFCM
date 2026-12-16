@@ -36,6 +36,7 @@ public sealed partial class OfcmOverlayUi : MonoBehaviour
     private bool _uiFailed;
 
     internal Action<string, string, int>? ShopPageRequested { get; set; }
+    internal Func<OfcmShopPresentation, bool>? ShopIsCurrent { get; set; }
     public Action<string>? PurchaseRequested { get; set; }
     internal Func<string, UnityEngine.Object?>? GearIcon { get; set; }
 
@@ -57,6 +58,15 @@ public sealed partial class OfcmOverlayUi : MonoBehaviour
         OwnCursor();
         Refresh();
         RebuildPurchaseButtons();
+    }
+
+    internal void RetireDepartedShop()
+    {
+        if (_shop == null || ShopIsCurrent?.Invoke(_shop) != false) return;
+        _shop = null;
+        DestroyPurchaseButtons();
+        if (_confirm == null && _mapHeading == null) ReleaseCursor();
+        Refresh();
     }
 
     private sealed class ConfirmRequest
@@ -490,7 +500,12 @@ public sealed partial class OfcmOverlayUi : MonoBehaviour
             return;
         }
         var shop = _shop;
-        Action ForPage(Action action) => OverlayAction.Bind(shop, () => _shop, action);
+        // A click can arrive after departure but before the scene observer has run.
+        Action ForPage(Action action) => OverlayAction.Bind(shop, () => _shop, () =>
+        {
+            RetireDepartedShop();
+            if (_shop == shop) action();
+        });
 
         if (shop.Page > 0) _purchaseButtons.Add(CreateActionButton(_panelRoot, "Previous",
             new Vector2(310, 16), new Vector2(110, 32),

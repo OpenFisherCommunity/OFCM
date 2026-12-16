@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Rf4.Ofcm.Api;
+using Rf4.Ofcm.Core;
 
 namespace Rf4.Ofcm.BepInEx;
 
@@ -39,7 +40,16 @@ internal static class MapPlaceReply
             !payload.TryGetProperty("poiId", out var poiId) || poiId.ValueKind != JsonValueKind.String ||
             string.IsNullOrWhiteSpace(poiId.GetString())) return true;
 
-        var map = findMap(mapId.GetString()!.Trim());
+        return MayUseMap(mapId.GetString()!.Trim(), findMap, activeMapId);
+    }
+
+    internal static bool MayUseShop(OfcmShopPresentation shop, Func<string, MapContentDefinition?> findMap,
+        Func<string?> activeMapId) =>
+        shop.MapId.Length == 0 || shop.PoiId.Length == 0 || MayUseMap(shop.MapId, findMap, activeMapId);
+
+    private static bool MayUseMap(string id, Func<string, MapContentDefinition?> findMap, Func<string?> activeMapId)
+    {
+        var map = findMap(id);
         return map is null || string.IsNullOrWhiteSpace(map.AssetBundleFile) || map.Id == activeMapId();
     }
 }

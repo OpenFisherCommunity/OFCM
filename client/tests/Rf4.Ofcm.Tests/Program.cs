@@ -3629,6 +3629,19 @@ static void MapShopReplyAfterTravel()
     AssertTrue(Open("""{"shopId":"shop","mapId":"example.lake"}""", NoSceneLookup));
     AssertTrue(Open(page.Replace(lake.Id, town.Id), NoSceneLookup));
     AssertTrue(Open(page.Replace(lake.Id, "example.remote"), NoSceneLookup));
+
+    var shelf = OfcmUiPresentationParser.ParseShop(page)!;
+    string? current = lake.Id;
+    bool CanUse() => MapPlaceReply.MayUseShop(shelf, Find, () => current);
+    AssertTrue(CanUse());
+    current = town.Id;
+    AssertTrue(!CanUse());
+    current = null;
+    AssertTrue(!CanUse());
+    AssertTrue(MapPlaceReply.MayUseShop(OfcmUiPresentationParser.ParseShop("""{"shopId":"shop"}""")!,
+        Find, NoSceneLookup));
+    AssertTrue(MapPlaceReply.MayUseShop(OfcmUiPresentationParser.ParseShop(page.Replace(lake.Id, town.Id))!,
+        Find, NoSceneLookup));
 }
 
 static void OfcmUiPresentationParsesServerPayloads()
