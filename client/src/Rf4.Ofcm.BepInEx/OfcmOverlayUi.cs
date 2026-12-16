@@ -114,6 +114,7 @@ public sealed partial class OfcmOverlayUi : MonoBehaviour
     {
         foreach (var button in _confirmButtons)
         {
+            button.SetActive(false);
             UnityEngine.Object.Destroy(button);
         }
         _confirmButtons.Clear();
@@ -126,13 +127,13 @@ public sealed partial class OfcmOverlayUi : MonoBehaviour
         {
             return;
         }
-        var font = _panelText.font;
+        var confirm = _confirm;
         _confirmButtons.Add(CreateActionButton(
             _panelRoot, "确认传送", new Vector2(430f, 60f), new Vector2(150f, 44f),
-            () => CloseConfirm(runCallback: true)));
+            OverlayAction.Bind(confirm, () => _confirm, () => CloseConfirm(runCallback: true))));
         _confirmButtons.Add(CreateActionButton(
             _panelRoot, "取消", new Vector2(600f, 60f), new Vector2(100f, 44f),
-            () => CloseConfirm(runCallback: false)));
+            OverlayAction.Bind(confirm, () => _confirm, () => CloseConfirm(runCallback: false))));
     }
 
     public void ShowInteractionPrompt(string payloadJson)
@@ -486,12 +487,14 @@ public sealed partial class OfcmOverlayUi : MonoBehaviour
             return;
         }
         var shop = _shop;
+        Action ForPage(Action action) => OverlayAction.Bind(shop, () => _shop, action);
+
         if (shop.Page > 0) _purchaseButtons.Add(CreateActionButton(_panelRoot, "Previous",
             new Vector2(310, 16), new Vector2(110, 32),
-            () => ShopPageRequested?.Invoke(shop.MapId, shop.PoiId, shop.Page - 1)));
+            ForPage(() => ShopPageRequested?.Invoke(shop.MapId, shop.PoiId, shop.Page - 1))));
         if (shop.Page + 1 < shop.Pages) _purchaseButtons.Add(CreateActionButton(_panelRoot, "Next",
             new Vector2(435, 16), new Vector2(110, 32),
-            () => ShopPageRequested?.Invoke(shop.MapId, shop.PoiId, shop.Page + 1)));
+            ForPage(() => ShopPageRequested?.Invoke(shop.MapId, shop.PoiId, shop.Page + 1))));
         var items = _shop.Items
             .Where(item => !string.IsNullOrWhiteSpace(item.Id) &&
                            !item.Id.StartsWith("preview_", StringComparison.OrdinalIgnoreCase))
@@ -506,7 +509,7 @@ public sealed partial class OfcmOverlayUi : MonoBehaviour
                 label.Length <= 34 ? label : Truncate(label, 31),
                 new Vector2(20f, 16f + index * 38f),
                 new Vector2(260f, 32f),
-                () => PurchaseRequested?.Invoke(item.Id),
+                ForPage(() => PurchaseRequested?.Invoke(item.Id)),
                 GearIcon?.Invoke(item.IconItemId));
             _purchaseButtons.Add(button);
         }
@@ -518,6 +521,7 @@ public sealed partial class OfcmOverlayUi : MonoBehaviour
         {
             if (button is not null)
             {
+                button.SetActive(false);
                 Destroy(button);
             }
         }
