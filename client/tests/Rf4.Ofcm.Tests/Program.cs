@@ -16,6 +16,7 @@ var tests = new (string Name, Action Run)[]
     ("map fish providers require explicit exports and direct dependencies", MapFishProviders),
     ("independent fish packs resolve scoped family and model requests", StandaloneFish),
     ("fish model conflicts fail before loading", FishModelConflicts),
+    ("preflight checks ownership of routed fish prefabs", FishPrefabOwnership),
     ("native DLLs and modified catalog baselines are blocked", ProtectedBaselines),
     ("shared targets require independent deltas and preparation", SharedBundles),
     ("superseded and stale item bindings cannot win", StaleBindings),
@@ -1616,6 +1617,34 @@ static void StandaloneFish()
         AssertEqual(3.0, roster[1].Weight);
         var plan = NativeClientPatchService.Plan(root, root, GameBaseline.Version, OfcmApi.ParsedVersion);
         AssertTrue(!plan.HasBlockingIssues && plan.Files.Count == 0);
+    });
+}
+
+static void FishPrefabOwnership()
+{
+    WithTempRoot(root =>
+    {
+        WriteFishPack(root, "example.source", "@silver");
+        ResourcePackage(root, "example.shared", "other", "shared", "CAB-shared");
+        void Consumer(string assetId) => ResourcePackage(root, "example.lake", "lake", "lake", "CAB-lake",
+            new object[] { new { id = "example.lake.fish", kind = "fish", fishKey = "@perch",
+                mapKeys = new[] { "lake" }, modelAssetIds = new[] { assetId } } }, "example.source", "example.shared");
+        ContentPreflight Inspect() => ContentPreflight.Inspect(new DependencyResolver().Resolve(
+            ModDiscovery.Discover(root).Manifests, GameBaseline.Version, OfcmApi.ParsedVersion));
+
+        foreach (var id in new[] { "example.source.family", "example.source.model" })
+        {
+            Consumer(id);
+            var plan = Inspect();
+            AssertTrue(plan.Issues.Any(i => i.ModId == "example.lake" && i.Message.Contains(id)));
+            AssertEqual("example.source.fish", plan.Fish.Single().ContentId);
+            AssertTrue(!plan.Ordered.Any(m => m.Id == "example.lake"));
+        }
+        Consumer("example.shared.model");
+        AssertEqual(0, Inspect().Issues.Count);
+        using var host = new OfcmHost(new OfcmHostOptions(root));
+        AssertEqual(0, host.Load().Issues.Count);
+        AssertEqual(2, host.Content.Fish.Count);
     });
 }
 
