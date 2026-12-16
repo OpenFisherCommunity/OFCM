@@ -390,7 +390,7 @@ internal sealed partial class BepInExContentRuntime : IDisposable
     // Both the command and RPC event bridge run on Unity's main thread. An event
     // can arrive before its HTTP reply. Only the matching event triggers loading.
     internal bool AcceptsMapSpot(MapContentDefinition map, uint? spot) =>
-        _pendingMap?.Id != map.Id || !_pendingSpot.HasValue || _pendingSpot == spot;
+        MapArrival.MatchesRequest(_pendingMap, _pendingSpot, map, spot);
 
     internal void FinishMapRequest(MapContentDefinition map)
     {

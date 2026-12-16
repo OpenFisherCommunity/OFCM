@@ -46,6 +46,7 @@ var tests = new (string Name, Action Run)[]
     ("map thumbnails reject audio but retain sprites, textures and paper maps", MapThumbnailReferences),
     ("map views reject incompatible local and shared asset types", MapViewTextureReferences),
     ("map previews and minimaps use scoped texture assets", IndependentMapViews),
+    ("pending travel checks both the map and the requested spot", MapArrivalMatchesRequest),
     ("map arrivals load once and cancel stale placement", MapArrivalSteps),
     ("stripped interop reads streamed scene indexes", StreamedMapIndex),
     ("shared map fields agree across top-level and legacy declarations", SharedMapIdentityFields),
@@ -911,6 +912,19 @@ static void MapSpotBindings()
         catch (InvalidDataException e) when (e.Message.Contains("spotSpawns")) { continue; }
         throw new Exception("Invalid spot binding accepted: " + invalid);
     }
+}
+
+static void MapArrivalMatchesRequest()
+{
+    var target = ArrivalMap();
+    var other = new MapContentDefinition("example.other", "other", "Other", "OtherScene");
+    AssertTrue(!MapArrival.MatchesRequest(target, 7, other, 7));
+    AssertTrue(!MapArrival.MatchesRequest(target, null, other, 7));
+    AssertTrue(!MapArrival.MatchesRequest(target, 0, target, null));
+    AssertTrue(!MapArrival.MatchesRequest(target, 0, target, 7));
+    AssertTrue(MapArrival.MatchesRequest(target, 0, target, 0));
+    AssertTrue(MapArrival.MatchesRequest(target, null, target, 7));
+    AssertTrue(MapArrival.MatchesRequest(null, null, other, null));
 }
 
 static void MapArrivalSteps()

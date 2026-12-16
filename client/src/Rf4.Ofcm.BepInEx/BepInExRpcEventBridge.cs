@@ -183,7 +183,7 @@ internal sealed class BepInExRpcEventBridge : IDisposable
         }
         if (!_contentRuntime.AcceptsMapSpot(map, spot))
         {
-            _log.LogWarning($"OFCM ignored a different spot while awaiting travel to {map.Id}.");
+            _log.LogWarning($"OFCM ignored a map or spot that did not match the pending trip: {map.Id}.");
             return;
         }
         _contentRuntime.FinishMapRequest(map);
