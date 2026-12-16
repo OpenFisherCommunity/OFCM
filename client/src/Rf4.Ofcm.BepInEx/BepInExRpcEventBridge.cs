@@ -215,7 +215,13 @@ internal sealed class BepInExRpcEventBridge : IDisposable
 
     private void HandleShopOpen(ModRpcEvent value)
     {
-        var shopId = ReadRequiredString(value.PayloadJson, "shopId");
+        using var document = JsonDocument.Parse(value.PayloadJson);
+        var shopId = ReadRequiredString(document.RootElement, "shopId");
+        if (!MapShopReply.MayOpen(document.RootElement, FindMap, _contentRuntime.ActiveMapId))
+        {
+            _log.LogInfo($"OFCM shop ignored after a map change: {shopId}.");
+            return;
+        }
         _host.Publish(new ShopOpenRequestedEvent(shopId, value.PayloadJson));
         if (TryOpenNativePanel(value.PayloadJson, "data", out var nativeResult))
         {
@@ -375,8 +381,13 @@ internal sealed class BepInExRpcEventBridge : IDisposable
     {
         using var document = JsonDocument.Parse(
             string.IsNullOrWhiteSpace(payloadJson) ? "{}" : payloadJson);
-        if (document.RootElement.ValueKind != JsonValueKind.Object ||
-            !document.RootElement.TryGetProperty(propertyName, out var property) ||
+        return ReadRequiredString(document.RootElement, propertyName);
+    }
+
+    private static string ReadRequiredString(JsonElement payload, string propertyName)
+    {
+        if (payload.ValueKind != JsonValueKind.Object ||
+            !payload.TryGetProperty(propertyName, out var property) ||
             property.ValueKind != JsonValueKind.String ||
             string.IsNullOrWhiteSpace(property.GetString()))
         {

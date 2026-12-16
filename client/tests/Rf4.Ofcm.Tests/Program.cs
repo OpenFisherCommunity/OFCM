@@ -102,6 +102,7 @@ var tests = new (string Name, Action Run)[]
     ("ofcm rpc client exposes rate limit metadata", OfcmRpcClientExposesRateLimitMetadata),
     ("ofcm rpc client dispatches filtered sse events", OfcmRpcClientDispatchesFilteredSseEvents),
     ("shop purchases keep complete row IDs and ignore display labels", ShopPurchaseRowIds),
+    ("ignore late shop pages after leaving a bundle map", MapShopReplyAfterTravel),
     ("ofcm ui presentation parses server payloads", OfcmUiPresentationParsesServerPayloads),
     ("large plain UnityFS blocks use unsigned lengths", LargeUnityBlock),
     ("malformed UnityFS directories fail before activation", InvalidUnityDirectory),
@@ -3337,6 +3338,28 @@ static void ShopPurchaseRowIds()
     AssertEqual("rod", shop.Items[3].Id);
     AssertEqual("spool", shop.Items[4].Id);
     AssertTrue(shop.ChatText.Contains($"[{prefix}north]") && !shop.ChatText.Contains("[]"));
+}
+
+static void MapShopReplyAfterTravel()
+{
+    var lake = new MapContentDefinition("example.lake", "lake", "Lake", "Harbor", "world.bundle");
+    var town = new MapContentDefinition("example.town", "town", "Town", "TownScene");
+    MapContentDefinition? Find(string id) => MapRoutes.Find(new[] { lake, town }, id);
+    const string page = """{"shopId":"shop","mapId":"example.lake","poiId":"pier","page":1,"pages":2}""";
+    bool Open(string json, Func<string?> active)
+    {
+        using var document = JsonDocument.Parse(json);
+        return MapShopReply.MayOpen(document.RootElement, Find, active);
+    }
+
+    AssertTrue(Open(page, () => lake.Id));
+    AssertTrue(!Open(page, () => "example.other"));
+    AssertTrue(!Open(page, () => null));
+    string? NoSceneLookup() => throw new Exception("This shop has no client bundle scene.");
+    AssertTrue(Open("""{"shopId":"shop"}""", NoSceneLookup));
+    AssertTrue(Open("""{"shopId":"shop","mapId":"example.lake"}""", NoSceneLookup));
+    AssertTrue(Open(page.Replace(lake.Id, town.Id), NoSceneLookup));
+    AssertTrue(Open(page.Replace(lake.Id, "example.remote"), NoSceneLookup));
 }
 
 static void OfcmUiPresentationParsesServerPayloads()
