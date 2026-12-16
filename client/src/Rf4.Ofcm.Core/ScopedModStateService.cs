@@ -10,11 +10,17 @@ public sealed class ScopedModStateService : IModStateService, IDisposable
     private readonly IModRpcTransport _transport;
     private readonly string _modId;
     private readonly IOfcmLogger _logger;
-    private readonly IDisposable _subscription;
-    private readonly ConcurrentQueue<ModStateSnapshot> _pendingChanged = new();
     private readonly object _gate = new();
-    private ModStateSnapshot? _current;
-    private bool _disposed;
+    private volatile StateSession? _session;
+    private volatile bool _disposed;
+
+    // Revisions are per player and mod, not per lifetime of the loaded assembly.
+    private sealed class StateSession
+    {
+        public volatile ModStateSnapshot? Current;
+        public readonly ConcurrentQueue<ModStateSnapshot> Changes = new();
+        public IDisposable? Subscription;
+    }
 
     public ScopedModStateService(
         IModRpcTransport transport,
@@ -24,36 +30,18 @@ public sealed class ScopedModStateService : IModStateService, IDisposable
         _transport = transport ?? throw new ArgumentNullException(nameof(transport));
         _modId = modId ?? throw new ArgumentNullException(nameof(modId));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
-        _subscription = transport.Subscribe(modId, SnapshotEventName, OnSnapshotEvent);
+        StartSession();
     }
 
-    public long Revision
-    {
-        get
-        {
-            lock (_gate)
-            {
-                return _current?.Revision ?? 0;
-            }
-        }
-    }
-
-    public ModStateSnapshot? Current
-    {
-        get
-        {
-            lock (_gate)
-            {
-                return _current;
-            }
-        }
-    }
+    public long Revision => Current?.Revision ?? 0;
+    public ModStateSnapshot? Current => _session?.Current;
 
     public event Action<ModStateSnapshot>? Changed;
 
     public async Task<ModStateSnapshot?> RefreshAsync(CancellationToken cancellationToken = default)
     {
-        if (_disposed)
+        var session = _session;
+        if (session is null)
         {
             return null;
         }
@@ -75,31 +63,44 @@ public sealed class ScopedModStateService : IModStateService, IDisposable
             return null;
         }
 
-        Remember(snapshot!);
-        return snapshot;
+        return Remember(session, snapshot!) ? snapshot : null;
     }
 
     public Task<ModStateUpdateResult> UpdateAsync(
         string stateJson,
         CancellationToken cancellationToken = default) =>
-        UpdateAsync(stateJson, Revision, cancellationToken);
+        UpdateCoreAsync(_session, stateJson, null, cancellationToken);
 
-    public async Task<ModStateUpdateResult> UpdateAsync(
+    public Task<ModStateUpdateResult> UpdateAsync(
         string stateJson,
         long expectedRevision,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        UpdateCoreAsync(_session, stateJson, expectedRevision, cancellationToken);
+
+    private async Task<ModStateUpdateResult> UpdateCoreAsync(
+        StateSession? session,
+        string stateJson,
+        long? expectedRevision,
+        CancellationToken cancellationToken)
     {
-        if (_disposed)
+        if (session is null)
         {
-            return new ModStateUpdateResult(false, Current, "state service is disposed");
+            return new ModStateUpdateResult(false, null,
+                _disposed ? "state service is disposed" : "state session has ended");
         }
+        expectedRevision ??= session.Current?.Revision ?? 0;
+        ModStateUpdateResult Failure(string? message) =>
+            session == _session
+                ? new ModStateUpdateResult(false, session.Current, message)
+                : new ModStateUpdateResult(false, null, "state session changed");
+
         if (expectedRevision < 0)
         {
-            return new ModStateUpdateResult(false, Current, "expected revision cannot be negative");
+            return Failure("expected revision cannot be negative");
         }
         if (!TryNormalizeStateObject(stateJson, out var stateElement, out var stateError))
         {
-            return new ModStateUpdateResult(false, Current, stateError);
+            return Failure(stateError);
         }
 
         var payload = JsonSerializer.Serialize(new
@@ -107,6 +108,11 @@ public sealed class ScopedModStateService : IModStateService, IDisposable
             expectedRevision,
             state = stateElement
         });
+        if (session != _session)
+        {
+            return Failure("state session changed");
+        }
+
         var result = await _transport.CallAsync(
             _modId,
             "ofcm.state.set",
@@ -115,24 +121,23 @@ public sealed class ScopedModStateService : IModStateService, IDisposable
         if (!result.Ok)
         {
             _logger.Warn($"State update failed: {result.Error ?? "unknown error"}");
-            return new ModStateUpdateResult(false, Current, result.Error ?? "state update failed");
+            return Failure(result.Error ?? "state update failed");
         }
 
         if (!TryParseSnapshot(result.ResultJson, out var snapshot, out var error))
         {
-            return new ModStateUpdateResult(
-                false,
-                Current,
-                $"state update returned an invalid snapshot: {error}");
+            return Failure($"state update returned an invalid snapshot: {error}");
         }
 
-        Remember(snapshot!);
-        return new ModStateUpdateResult(true, snapshot);
+        return Remember(session, snapshot!)
+            ? new ModStateUpdateResult(true, snapshot)
+            : new ModStateUpdateResult(false, null, "state session changed");
     }
 
     public void DrainMainThread()
     {
-        while (!_disposed && _pendingChanged.TryDequeue(out var snapshot))
+        var session = _session;
+        while (session is not null && session == _session && session.Changes.TryDequeue(out var snapshot))
         {
             try
             {
@@ -145,23 +150,71 @@ public sealed class ScopedModStateService : IModStateService, IDisposable
         }
     }
 
+    internal void StartSession()
+    {
+        StateSession session;
+        lock (_gate)
+        {
+            if (_disposed || _session is not null)
+            {
+                return;
+            }
+            session = new StateSession();
+            _session = session;
+        }
+
+        // A provider can deliver a snapshot synchronously from Subscribe.
+        try
+        {
+            var subscription = _transport.Subscribe(
+                _modId, SnapshotEventName, value => OnSnapshotEvent(session, value));
+            lock (_gate)
+            {
+                if (_session == session)
+                {
+                    session.Subscription = subscription;
+                    return;
+                }
+            }
+            subscription.Dispose();
+        }
+        catch (Exception exception)
+        {
+            _logger.Error("State subscription failed; explicit refresh remains available.", exception);
+        }
+    }
+
+    internal void EndSession()
+    {
+        StateSession? previous;
+        lock (_gate)
+        {
+            previous = _session;
+            _session = null;
+        }
+        try
+        {
+            previous?.Subscription?.Dispose();
+        }
+        catch (Exception exception)
+        {
+            _logger.Error("State unsubscribe failed.", exception);
+        }
+    }
+
     public void Dispose()
     {
-        if (_disposed)
+        lock (_gate)
         {
-            return;
+            _disposed = true;
         }
-        _disposed = true;
-        _subscription.Dispose();
-        while (_pendingChanged.TryDequeue(out _))
-        {
-        }
+        EndSession();
         Changed = null;
     }
 
-    private void OnSnapshotEvent(ModRpcEvent value)
+    private void OnSnapshotEvent(StateSession session, ModRpcEvent value)
     {
-        if (_disposed)
+        if (session != _session)
         {
             return;
         }
@@ -170,20 +223,24 @@ public sealed class ScopedModStateService : IModStateService, IDisposable
             _logger.Warn($"State event ignored: {error}");
             return;
         }
-        Remember(snapshot!);
+        Remember(session, snapshot!);
     }
 
-    private void Remember(ModStateSnapshot snapshot)
+    private bool Remember(StateSession session, ModStateSnapshot snapshot)
     {
         lock (_gate)
         {
-            if (_current is not null && snapshot.Revision <= _current.Revision)
+            if (session != _session)
             {
-                return;
+                return false;
             }
-            _current = snapshot;
+            if (session.Current is null || snapshot.Revision > session.Current.Revision)
+            {
+                session.Current = snapshot;
+                session.Changes.Enqueue(snapshot);
+            }
+            return true;
         }
-        _pendingChanged.Enqueue(snapshot);
     }
 
     private bool TryParseSnapshot(
