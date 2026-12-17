@@ -47,6 +47,17 @@
       "sides": ["client"],
       "categories": ["tool"],
       "description": "离线场景对象与类型查看：F8 打开独立工作台，只读显示场景组件和本机程序集类型声明。"
+    },
+    {
+      "id": "fieldlab.qingyu",
+      "name": "威海 · 青屿湾",
+      "author": "PrivateLiang",
+      "repo": "https://github.com/PrivateLiang/rf4-qingyu-bay",
+      "version": "0.7.0",
+      "apiVersion": "0.9.0",
+      "sides": ["client", "server-content"],
+      "categories": ["map", "content", "shop"],
+      "description": "单机独立海钓水域：13 处钓区、18 种新鱼、8 种原有鱼及港口商店、车船；需 RF4 4.0.25034 和 OFCM 0.9.0 双端。"
     }
   ]
 }
