@@ -27,7 +27,7 @@ func TestWorldPlacementsRespectSourceAndCounter(t *testing.T) {
 	const h = "valley.v1"
 	const src = "rod.v1"
 	for id, hash := range map[string]string{owner: h, provider: src} {
-		_, err := db.SQL.Exec("INSERT INTO ofcm_mod_install(mod_id,version,protocol,enabled,installed_at,updated_at,server_hash,manifest_json) VALUES(?,'1.0','test',1,1,1,?,'{}')", id, hash)
+		_, err := db.SQL.Exec("INSERT INTO ofcm_mod_install(mod_id,version,protocol,enabled,installed_at,updated_at,server_hash,manifest_json) VALUES(?,'1.0.0','test',1,1,1,?,'{}')", id, hash)
 		must(err)
 	}
 	data := `{"travel":{"mode":"independent"},"waterRuntime":{"services":{"version":1},"zones":[{"id":"shallows","placement":{"tags":["water:fresh"]}}]},"pointsOfInterest":[

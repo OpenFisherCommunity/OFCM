@@ -346,8 +346,14 @@ func checkPlacementRoom(ctx context.Context, tx *sql.Tx, p Placement) error {
 // Only links whose two pins are both installed and visible to this player.
 // Bindings are aggregate hashes; an installed server revision is a distinct hash.
 func ActivePlacements(ctx context.Context, db travelQuery, uid int64, kind, mapID, target string) ([]Placement, error) {
-	rows, err := db.QueryContext(ctx, activeContentMods+`,participants AS (
-	SELECT a.mod_id,a.content_hash FROM active_mods a JOIN ofcm_mod_install i ON i.mod_id=a.mod_id AND i.enabled=1
+	rows, err := db.QueryContext(ctx, `WITH participants(mod_id,content_hash) AS (
+    SELECT DISTINCT i.mod_id, COALESCE(NULLIF(i.contract_hash,''),i.server_hash)
+      FROM gw_ofcm_binding b, json_each(b.mods_json) j
+      JOIN ofcm_mod_install i ON i.mod_id=json_extract(j.value,'$.id') AND i.enabled=1
+     WHERE b.userid=? AND b.accepted=1 AND b.expires_at>=?
+       AND i.version=json_extract(j.value,'$.version')
+       AND (i.contract_hash='' OR i.contract_hash=json_extract(j.value,'$.contractHash'))
+       AND (i.expected_client_hash='' OR i.expected_client_hash=json_extract(j.value,'$.contentHash'))
 	UNION ALL SELECT ?,?
 	) SELECT `+placementCols+`
     FROM ofcm_placement p

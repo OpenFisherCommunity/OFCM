@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"rf4server/internal/ofcmcontent"
 )
 
 const DefaultServerProtocol = "ofcm.mod.v1"
@@ -51,25 +53,26 @@ var modIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{2,127}$`)
 
 // Manifest is the server-relevant portion of a mod.json package manifest.
 type Manifest struct {
-	ID               string           `json:"id"`
-	Name             string           `json:"name,omitempty"`
-	Version          string           `json:"version"`
-	APIVersion       string           `json:"apiVersion,omitempty"`
-	GameVersion      string           `json:"gameVersion,omitempty"`
-	Scope            string           `json:"scope,omitempty"`
-	Runtime          string           `json:"runtime,omitempty"`
-	NativeEntry      string           `json:"nativeEntry,omitempty"`
-	Hooks            []HookDescriptor `json:"hooks,omitempty"`
-	Client           *ClientPart      `json:"client,omitempty"`
-	ContentFiles     []string         `json:"contentFiles,omitempty"`
-	Dependencies     []string         `json:"dependencies,omitempty"`
-	LoadAfter        []string         `json:"loadAfter,omitempty"`
-	Capabilities     []string         `json:"capabilities,omitempty"`
-	Server           *ServerPart      `json:"server,omitempty"`
-	Shared           *SharedPart      `json:"shared,omitempty"`
-	Directory        string           `json:"-"`
-	ManifestPath     string           `json:"-"`
-	ClientEntryAsset string           `json:"entryAssembly,omitempty"`
+	RequiresRuntime  *ofcmcontent.RuntimeRequirements `json:"requiresRuntime,omitempty"`
+	ID               string                           `json:"id"`
+	Name             string                           `json:"name,omitempty"`
+	Version          string                           `json:"version"`
+	APIVersion       string                           `json:"apiVersion,omitempty"`
+	GameVersion      string                           `json:"gameVersion,omitempty"`
+	Scope            string                           `json:"scope,omitempty"`
+	Runtime          string                           `json:"runtime,omitempty"`
+	NativeEntry      string                           `json:"nativeEntry,omitempty"`
+	Hooks            []HookDescriptor                 `json:"hooks,omitempty"`
+	Client           *ClientPart                      `json:"client,omitempty"`
+	ContentFiles     []string                         `json:"contentFiles,omitempty"`
+	Dependencies     []string                         `json:"dependencies,omitempty"`
+	LoadAfter        []string                         `json:"loadAfter,omitempty"`
+	Capabilities     []string                         `json:"capabilities,omitempty"`
+	Server           *ServerPart                      `json:"server,omitempty"`
+	Shared           *SharedPart                      `json:"shared,omitempty"`
+	Directory        string                           `json:"-"`
+	ManifestPath     string                           `json:"-"`
+	ClientEntryAsset string                           `json:"entryAssembly,omitempty"`
 }
 
 type ServerPart struct {
@@ -149,6 +152,9 @@ func Load(directory string) (*Manifest, error) {
 	manifest.ManifestPath = path
 	normalize(&manifest)
 	if err := validate(&manifest); err != nil {
+		return nil, err
+	}
+	if _, err := packageRuntime(&manifest, nil); err != nil {
 		return nil, err
 	}
 	return &manifest, nil

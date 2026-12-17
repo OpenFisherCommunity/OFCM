@@ -29,7 +29,11 @@ func TestWorldFishPlacement(t *testing.T) {
 		_, e := db.SQL.Exec("INSERT INTO ofcm_mod_install(mod_id,version,protocol,enabled,installed_at,updated_at,server_hash,manifest_json) VALUES(?,'1.0','test',1,1,1,?,'{}')", owner, hash)
 		must(e)
 	}
-	for uid, mods := range map[int]string{7: `[{"id":"test.river"},{"id":"test.fish"}]`, 8: `[{"id":"test.river"}]`} {
+	for uid, mods := range map[int]string{
+		7: `[{"id":"test.river","version":"1.0"},{"id":"test.fish","version":"1.0"}]`,
+		8: `[{"id":"test.river","version":"1.0"}]`,
+		9: `[{"id":"test.river","version":"1.0"},{"id":"test.fish","version":"0.9"}]`,
+	} {
 		_, err := db.SQL.Exec(`INSERT INTO gw_ofcm_binding(userid,api_version,client_id,content_hash,mods_json,capabilities_json,accepted,reason,updated_at,expires_at)
  VALUES(?,'ofcm.v1','test','aggregate',?,'[]',1,'',1,4102444800)`, uid, mods)
 		must(err)
@@ -53,6 +57,13 @@ func TestWorldFishPlacement(t *testing.T) {
 	// Water-type labels are guidance; administrators choose the habitat.
 	must(db.UpdateOfcmPlacement(ctx, link, false))
 
+	_, err = db.SQL.Exec(`UPDATE ofcm_mod_install SET manifest_json='{"scope":"global"}' WHERE mod_id=?`, source)
+	must(err)
+	outdated, err := base.withPlacements(ctx, db, 9, match)
+	must(err)
+	if outdated != base {
+		t.Fatal("global source with outdated player package")
+	}
 	active, err := base.withPlacements(ctx, db, 7, match)
 	must(err)
 	other, err := base.withPlacements(ctx, db, 8, match)

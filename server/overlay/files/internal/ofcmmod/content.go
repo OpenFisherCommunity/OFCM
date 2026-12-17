@@ -13,8 +13,9 @@ import (
 )
 
 type PackageContent struct {
-	Definitions []ofcmcontent.ContentDefinition
-	Items       []ofcmcontent.ItemDefinition
+	RequiresRuntime *ofcmcontent.RuntimeRequirements
+	Definitions     []ofcmcontent.ContentDefinition
+	Items           []ofcmcontent.ItemDefinition
 }
 
 type contentFile struct {
@@ -146,7 +147,11 @@ func LoadContent(manifest *Manifest) (PackageContent, error) {
 		return PackageContent{}, err
 	}
 	sort.Slice(normalizedDefinitions, func(i, j int) bool { return normalizedDefinitions[i].ID < normalizedDefinitions[j].ID })
-	return PackageContent{Definitions: normalizedDefinitions, Items: normalizedItems}, nil
+	features, err := packageRuntime(manifest, normalizedDefinitions)
+	if err != nil {
+		return PackageContent{}, err
+	}
+	return PackageContent{Definitions: normalizedDefinitions, Items: normalizedItems, RequiresRuntime: features}, nil
 }
 
 // The typed client format puts map and fish fields at the top level. Preserve the

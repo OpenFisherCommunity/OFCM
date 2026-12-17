@@ -77,11 +77,15 @@ func (h *Handler) HandleHTTP(w http.ResponseWriter, r *http.Request) bool {
 	if r.URL.Path == ofcmcontent.RPCPath {
 		objects = make(map[string]ofcmmod.Package)
 	}
-	policy, err := scanOfcmPolicy(h.cfg, objects)
-	if err != nil {
-		h.log.Error("OFCM 策略配置无效", "err", err)
-		writeOfcmJSON(w, http.StatusInternalServerError, map[string]any{"error": "invalid_server_policy"})
-		return true
+	var policy ofcmcontent.Policy
+	if objects != nil || r.URL.Path == ofcmcontent.HandshakePath || r.URL.Path == ofcmcontent.PolicyPath {
+		var err error
+		policy, err = scanOfcmPolicy(h.cfg, objects)
+		if err != nil {
+			h.log.Error("OFCM 策略配置无效", "err", err)
+			writeOfcmJSON(w, http.StatusInternalServerError, map[string]any{"error": "invalid_server_policy"})
+			return true
+		}
 	}
 	if h.handleAdminHTTP(w, r) {
 		return true
@@ -219,7 +223,14 @@ func scanOfcmPolicy(cfg config.OFCM, objects map[string]ofcmmod.Package) (ofcmco
 		if err != nil {
 			return ofcmcontent.Policy{}, fmt.Errorf("scan OFCM server mods: %w", err)
 		}
+		disabled, err := ofcmmod.LoadDisabledModIDs(cfg.ModsDirectory)
+		if err != nil {
+			return ofcmcontent.Policy{}, err
+		}
 		for _, pkg := range scan.Packages {
+			if disabled[pkg.Manifest.ID] {
+				continue
+			}
 			if pkg.Manifest.Server == nil || !pkg.Manifest.Server.Enabled {
 				continue
 			}
@@ -230,14 +241,21 @@ func scanOfcmPolicy(cfg config.OFCM, objects map[string]ofcmmod.Package) (ofcmco
 						break
 					}
 				}
+				// RPC needs the live package list, not every water and item descriptor.
+				continue
 			}
 			client := pkg.Manifest.Client
 			hasClientContent := len(pkg.Manifest.ContentFiles) > 0 || (client != nil && client.Enabled && len(client.ContentFiles) > 0)
 			if pkg.Manifest.ClientEntryAsset == "" && !hasClientContent {
 				continue
 			}
+			payload, err := ofcmmod.LoadContent(pkg.Manifest)
+			if err != nil {
+				return ofcmcontent.Policy{}, fmt.Errorf("OFCM mod %s: %w", pkg.Manifest.ID, err)
+			}
 			requirements = append(requirements, ofcmcontent.ModRequirement{
-				ID: pkg.Manifest.ID, Version: pkg.Manifest.Version,
+				RequiresRuntime: payload.RequiresRuntime,
+				ID:              pkg.Manifest.ID, Version: pkg.Manifest.Version,
 				ClientContentHash: pkg.Manifest.Server.ExpectedClientContentHash,
 				ContractHash:      pkg.ContractHash, RequiredSides: []string{"client"},
 				Required: pkg.Manifest.Server.Required,
