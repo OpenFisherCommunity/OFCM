@@ -12,6 +12,33 @@ import (
 // OfcmWaterRect is the XZ-plane water footprint declared by an OFCM map.
 type OfcmWaterRect = ofcmcontent.WaterRect
 
+// Shared by terrain and population queries. Parameter 3 is the location.
+const ofcmMapSelection = `
+		WITH current AS (
+		  SELECT content_hash,mods_json FROM gw_ofcm_binding
+		   WHERE userid=? AND accepted=1 AND expires_at>=?
+		)
+		SELECT d.content_hash,d.data_json,d.properties_json
+		  FROM ofcm_content_definition d
+		  LEFT JOIN current b ON 1=1
+		  LEFT JOIN ofcm_mod_install mi ON mi.mod_id=d.mod_id
+		 WHERE lower(d.kind)='map'
+		   AND (
+		     lower(COALESCE(json_extract(d.properties_json,'$.serverLocationKey'),''))=lower(?3)
+		     OR lower(COALESCE(json_extract(d.properties_json,'$.mapKey'),''))=lower(?3)
+		     OR lower(COALESCE(json_extract(d.properties_json,'$.sceneName'),''))=lower(?3)
+		     OR lower(COALESCE(json_extract(d.data_json,'$.serverLocationKey'),''))=lower(?3)
+		     OR lower(COALESCE(json_extract(d.data_json,'$.mapKey'),''))=lower(?3)
+		     OR lower(COALESCE(json_extract(d.properties_json,'$.server_location_key'),''))=lower(?3)
+		     OR lower(COALESCE(json_extract(d.properties_json,'$.map_key'),''))=lower(?3)
+		     OR lower(COALESCE(json_extract(d.data_json,'$.server_location_key'),''))=lower(?3)
+		     OR lower(COALESCE(json_extract(d.data_json,'$.map_key'),''))=lower(?3)
+		     OR lower(d.content_id)=lower(?3)
+		   )
+		   ` + ofcmVisibleDefinition + `
+		 ` + ofcmDefinitionOrder + `
+		 LIMIT 1`
+
 // OfcmWaterRects resolves the active player's map-scoped water rectangles.
 // The static water table remains the fallback when no OFCM rectangles exist.
 func (d *DB) OfcmWaterRects(

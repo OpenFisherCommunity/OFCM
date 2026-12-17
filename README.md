@@ -43,6 +43,7 @@ scripts/                仓库级验证脚本
 | 钓组装配 | 换客户端后按物品原定义识别竿型和鱼饵，见[钓组与拆分](docs/SERVER_OVERLAY.md#钓组与拆分) |
 | 双端内容包 | 握手支持顶层 `contentFiles` 和 `client.contentFiles`，见[版本检查](docs/SERVER_OVERLAY.md#双端内容包的版本检查) |
 | 背包物品 | 更换客户端后，已购物品按玩家当前目录显示，见[物品编号](docs/SERVER_OVERLAY.md#背包物品编号)；[同类物品合并](docs/SERVER_OVERLAY.md#可堆叠物品)保留原来源 |
+| 独立地图与跨包投放 | 支持 0.9.0 运行能力协商，按世界、钓区和柜台管理[对象投放](docs/PLACEMENTS.md) |
 | 存档兼容 | 支持首次初始化与已完成 OFCM 迁移的数据库，见[表归属检查](docs/SERVER_OVERLAY.md#表归属检查) |
 | 稳定发布基线 | `v0.1.13` |
 | Go | `1.27.3` |

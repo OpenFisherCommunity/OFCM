@@ -334,8 +334,9 @@ func TestOfcmContentIsIsolatedPerPlayerAndSupportsGlobal(t *testing.T) {
 	savePack("content-a")
 	savePack("content-b")
 	if err := db.SaveOfcmContentDefinitions(ctx, "content-a", []OfcmContentDefinition{
+		{ContentID: "test.fish", ModID: "community.a", Kind: "fish", DataJSON: `{"fishKey":"test_fish","minWeightG":4}`},
 		{ContentID: "shared.shop", ModID: "community.a", Kind: "shop", DisplayName: "Shop A", DataJSON: `{"items":[{"id":"a"}]}`},
-		{ContentID: "shared.map", ModID: "community.a", Kind: "map", DisplayName: "Map A", DataJSON: `{"pointsOfInterest":[{"id":"dock","kind":"shop","interaction":"a"}]}`},
+		{ContentID: "shared.map", ModID: "community.a", Kind: "map", DisplayName: "Map A", DataJSON: `{"fishRoster":[{"fishKey":"test_fish","weight":99},"only_in_player"],"pointsOfInterest":[{"id":"dock","kind":"shop","interaction":"a"}]}`},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -364,6 +365,39 @@ func TestOfcmContentIsIsolatedPerPlayerAndSupportsGlobal(t *testing.T) {
 		t.Fatalf("unbound player must not resolve shop: found=%v err=%v", found, err)
 	}
 
+	// Updating a package can remove an entire destination, a counter or just
+	// one POI. A matching author ID must not resurrect the old content.
+	savePack("retired-a")
+	if err := db.SaveOfcmContentDefinitions(ctx, "retired-a", []OfcmContentDefinition{
+		{ContentID: "retired.fish", ModID: "community.a", Kind: "fish", DataJSON: `{"fishKey":"retired_fish"}`},
+		{ContentID: "retired.shop", ModID: "community.a", Kind: "shop", DataJSON: `{"items":[{"id":"gone"}]}`},
+		{ContentID: "retired.map", ModID: "community.a", Kind: "map", DataJSON: `{"waterRects":[{"x":20,"z":10,"sx":40,"sz":40}],"fishRoster":[{"fishKey":"retired_fish","weight":1}],"pointsOfInterest":[{"id":"pier","kind":"dock"}]}`},
+		{ContentID: "shared.map", ModID: "community.a", Kind: "map", DataJSON: `{"pointsOfInterest":[{"id":"old","kind":"dock"}]}`},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := db.ResolveOfcmContent(ctx, 2001, "retired.map", "map"); found || err != nil {
+		t.Errorf("retired map visible: found=%v err=%v", found, err)
+	}
+	for id, poi := range map[string]string{"retired.map": "pier", "shared.map": "old"} {
+		if _, found, err := db.ResolveOfcmPOI(ctx, 2001, id, poi); found || err != nil {
+			t.Errorf("retired POI %s/%s visible: found=%v err=%v", id, poi, found, err)
+		}
+	}
+	if _, found, err := db.ResolveOfcmShop(ctx, 2001, "retired.shop"); found || err != nil {
+		t.Errorf("retired shop visible: found=%v err=%v", found, err)
+	}
+
+	if _, found, err := db.OfcmWaterRects(ctx, 2001, "retired.map"); found || err != nil {
+		t.Errorf("retired water visible: found=%v err=%v", found, err)
+	}
+	if _, found, err := db.OfcmFishProfile(ctx, 2001, "retired_fish"); found || err != nil {
+		t.Errorf("retired species visible: found=%v err=%v", found, err)
+	}
+	if rows, err := db.OfcmFishRoster(ctx, 2001, "retired.map"); len(rows) != 0 || err != nil {
+		t.Errorf("retired roster visible: len=%d err=%v", len(rows), err)
+	}
+
 	savePack("server-a")
 	now := float64(time.Now().Unix())
 	if _, err := db.SQL.ExecContext(ctx, `
@@ -377,14 +411,15 @@ func TestOfcmContentIsIsolatedPerPlayerAndSupportsGlobal(t *testing.T) {
 	if err := db.SaveOfcmContentDefinitions(ctx, "server-a", []OfcmContentDefinition{{
 		ContentID: "shared.shop", ModID: "community.a", Kind: "shop",
 		DisplayName: "Authoritative Shop A", DataJSON: `{"items":[{"id":"server"}]}`,
+	}, {
+		ContentID: "test.fish", ModID: "community.a", Kind: "fish", DataJSON: `{"fishKey":"test_fish","minWeightG":36}`,
+	}, {
+		ContentID: "shared.map", ModID: "community.a", Kind: "map", DataJSON: `{"fishRoster":[{"fishKey":"test_fish","weight":7}]}`,
 	}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok, err := db.ResolveOfcmPOI(ctx, 2001, "shared.map", "dock"); err != nil || ok {
 		t.Fatalf("deleted POI resolved: %v %v", ok, err)
-	}
-	if _, ok, err := db.ResolveOfcmContent(ctx, 2001, "shared.map", "map"); err != nil || ok {
-		t.Fatalf("deleted map resolved: %v %v", ok, err)
 	}
 	if err := db.SaveOfcmContentDefinitions(ctx, "expired", []OfcmContentDefinition{
 		{ContentID: "old.shop", ModID: "community.a", Kind: "shop", DataJSON: `{"items":[]}`},
@@ -393,6 +428,16 @@ func TestOfcmContentIsIsolatedPerPlayerAndSupportsGlobal(t *testing.T) {
 	}
 	if _, ok, err := db.ResolveOfcmShop(ctx, 2001, "old.shop"); err != nil || ok {
 		t.Fatalf("deleted shop resolved: %v %v", ok, err)
+	}
+	// Negotiated aggregate and installed server contracts have different hashes.
+	// A roster must stay with its map, including species removed by the server.
+	fish, ok, err := db.OfcmFishProfile(ctx, 2001, "test_fish")
+	if err != nil || !ok || fish.ContentHash != "server-a" || fish.MinWeightG != 36 {
+		t.Errorf("wrong fish authority: %s/%d err=%v", fish.ContentHash, fish.MinWeightG, err)
+	}
+	rows, err := db.OfcmFishRoster(ctx, 2001, "shared.map")
+	if err != nil || len(rows) != 1 || rows[0].FishKey != "test_fish" || rows[0].Catches != 7 {
+		t.Errorf("mixed player and server rosters: %v err=%v", rows, err)
 	}
 	authoritative, found, err := db.ResolveOfcmShop(ctx, 2001, "shared.shop")
 	if err != nil || !found || authoritative.ContentHash != "server-a" {

@@ -71,11 +71,21 @@ func (h *Handler) HandleHTTP(w http.ResponseWriter, r *http.Request) bool {
 		writeOfcmJSON(w, http.StatusNotFound, map[string]any{"error": "ofcm_disabled"})
 		return true
 	}
-	policy, err := ofcmPolicy(h.cfg)
-	if err != nil {
-		h.log.Error("OFCM 策略配置无效", "err", err)
-		writeOfcmJSON(w, http.StatusInternalServerError, map[string]any{"error": "invalid_server_policy"})
-		return true
+	// The RPC handler must use this request's server package set, never
+	// definitions left behind by an uninstalled pack or a client handshake.
+	var objects map[string]ofcmmod.Package
+	if r.URL.Path == ofcmcontent.RPCPath {
+		objects = make(map[string]ofcmmod.Package)
+	}
+	var policy ofcmcontent.Policy
+	if objects != nil || r.URL.Path == ofcmcontent.HandshakePath || r.URL.Path == ofcmcontent.PolicyPath {
+		var err error
+		policy, err = scanOfcmPolicy(h.cfg, objects)
+		if err != nil {
+			h.log.Error("OFCM 策略配置无效", "err", err)
+			writeOfcmJSON(w, http.StatusInternalServerError, map[string]any{"error": "invalid_server_policy"})
+			return true
+		}
 	}
 	if h.handleAdminHTTP(w, r) {
 		return true
@@ -92,7 +102,7 @@ func (h *Handler) HandleHTTP(w http.ResponseWriter, r *http.Request) bool {
 	case ofcmcontent.ItemBindingsPath:
 		h.handleItemBindings(w, r)
 	case ofcmcontent.RPCPath:
-		h.rpc.dispatch(w, r)
+		h.rpc.dispatch(w, r, objects)
 	case ofcmcontent.EventsPath:
 		h.rpc.handleEvents(w, r)
 	default:
@@ -203,14 +213,35 @@ func (h *Handler) handlePolicy(w http.ResponseWriter, r *http.Request, policy of
 }
 
 func ofcmPolicy(cfg config.OFCM) (ofcmcontent.Policy, error) {
+	return scanOfcmPolicy(cfg, nil)
+}
+
+func scanOfcmPolicy(cfg config.OFCM, objects map[string]ofcmmod.Package) (ofcmcontent.Policy, error) {
 	var requirements []ofcmcontent.ModRequirement
 	if cfg.ModsDirectory != "" {
 		scan, err := ofcmmod.Scan(cfg.ModsDirectory, ofcmmod.ScanOptions{})
 		if err != nil {
 			return ofcmcontent.Policy{}, fmt.Errorf("scan OFCM server mods: %w", err)
 		}
+		disabled, err := ofcmmod.LoadDisabledModIDs(cfg.ModsDirectory)
+		if err != nil {
+			return ofcmcontent.Policy{}, err
+		}
 		for _, pkg := range scan.Packages {
+			if disabled[pkg.Manifest.ID] {
+				continue
+			}
 			if pkg.Manifest.Server == nil || !pkg.Manifest.Server.Enabled {
+				continue
+			}
+			if objects != nil {
+				for _, cap := range pkg.Manifest.Server.Capabilities {
+					if cap == objectCapability {
+						objects[pkg.Manifest.ID] = pkg
+						break
+					}
+				}
+				// RPC needs the live package list, not every water and item descriptor.
 				continue
 			}
 			client := pkg.Manifest.Client
@@ -218,8 +249,13 @@ func ofcmPolicy(cfg config.OFCM) (ofcmcontent.Policy, error) {
 			if pkg.Manifest.ClientEntryAsset == "" && !hasClientContent {
 				continue
 			}
+			payload, err := ofcmmod.LoadContent(pkg.Manifest)
+			if err != nil {
+				return ofcmcontent.Policy{}, fmt.Errorf("OFCM mod %s: %w", pkg.Manifest.ID, err)
+			}
 			requirements = append(requirements, ofcmcontent.ModRequirement{
-				ID: pkg.Manifest.ID, Version: pkg.Manifest.Version,
+				RequiresRuntime: payload.RequiresRuntime,
+				ID:              pkg.Manifest.ID, Version: pkg.Manifest.Version,
 				ClientContentHash: pkg.Manifest.Server.ExpectedClientContentHash,
 				ContractHash:      pkg.ContractHash, RequiredSides: []string{"client"},
 				Required: pkg.Manifest.Server.Required,
@@ -290,7 +326,7 @@ func (h *Handler) handleHandshake(w http.ResponseWriter, r *http.Request, policy
 		}
 	}
 	ttl := ofcmHandshakeTTL(h.cfg)
-	if err := h.db.SaveOfcmBinding(r.Context(), binding, ttl); err != nil {
+	if err := h.db.saveLoginBinding(r.Context(), binding, ttl, info.LoginEpoch, len(normalized.Items)); err != nil {
 		h.log.Error("OFCM 握手保存失败", "userid", info.Userid, "err", err)
 		writeOfcmJSON(w, http.StatusInternalServerError, map[string]any{"error": "binding_save_failed"})
 		return
@@ -346,7 +382,7 @@ func (h *Handler) handleItemBindings(w http.ResponseWriter, r *http.Request) {
 		writeOfcmJSON(w, http.StatusConflict, map[string]any{"error": "ofcm_binding_mismatch"})
 		return
 	}
-	if err := h.db.BindOfcmItemNumericIDs(r.Context(), info.Userid, normalized.ContentHash, normalized.Items); err != nil {
+	if err := h.db.bindLoginItems(r.Context(), info.Userid, normalized.ContentHash, normalized.Items, info.LoginEpoch); err != nil {
 		writeOfcmJSON(w, http.StatusConflict, map[string]any{"error": "item_binding_failed", "detail": err.Error()})
 		return
 	}

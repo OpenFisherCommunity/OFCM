@@ -28,6 +28,9 @@ func (s *Server) mapTree(uid int64, key string, nowUnix int64) (*irNode, error) 
 	if !ok {
 		return nil, fmt.Errorf("level_invalid: %s", key)
 	}
+	if location.TemplateKey == "" {
+		return s.waterTree(uid, location.LevelKey, nowUnix)
+	}
 	maps, err := loadMapDefs()
 	if err != nil {
 		return nil, err

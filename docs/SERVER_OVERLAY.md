@@ -25,7 +25,7 @@ OFCM 不包含、不打包，也不修改维护 `rf4_server_simulator` 本体。
 
 ## 表归属检查
 
-首次初始化时，`seed.Ensure` 可以先于 OFCM 迁移运行。再次打开已迁移的数据库时，表归属检查按名称识别 OFCM 创建的 17 张运行表，包括独立的迁移记录表 `ofcm_schema_migrations`。未登记的表仍会报错，即使表名以 `ofcm_` 开头。
+首次初始化时，`seed.Ensure` 可以先于 OFCM 迁移运行。再次打开已迁移的数据库时，表归属检查按名称识别 OFCM 创建的 19 张运行表，包括独立的迁移记录表 `ofcm_schema_migrations`。未登记的表仍会报错，即使表名以 `ofcm_` 开头。
 
 ## 应用流程
 
@@ -74,7 +74,9 @@ git -C D:\Code\rf4_server_simulator checkout 97d95121be2724dc0bca185eca5158e42c9
 
 同一账号在两台设备上安装相同的 Mod，物品的 `numericId` 可能不同。服务端按实例 GUID 找到创建时的定义，再用玩家[当前提交的编号](CONTENT_NEGOTIATION.md)生成背包物品。只有绑定有效、`systemId`、品类和配置类型都一致时才使用新编号。拟饵的钩位和鱼竿的出厂配置仍取自原定义。
 
-玩家更换设备时，存档中的编号、属性和数量保持原值。绑定缺失、过期或定义不兼容时，保留原编号；客户端仍需安装兼容的内容包才能正确显示。原版物品继续使用静态目录。
+迁移 `0013` 添加 `ofcm_login_catalog`。同时升级 gateway 和 gameserver。有扩展库存的玩家首次请求背包时，服务端最多等待 4 秒让本次登录提交完整目录；重连沿用同一登录标记。纯原版库存直接读取静态目录。过期、缺包或类型不匹配的扩展物品暂时隐藏，存档中的编号、属性和数量保持原值。重新绑定兼容内容后可再次读取。
+
+出厂线杯等嵌入零件按父物品的原始配置和槽位识别，显示时换算为当前目录编号。食品和制作材料按稳定的系统 ID 查找用途，核对购买时的模板和当前模板后才会扣减。
 
 ## 可堆叠物品
 
@@ -131,6 +133,14 @@ go test -count=1 ./...
 ## 地图鱼种条目
 
 SDK 和服务端加载内容文件时逐项检查 `data.fishRoster` 数组。空键、缺少鱼种键的对象及其他无效条目会报告地图内容 ID 和下标。旧版逗号列表保留原有读取方式。
+
+## 独立水域和投放
+
+独立水域声明 `data.travel.mode = "independent"`，保留自己的 `serverLocationKey`，`mapKey` 和 `sceneName` 使用同一个专属 `level_…` 键。移除旧模板和宿主字段，票价设为 0，提供 `data.waterRuntime`、出生点和钓区。安装时登记目的地；握手用于确认玩家可用的已安装内容。旅行直接从当前水域到目标水域。场景、出生点、天气与名册按目的地选择。旧包仍可使用原有的 `templateLevelKey` 路径。
+
+服务端从已启用的文件核对 `requiresRuntime.client` 和 `requiresRuntime.server`。0.9.0 独立水域需要双端 `map.primary@1` 和服务端 `water.habitat@1`；含服务或载具时分别增加双端 `water.services@1`、`vehicle.seat@1`。导出鱼和商品对应 `placement.fish@1`、`placement.item@1`。已有 0.8 鱼种引用继续沿用原契约。
+
+迁移 `0012` 添加 `ofcm_placement`。服主可以在[投放管理中心](PLACEMENTS.md)把提供方的鱼或物品连接到一个钓区或一家商店。原版目录标识为 `@ofcm/native`。管理 API 使用原有管理页鉴权和 `/ofcm/v1/admin/placements` 路径。规则只作用于所在世界；服务端在玩家使用时重查双方可用性。
 
 ## 地图落点
 

@@ -155,6 +155,11 @@ func SaveOfcmContentPackTx(ctx context.Context, tx *sql.Tx, pack OfcmContentPack
 
 // BindOfcmItemNumericIDs 将客户端实际分配的 numericId 绑定到当前玩家和内容包。
 func (d *DB) BindOfcmItemNumericIDs(ctx context.Context, userID int64, contentHash string, bindings []OfcmItemBinding) error {
+	return d.BindOfcmLoginItems(ctx, userID, contentHash, bindings, 0)
+}
+
+// BindOfcmLoginItems publishes the complete catalog and readiness in one transaction.
+func (d *DB) BindOfcmLoginItems(ctx context.Context, userID int64, contentHash string, bindings []OfcmItemBinding, epoch int64) error {
 	contentHash = strings.TrimSpace(contentHash)
 	if userID <= 0 || contentHash == "" || len(bindings) == 0 {
 		return fmt.Errorf("invalid item binding request")
@@ -164,6 +169,19 @@ func (d *DB) BindOfcmItemNumericIDs(ctx context.Context, userID int64, contentHa
 		return err
 	}
 	defer tx.Rollback()
+	if epoch > 0 {
+		result, err := tx.ExecContext(ctx, `UPDATE ofcm_login_catalog SET ready=1
+    WHERE userid=? AND login_epoch=? AND content_hash=? AND item_count=?
+      AND EXISTS(SELECT 1 FROM gw_ofcm_binding b WHERE b.userid=ofcm_login_catalog.userid
+       AND b.content_hash=ofcm_login_catalog.content_hash AND b.accepted=1 AND b.expires_at>=?)`,
+			userID, epoch, contentHash, len(bindings), time.Now().Unix())
+		if err != nil {
+			return err
+		}
+		if n, e := result.RowsAffected(); e != nil || n != 1 {
+			return fmt.Errorf("ofcm_login_catalog_mismatch")
+		}
+	}
 	if _, err := tx.ExecContext(ctx,
 		`DELETE FROM ofcm_player_item_numeric WHERE userid=? AND content_hash=?`, userID, contentHash); err != nil {
 		return err
@@ -280,6 +298,56 @@ func (d *DB) GetItemDefForItem(ctx context.Context, it *Item) (*ItemDef, error) 
 	return d.getOfcmItemDefByItemID(ctx, ItemOwnerFromContext(ctx), it.ItemID)
 }
 
+// GetItemPartDef resolves nested factory parts that have no item row of
+// their own. Their numeric IDs belong to the owner's catalog at purchase,
+// even after a new revision is activated or a session ends.
+func (d *DB) GetItemPartDef(ctx context.Context, parentGUID string, numericID int64, factorySlot func() string) (*ItemDef, error) {
+	active, err := d.GetItemDef(ctx, numericID)
+	if (active != nil && active.ContentHash == "") || parentGUID == "" || (err != nil && err != sql.ErrNoRows) {
+		return active, err
+	}
+	owner := ItemOwnerFromContext(ctx)
+	if owner <= 0 {
+		return nil, sql.ErrNoRows
+	}
+	var hash string
+	var uid int64
+	e := d.SQL.QueryRowContext(ctx, `
+		SELECT o.content_hash, p.uid FROM ofcm_item_origin o
+		  JOIN item p ON p.guid=o.guid
+		 WHERE o.guid=?`, parentGUID).Scan(&hash, &uid)
+	if e == sql.ErrNoRows || isMissingOfcmTable(e) {
+		// During creation the parent is not yet persisted.
+		return active, err
+	}
+	if e != nil {
+		return nil, e
+	}
+	if owner != uid {
+		return nil, sql.ErrNoRows
+	}
+	// Rebinding even the same content hash replaces the per-owner numeric
+	// lookup. Recover factory parts from the immutable definition of their
+	// parent. Only the protocol adapter knows how to identify a factory slot.
+	if key := factorySlot(); key != "" {
+		return scanOfcmItemDefRow(d.SQL.QueryRowContext(ctx, `
+			SELECT ?, part.item_id, part.category, part.kind, part.brand, part.attrs_json, part.content_hash
+			  FROM ofcm_item_origin o
+			  JOIN ofcm_item_definition host ON host.content_hash=o.content_hash AND host.item_id=o.item_id
+			  JOIN ofcm_item_definition part ON part.content_hash=o.content_hash
+			   AND part.item_id=json_extract(host.attrs_json,?)
+			 WHERE o.guid=? AND o.content_hash=?`, numericID, "$."+key+".nhjofmmmngl", parentGUID, hash))
+	}
+	if active != nil && active.ContentHash == hash {
+		return active, nil
+	}
+	return scanOfcmItemDefRow(d.SQL.QueryRowContext(ctx, `
+		SELECT n.numeric_id, d.item_id, d.category, d.kind, d.brand, d.attrs_json, d.content_hash
+		  FROM ofcm_player_item_numeric n
+		  JOIN ofcm_item_definition d ON d.content_hash=n.content_hash AND d.item_id=n.item_id
+		 WHERE n.content_hash=? AND n.userid=? AND n.numeric_id=?`, hash, uid, numericID))
+}
+
 func scanOfcmItemDefRow(row *sql.Row) (*ItemDef, error) {
 	def := &ItemDef{}
 	if err := row.Scan(&def.NumericID, &def.ItemID, &def.Category, &def.Kind, &def.Brand,
@@ -363,11 +431,13 @@ type OfcmContentMatch struct {
 }
 
 type OfcmShopDefinition struct {
-	ContentHash string
-	ShopID      string
-	ModID       string
-	DisplayName string
-	DataJSON    string
+	NativeStoreID string
+	WaterMapID    string
+	ContentHash   string
+	ShopID        string
+	ModID         string
+	DisplayName   string
+	DataJSON      string
 }
 
 type OfcmPOIDefinition struct {
@@ -516,6 +586,34 @@ const ActiveMapContentSQL = `d.content_hash=COALESCE(
     CASE WHEN lower(json_extract(mi.manifest_json,'$.scope'))='global'
          THEN d.content_hash ELSE b.content_hash END)`
 
+// Bind lookups to the negotiated pack or enabled server contract. The mod
+// list alone also matches retired versions. Pre-contract global installs
+// are the only ones that have neither a pack binding nor an install hash.
+// d = source definition, b = accepted binding, mi = install.
+const ofcmVisibleDefinition = `
+		   AND COALESCE(mi.enabled,1)=1
+		   AND (
+		     lower(COALESCE(json_extract(mi.manifest_json,'$.scope'),'player'))='global'
+		     OR EXISTS (
+		       SELECT 1 FROM json_each(COALESCE(b.mods_json,'[]')) j
+		        WHERE lower(COALESCE(json_extract(j.value,'$.id'),''))=lower(d.mod_id)
+		     )
+		   )
+		   AND (d.content_hash=b.content_hash
+		        OR d.content_hash=COALESCE(NULLIF(mi.contract_hash,''),NULLIF(mi.server_hash,''))
+		        OR (COALESCE(NULLIF(mi.contract_hash,''),NULLIF(mi.server_hash,'')) IS NULL
+		            AND lower(json_extract(mi.manifest_json,'$.scope'))='global'))
+`
+
+// The server contract and the negotiated aggregate index the same mod
+// under different hashes. Both maps and fish must choose the same authority.
+const ofcmDefinitionOrder = `ORDER BY CASE
+		            WHEN d.content_hash=COALESCE(NULLIF(mi.contract_hash,''),NULLIF(mi.server_hash,''),'#') THEN 0
+		            WHEN d.content_hash=COALESCE(b.content_hash,'') THEN 1
+		            ELSE 2
+		          END,
+		          d.updated_at DESC, d.content_hash, d.content_id`
+
 // ResolveOfcmContent returns the definition visible to this player. Player
 // scope requires the definition's owning Mod in the active binding. Global
 // installed Mods are visible to every player.
@@ -574,7 +672,9 @@ func (d *DB) ResolveOfcmShop(ctx context.Context, userID int64, shopID string) (
 		  SELECT content_hash, mods_json FROM gw_ofcm_binding
 		   WHERE userid=? AND accepted=1 AND expires_at>=?
 		)
-		SELECT s.content_hash,s.shop_id,s.mod_id,s.display_name,s.data_json
+		SELECT s.content_hash,s.shop_id,s.mod_id,s.display_name,s.data_json,
+		       COALESCE(json_extract(d.properties_json,'$.waterMapId'),''),
+               COALESCE(json_extract(d.properties_json,'$.nativeStoreId'),'')
 		  FROM ofcm_shop s
 		  JOIN ofcm_content_definition d
 		    ON d.content_hash=s.content_hash AND d.content_id=s.shop_id AND lower(d.kind)='shop'
@@ -598,7 +698,7 @@ func (d *DB) ResolveOfcmShop(ctx context.Context, userID int64, shopID string) (
 		          END,
 		          s.updated_at DESC
 		 LIMIT 1`, userID, float64(time.Now().Unix()), strings.TrimSpace(shopID), strings.TrimSpace(shopID), strings.TrimSpace(shopID)).
-		Scan(&shop.ContentHash, &shop.ShopID, &shop.ModID, &shop.DisplayName, &shop.DataJSON)
+		Scan(&shop.ContentHash, &shop.ShopID, &shop.ModID, &shop.DisplayName, &shop.DataJSON, &shop.WaterMapID, &shop.NativeStoreID)
 	if err == sql.ErrNoRows {
 		return shop, false, nil
 	}

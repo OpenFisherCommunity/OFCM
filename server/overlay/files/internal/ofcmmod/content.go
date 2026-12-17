@@ -2,7 +2,6 @@ package ofcmmod
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -14,8 +13,9 @@ import (
 )
 
 type PackageContent struct {
-	Definitions []ofcmcontent.ContentDefinition
-	Items       []ofcmcontent.ItemDefinition
+	RequiresRuntime *ofcmcontent.RuntimeRequirements
+	Definitions     []ofcmcontent.ContentDefinition
+	Items           []ofcmcontent.ItemDefinition
 }
 
 type contentFile struct {
@@ -110,7 +110,13 @@ func LoadContent(manifest *Manifest) (PackageContent, error) {
 				if key := strings.TrimSpace(entry.SystemID); strings.HasPrefix(key, "@") {
 					localItems[key] = item.SystemID
 				}
+				declared := entry.Properties
 				entry.Properties = itemProperties(item)
+				for _, key := range []string{"exportItem", "placementTags"} {
+					if value := declared[key]; value != "" {
+						entry.Properties[key] = value
+					}
+				}
 			} else if strings.EqualFold(header.Kind, "item") {
 				return PackageContent{}, fmt.Errorf("item content %s requires systemId", header.ID)
 			}
@@ -141,7 +147,11 @@ func LoadContent(manifest *Manifest) (PackageContent, error) {
 		return PackageContent{}, err
 	}
 	sort.Slice(normalizedDefinitions, func(i, j int) bool { return normalizedDefinitions[i].ID < normalizedDefinitions[j].ID })
-	return PackageContent{Definitions: normalizedDefinitions, Items: normalizedItems}, nil
+	features, err := packageRuntime(manifest, normalizedDefinitions)
+	if err != nil {
+		return PackageContent{}, err
+	}
+	return PackageContent{Definitions: normalizedDefinitions, Items: normalizedItems, RequiresRuntime: features}, nil
 }
 
 // The typed client format puts map and fish fields at the top level. Preserve the
@@ -214,6 +224,7 @@ func normalizeFishAndMapFields(manifest *Manifest, kind string, raw json.RawMess
 			data["fishKey"] = canonical
 		}
 	} else if roster, ok := data["fishRoster"].([]any); ok {
+		aliases := map[string]string{}
 		seen := map[string]bool{}
 		for i, value := range roster {
 			source, imported := owner, false
@@ -256,6 +267,13 @@ func normalizeFishAndMapFields(manifest *Manifest, kind string, raw json.RawMess
 					}
 				}
 				key, err = resolveSystemID(source, rawID)
+				if strings.HasPrefix(rawID, "@") {
+					if prior, ok := aliases[rawID]; ok && prior != key {
+						aliases[rawID] = ""
+					} else {
+						aliases[rawID] = key
+					}
+				}
 				row["fishKey"] = key
 			default:
 				return fmt.Errorf("fishRoster[%d]: expected a fish key or object", i)
@@ -270,6 +288,26 @@ func normalizeFishAndMapFields(manifest *Manifest, kind string, raw json.RawMess
 				return fmt.Errorf("fishRoster[%d] repeats imported fish %s", i, key)
 			}
 			seen[key] = imported
+		}
+		travel, _ := data["travel"].(map[string]any)
+		if travel["mode"] == "independent" {
+			water, _ := data["waterRuntime"].(map[string]any)
+			zones, _ := water["zones"].([]any)
+			for index, raw := range zones {
+				zone, _ := raw.(map[string]any)
+				weights, _ := zone["weights"].(map[string]any)
+				for key, w := range weights {
+					if !strings.HasPrefix(key, "@") {
+						continue
+					}
+					id := aliases[key]
+					if _, duplicate := weights[id]; id == "" || duplicate {
+						return fmt.Errorf("zones[%d] unknown, ambiguous or repeated fish %q", index, key)
+					}
+					weights[id] = w
+					delete(weights, key)
+				}
+			}
 		}
 	}
 	normalized, err := json.Marshal(data)
@@ -317,16 +355,7 @@ func resolveShopItems(raw json.RawMessage, local map[string]string) (json.RawMes
 }
 
 func resolveSystemID(owner, value string) (string, error) {
-	value = strings.TrimSpace(value)
-	if !strings.HasPrefix(value, "@") {
-		return value, nil
-	}
-	local := value[1:]
-	if len(local) < 1 || len(local) > 74 || strings.Trim(local, "abcdefghijklmnopqrstuvwxyz0123456789_") != "" {
-		return "", fmt.Errorf("invalid local content name %q", value)
-	}
-	hash := sha256.Sum256([]byte(owner))
-	return fmt.Sprintf("ofcm_%x_%s", hash[:8], local), nil
+	return ofcmcontent.ResolveSystemID(owner, value)
 }
 
 func parseItem(owner string, entry rawContentEntry) (ofcmcontent.ItemDefinition, error) {

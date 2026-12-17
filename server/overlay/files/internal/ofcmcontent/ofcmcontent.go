@@ -40,22 +40,24 @@ const (
 
 // Mod 描述客户端加载的一个 Mod。ContentHash 可为空；总内容哈希仍必须提交。
 type Mod struct {
-	ID           string   `json:"id"`
-	Version      string   `json:"version"`
-	ContentHash  string   `json:"contentHash,omitempty"`
-	ContractHash string   `json:"contractHash,omitempty"`
-	Sides        []string `json:"sides,omitempty"`
+	RequiresRuntime *RuntimeRequirements `json:"requiresRuntime,omitempty"`
+	ID              string               `json:"id"`
+	Version         string               `json:"version"`
+	ContentHash     string               `json:"contentHash,omitempty"`
+	ContractHash    string               `json:"contractHash,omitempty"`
+	Sides           []string             `json:"sides,omitempty"`
 }
 
 // ModRequirement describes the client-side contract expected for an installed
 // server-side Mod. The server never trusts a client-supplied serverHash.
 type ModRequirement struct {
-	ID                string   `json:"id"`
-	Version           string   `json:"version,omitempty"`
-	ClientContentHash string   `json:"clientContentHash,omitempty"`
-	ContractHash      string   `json:"contractHash,omitempty"`
-	RequiredSides     []string `json:"requiredSides,omitempty"`
-	Required          bool     `json:"required"`
+	RequiresRuntime   *RuntimeRequirements `json:"requiresRuntime,omitempty"`
+	ID                string               `json:"id"`
+	Version           string               `json:"version,omitempty"`
+	ClientContentHash string               `json:"clientContentHash,omitempty"`
+	ContractHash      string               `json:"contractHash,omitempty"`
+	RequiredSides     []string             `json:"requiredSides,omitempty"`
+	Required          bool                 `json:"required"`
 }
 
 // HandshakeRequest 是 OFCM 客户端提交给模拟器的内容声明。
@@ -311,6 +313,10 @@ func (p Policy) ValidateMods(mods []Mod) string {
 			}
 			continue
 		}
+		if !matchesRuntime(mod.RequiresRuntime, required.RequiresRuntime) {
+			return "mod_runtime_mismatch:" + required.ID
+		}
+		delete(have, strings.ToLower(required.ID))
 		if required.Version != "" && mod.Version != required.Version {
 			return "mod_version_mismatch:" + required.ID
 		}
@@ -331,6 +337,11 @@ func (p Policy) ValidateMods(mods []Mod) string {
 			if !found {
 				return "mod_side_mismatch:" + required.ID + ":" + side
 			}
+		}
+	}
+	for _, mod := range mods {
+		if _, extra := have[strings.ToLower(mod.ID)]; extra && mod.RequiresRuntime != nil {
+			return "missing_server_mod:" + mod.ID
 		}
 	}
 	return ""
@@ -383,8 +394,13 @@ func NormalizeRequest(req HandshakeRequest) (HandshakeRequest, error) {
 			return HandshakeRequest{}, fmt.Errorf("duplicate_mod_id:%s", id)
 		}
 		seenMods[key] = struct{}{}
+		runtime, err := sharedRuntime(mod.RequiresRuntime)
+		if err != nil {
+			return HandshakeRequest{}, fmt.Errorf("mod_runtime:%s:%w", id, err)
+		}
 		mods = append(mods, Mod{
-			ID: id, Version: version, ContentHash: modHash, ContractHash: contractHash, Sides: sides,
+			RequiresRuntime: runtime,
+			ID:              id, Version: version, ContentHash: modHash, ContractHash: contractHash, Sides: sides,
 		})
 	}
 	sort.Slice(mods, func(i, j int) bool {
@@ -487,6 +503,9 @@ func normalizeContent(values []ContentDefinition, completePackage bool) ([]Conte
 			dest, err := ParseMapTravel(properties, data)
 			if err != nil {
 				return nil, fmt.Errorf("map %s: %w", id, err)
+			}
+			if dest != nil && dest.Mode == "independent" {
+				properties["travelMode"] = dest.Mode
 			}
 			if completePackage {
 				travel[id] = dest != nil
@@ -691,6 +710,25 @@ func normalizeObjectJSON(value json.RawMessage, maxBytes int) (json.RawMessage, 
 	return normalized, nil
 }
 
+// LocalSystemPrefix scopes short names to the mod that declared them.
+func LocalSystemPrefix(owner string) string {
+	hash := sha256.Sum256([]byte(owner))
+	return fmt.Sprintf("ofcm_%x_", hash[:8])
+}
+
+// ResolveSystemID expands @local names consistently in definitions and native shops.
+func ResolveSystemID(owner, value string) (string, error) {
+	value = strings.TrimSpace(value)
+	if !strings.HasPrefix(value, "@") {
+		return value, nil
+	}
+	local := value[1:]
+	if len(local) < 1 || len(local) > 74 || strings.Trim(local, "abcdefghijklmnopqrstuvwxyz0123456789_") != "" {
+		return "", fmt.Errorf("invalid local content name %q", value)
+	}
+	return LocalSystemPrefix(owner) + local, nil
+}
+
 func validContentToken(value string) bool {
 	for _, ch := range value {
 		if (ch < 'a' || ch > 'z') && (ch < 'A' || ch > 'Z') &&
@@ -789,8 +827,13 @@ func normalizeModRequirements(values []ModRequirement) ([]ModRequirement, error)
 			return nil, fmt.Errorf("duplicate_required_mod:%s", id)
 		}
 		seen[key] = struct{}{}
+		runtime, err := sharedRuntime(value.RequiresRuntime)
+		if err != nil {
+			return nil, fmt.Errorf("mod_runtime:%s:%w", id, err)
+		}
 		out = append(out, ModRequirement{
-			ID: id, Version: strings.TrimSpace(value.Version), ClientContentHash: clientHash,
+			RequiresRuntime: runtime,
+			ID:              id, Version: strings.TrimSpace(value.Version), ClientContentHash: clientHash,
 			ContractHash: contractHash, RequiredSides: sides, Required: value.Required,
 		})
 	}

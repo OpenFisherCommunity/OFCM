@@ -12,14 +12,16 @@ import (
 
 	"rf4server/internal/config"
 	"rf4server/internal/ofcmcontent"
+	"rf4server/internal/ofcmmod"
 	"rf4server/internal/store"
 )
 
 type RPCContext struct {
-	UserID  int64
-	Binding ofcmcontent.Binding
-	Request ofcmcontent.RPCRequest
-	Publish func(ofcmcontent.RPCEvent)
+	objectPackage ofcmmod.Package
+	UserID        int64
+	Binding       ofcmcontent.Binding
+	Request       ofcmcontent.RPCRequest
+	Publish       func(ofcmcontent.RPCEvent)
 }
 
 const eventHistoryLimit = 256
@@ -181,6 +183,7 @@ func newRPCService(cfg config.OFCM, db *Persistence, tokens TokenStore, log *slo
 	service.Register("ofcm.ping", "", func(_ context.Context, _ RPCContext, _ json.RawMessage) (json.RawMessage, error) {
 		return json.RawMessage(`{"pong":true}`), nil
 	})
+	service.Register("ofcm.object.act", objectCapability, service.actOnObject)
 	service.Register(ofcmcontent.StateGetMethod, ofcmcontent.CapabilityStateRead,
 		func(ctx context.Context, rpcCtx RPCContext, _ json.RawMessage) (json.RawMessage, error) {
 			modID := strings.TrimSpace(rpcCtx.Request.ModID)
@@ -271,6 +274,7 @@ func newRPCService(cfg config.OFCM, db *Persistence, tokens TokenStore, log *slo
 		var payload struct {
 			MapID string `json:"mapId"`
 			Spot  *int64 `json:"spot"`
+			Visit string `json:"visit"`
 		}
 		if err := json.Unmarshal(value, &payload); err != nil || strings.TrimSpace(payload.MapID) == "" {
 			return nil, fmt.Errorf("mapId is required")
@@ -281,6 +285,20 @@ func newRPCService(cfg config.OFCM, db *Persistence, tokens TokenStore, log *slo
 		}
 		if rpcCtx.Request.ModID != "" && !strings.EqualFold(rpcCtx.Request.ModID, content.ModID) {
 			return nil, fmt.Errorf("content_mod_mismatch")
+		}
+		// 带 spot 的 payload 走服务端权威传送（免旅费落位）；gateway 侧先做
+		// 归属校验，再经隧道转发给 gameserver 执行。无 spot 保持场景切换回显。
+		var travel struct {
+			Mode string `json:"travelMode"`
+		}
+		_ = json.Unmarshal([]byte(content.PropertiesJSON), &travel)
+		if travel.Mode == "additive" || travel.Mode == "independent" || payload.Visit != "" {
+			// An omitted spot used to publish a destructive scene replacement.
+			if (travel.Mode != "additive" && travel.Mode != "independent") || payload.Spot == nil || *payload.Spot != 0 || rpcCtx.Request.ModID == "" ||
+				(payload.Visit != "enter" && payload.Visit != "leave" && payload.Visit != "status" &&
+					!(travel.Mode == "independent" && (payload.Visit == "drive" || payload.Visit == "park"))) {
+				return nil, fmt.Errorf("invalid_visit_request")
+			}
 		}
 		// TeleportAsync sends just mapId. Only an installed travel route may
 		// supply a default spot. Scene-only declarations retain their echo.
@@ -320,6 +338,11 @@ func newRPCService(cfg config.OFCM, db *Persistence, tokens TokenStore, log *slo
 			if len(response.Result) == 0 {
 				response.Result = json.RawMessage(`{}`)
 			}
+			// An additive visit has its own acknowledgement. Sending the normal
+			// teleport event would unload the active game scene a second time.
+			if payload.Visit != "" {
+				return response.Result, nil
+			}
 			eventPayload, err := json.Marshal(struct {
 				MapID      string          `json:"mapId"`
 				Spot       *int64          `json:"spot,omitempty"`
@@ -336,6 +359,34 @@ func newRPCService(cfg config.OFCM, db *Persistence, tokens TokenStore, log *slo
 		}
 		rpcCtx.Publish(ofcmcontent.RPCEvent{ModID: rpcCtx.Request.ModID, Event: "ofcm.map.teleport", Payload: value})
 		return json.RawMessage(`{"queued":true}`), nil
+	})
+	// A client's shop model can contain a shared cache instead of the current
+	// 22/1 response. Resolve the same player-scoped shelf as hStoreList here.
+	service.Register("ofcm.shop.shelf", "content.items", func(ctx context.Context, rpcCtx RPCContext, value json.RawMessage) (json.RawMessage, error) {
+		q, err := store.ParseOfcmShelf(value)
+		if err != nil {
+			return nil, err
+		}
+		service.mu.RLock()
+		forward := service.forwarder
+		service.mu.RUnlock()
+		if forward != nil {
+			response, err := forward(ctx, rpcCtx.UserID, rpcCtx.Request)
+			if err != nil {
+				return nil, err
+			}
+			if !response.OK {
+				return nil, fmt.Errorf("shelf_lookup_failed: %s", response.Error)
+			}
+			return response.Result, nil
+		}
+		// Standalone gateways can serve ordinary shelves only. Never infer a
+		// player's active visit from their persistent (home) location.
+		shop, _, err := service.db.db.ResolveOfcmShop(ctx, rpcCtx.UserID, q.StoreID)
+		if err != nil || shop.WaterMapID != "" {
+			return nil, fmt.Errorf("shop_session_unavailable")
+		}
+		return service.db.db.OfcmShelfPrices(ctx, rpcCtx.UserID, q)
 	})
 	service.Register("ofcm.shop.open", "content.items", func(ctx context.Context, rpcCtx RPCContext, value json.RawMessage) (json.RawMessage, error) {
 		if rpcCtx.Publish == nil {
@@ -356,6 +407,23 @@ func newRPCService(cfg config.OFCM, db *Persistence, tokens TokenStore, log *slo
 		}
 		if rpcCtx.Request.ModID != "" && !strings.EqualFold(rpcCtx.Request.ModID, shop.ModID) {
 			return nil, fmt.Errorf("content_mod_mismatch")
+		}
+		// A lookup identifies a catalog, not the player's current water.
+		service.mu.RLock()
+		forward := service.forwarder
+		service.mu.RUnlock()
+		if forward != nil {
+			request := rpcCtx.Request
+			request.Payload = value
+			response, err := forward(ctx, rpcCtx.UserID, request)
+			if err != nil {
+				return nil, err
+			}
+			if !response.OK {
+				return nil, fmt.Errorf("shop_open_denied: %s", response.Error)
+			}
+		} else if shop.WaterMapID != "" {
+			return nil, fmt.Errorf("shop_session_unavailable")
 		}
 		eventPayload, err := json.Marshal(struct {
 			ShopID      string          `json:"shopId"`
@@ -652,7 +720,7 @@ func writeOfcmSSEEvent(w http.ResponseWriter, event ofcmcontent.RPCEvent) {
 	_, _ = fmt.Fprintf(w, "event: ofcm\ndata: %s\n\n", data)
 }
 
-func (s *RPCService) dispatch(w http.ResponseWriter, r *http.Request) {
+func (s *RPCService) dispatch(w http.ResponseWriter, r *http.Request, objects map[string]ofcmmod.Package) {
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
 		writeOfcmJSON(w, http.StatusMethodNotAllowed, ofcmcontent.RPCResponse{OK: false, Error: "method_not_allowed"})
@@ -692,6 +760,12 @@ func (s *RPCService) dispatch(w http.ResponseWriter, r *http.Request) {
 	if err != nil || !found || !binding.Accepted {
 		writeOfcmJSON(w, http.StatusForbidden, ofcmcontent.RPCResponse{
 			RequestID: request.RequestID, OK: false, Error: "ofcm_handshake_required",
+		})
+		return
+	}
+	if strings.HasPrefix(strings.TrimSpace(request.ModID), objectStatePrefix) {
+		writeOfcmJSON(w, http.StatusForbidden, ofcmcontent.RPCResponse{
+			RequestID: request.RequestID, OK: false, Error: "reserved_state_key",
 		})
 		return
 	}
@@ -754,6 +828,7 @@ func (s *RPCService) dispatch(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := callRPCHandler(ctx, method.handler, RPCContext{
 		UserID: info.Userid, Binding: binding, Request: request,
+		objectPackage: objects[request.ModID],
 		Publish: func(event ofcmcontent.RPCEvent) {
 			if event.ModID == "" {
 				event.ModID = request.ModID

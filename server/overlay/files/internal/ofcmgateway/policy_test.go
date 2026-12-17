@@ -8,6 +8,7 @@ import (
 
 	"rf4server/internal/config"
 	"rf4server/internal/ofcmcontent"
+	"rf4server/internal/ofcmmod"
 )
 
 func TestPolicyBuildsModRequirements(t *testing.T) {
@@ -44,6 +45,13 @@ func TestPolicyBuildsModRequirements(t *testing.T) {
 	if len(policy.RequiredMods) != 1 || policy.RequiredMods[0].ID != "community.example.dual" ||
 		policy.RequiredMods[0].ContractHash == "" {
 		t.Fatalf("policy=%+v", policy)
+	}
+	if err := ofcmmod.SetModDisabled(root, "community.example.dual", true); err != nil {
+		t.Fatal(err)
+	}
+	policy, err = ofcmPolicy(config.OFCM{ModsDirectory: root})
+	if err != nil || len(policy.RequiredMods) != 0 {
+		t.Fatalf("disabled mod required: %+v %v", policy, err)
 	}
 }
 

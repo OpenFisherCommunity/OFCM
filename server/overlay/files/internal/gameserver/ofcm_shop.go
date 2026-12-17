@@ -77,6 +77,16 @@ func (s *Server) PurchaseOfcmShopItemOnce(ctx context.Context, userID int64, req
 		return result, fmt.Errorf("invalid shop purchase")
 	}
 
+	sess := s.liveSessionByUID(userID)
+	var visit ofcmVisit
+	if sess != nil {
+		sess.visitMu.Lock()
+		defer sess.visitMu.Unlock()
+		if err := sess.checkOfcmVisit(ctx); err != nil {
+			return result, err
+		}
+		visit = sess.ofcmVisit()
+	}
 	shop, found, err := s.DB.ResolveOfcmShop(ctx, userID, shopID)
 	if err != nil {
 		return result, err
@@ -84,7 +94,16 @@ func (s *Server) PurchaseOfcmShopItemOnce(ctx context.Context, userID int64, req
 	if !found {
 		return result, fmt.Errorf("shop_not_found")
 	}
+	if !visit.acceptsShop(shop, shopID) {
+		return result, fmt.Errorf("shop_outside_water")
+	}
 	modID, dataJSON := shop.ModID, shop.DataJSON
+	if shop.WaterMapID != "" {
+		requestedItemID, err = ofcmcontent.ResolveSystemID(modID, requestedItemID)
+		if err != nil {
+			return result, fmt.Errorf("shop_item_invalid")
+		}
+	}
 	requestedModID = strings.TrimSpace(requestedModID)
 	if requestedModID != "" && !strings.EqualFold(requestedModID, modID) {
 		return result, fmt.Errorf("shop_mod_mismatch")
@@ -94,6 +113,23 @@ func (s *Server) PurchaseOfcmShopItemOnce(ctx context.Context, userID int64, req
 	}
 	if err := json.Unmarshal([]byte(dataJSON), &document); err != nil {
 		return result, fmt.Errorf("shop_data_invalid")
+	}
+	if shop.WaterMapID != "" {
+		for i := range document.Items {
+			candidate := &document.Items[i]
+			resolved, err := ofcmcontent.ResolveSystemID(modID, candidate.ItemID)
+			if err != nil {
+				return result, fmt.Errorf("shop_item_invalid")
+			}
+			candidate.ID, candidate.ItemID, candidate.SystemID = resolved, resolved, ""
+		}
+	}
+	placed, err := store.PlacedOffers(ctx, s.DB.SQL, userID, shop)
+	if err != nil {
+		return result, err
+	}
+	for _, p := range placed {
+		document.Items = append(document.Items, OfcmShopPurchaseItem{ID: p.Key, ItemID: p.Key, Currency: "silver", Silver: p.Amount})
 	}
 	item, err := resolveOfcmShopRow(document.Items, requestedItemID)
 	if err != nil {
@@ -180,6 +216,14 @@ func (s *Server) PurchaseOfcmShopItemOnce(ctx context.Context, userID int64, req
 			return result, err
 		}
 	}
+	for _, link := range placed {
+		if link.Key == itemID && !store.VerifyPlacedOffer(ctx, tx, userID, link) {
+			return result, fmt.Errorf("water_offer_withdrawn")
+		}
+	}
+	if err := visit.services().checkPurchase(ctx, tx, userID, shopID, itemID, quantity); err != nil {
+		return result, err
+	}
 	if err := applyWalletTx(ctx, tx, userID, -silver, -gold, "ofcm_shop_buy", itemID, "",
 		fmt.Sprintf("shop=%s quantity=%d", shopID, quantity)); err != nil {
 		return result, err
@@ -214,4 +258,44 @@ func (s *Server) PurchaseOfcmShopItemOnce(ctx context.Context, userID int64, req
 		}
 	}
 	return result, nil
+}
+
+// The advisory shelf used by the native menu must honor the very same
+// visit as the native list and purchases, even while changing locations.
+// Opening a mod shop publishes its inventory. Check the online visit before
+// the gateway emits that event, just as for listing and buying its goods.
+func (s *Server) CheckOfcmShopOpen(ctx context.Context, uid int64, id string) error {
+	if id == "" || id != strings.TrimSpace(id) {
+		return fmt.Errorf("invalid_shop")
+	}
+	sess := s.liveSessionByUID(uid)
+	if sess == nil {
+		return fmt.Errorf("shop_session_unavailable")
+	}
+	sess.visitMu.Lock()
+	defer sess.visitMu.Unlock()
+	_, err := sess.checkWaterShop(ctx, id)
+	return err
+}
+
+func (s *Server) ReadOfcmShopShelf(ctx context.Context, uid int64, value json.RawMessage) (json.RawMessage, error) {
+	q, err := store.ParseOfcmShelf(value)
+	if err != nil {
+		return nil, err
+	}
+	sess := s.liveSessionByUID(uid)
+	if sess == nil {
+		return nil, fmt.Errorf("shop_session_unavailable")
+	}
+	sess.visitMu.Lock()
+	defer sess.visitMu.Unlock()
+	services, err := sess.checkWaterShop(ctx, q.StoreID)
+	if err != nil {
+		return nil, err
+	}
+	q.OwnedItemID, err = services.ownedPaper(ctx, s.DB.SQL, uid, q.StoreID)
+	if err != nil {
+		return nil, err
+	}
+	return s.DB.OfcmShelfPrices(ctx, uid, q)
 }

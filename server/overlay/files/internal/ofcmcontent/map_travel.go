@@ -9,12 +9,15 @@ import (
 
 // MapTravel is an explicit server registration, independent of scene-only maps.
 type MapTravel struct {
+	Mode             string `json:"mode,omitempty"`
+	Location         string `json:"-"`
 	TemplateLevelKey string `json:"templateLevelKey"`
 	DefaultSpot      uint32 `json:"defaultSpot"`
 	LevelKey         string `json:"-"`
 	SceneName        string `json:"-"`
 }
 
+var primaryKey = regexp.MustCompile("^level_[a-zA-Z0-9_-]{1,90}$")
 var travelKey = regexp.MustCompile("^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$")
 
 func ParseMapTravel(props map[string]string, data json.RawMessage) (*MapTravel, error) {
@@ -41,6 +44,10 @@ func ParseMapTravel(props map[string]string, data json.RawMessage) (*MapTravel, 
 	var dest MapTravel
 	for key, value := range route {
 		switch key {
+		case "mode":
+			if json.Unmarshal(value, &dest.Mode) != nil || dest.Mode != "independent" {
+				return nil, fmt.Errorf("invalid map travel mode: expected independent")
+			}
 		case "templateLevelKey":
 			if err := json.Unmarshal(value, &dest.TemplateLevelKey); err != nil {
 				return nil, fmt.Errorf("invalid map travel templateLevelKey: %w", err)
@@ -69,7 +76,24 @@ func ParseMapTravel(props map[string]string, data json.RawMessage) (*MapTravel, 
 	}
 	dest.LevelKey = lookup("serverLocationKey", "server_location_key", "mapKey", "map_key")
 	dest.SceneName = lookup("sceneName", "scene_name")
-	if !travelKey.MatchString(dest.LevelKey) || !travelKey.MatchString(dest.SceneName) ||
+	dest.Location = dest.LevelKey
+	if dest.Mode == "independent" {
+		// Keep the native travel key distinct from the server's fishing area.
+		dest.LevelKey = props["mapKey"]
+		if _, mixed := route["templateLevelKey"]; mixed || props["hostLevel"] != "" || props["travelMode"] != "" && props["travelMode"] != "independent" {
+			return nil, fmt.Errorf("independent travel cannot have a template, host or conflicting travelMode")
+		}
+		if !primaryKey.MatchString(dest.LevelKey) || props["sceneName"] != dest.LevelKey ||
+			!travelKey.MatchString(dest.Location) || props["serverLocationKey"] != dest.Location {
+			return nil, fmt.Errorf("independent travel requires properties.mapKey=sceneName (level_...) and serverLocationKey")
+		}
+		if fee := props["fareSilver"]; fee != "" && fee != "0" {
+			return nil, fmt.Errorf("independent travel requires zero fareSilver")
+		}
+		if _, ok := fields["waterRuntime"]; !ok {
+			return nil, fmt.Errorf("independent travel requires data.waterRuntime")
+		}
+	} else if !travelKey.MatchString(dest.LevelKey) || !travelKey.MatchString(dest.SceneName) ||
 		!travelKey.MatchString(dest.TemplateLevelKey) || strings.EqualFold(dest.LevelKey, dest.TemplateLevelKey) {
 		return nil, fmt.Errorf("map travel requires a separate location key, sceneName and templateLevelKey")
 	}
