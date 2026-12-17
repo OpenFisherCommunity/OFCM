@@ -174,12 +174,15 @@ internal static class ModEntryLoader
             manifest.NativeLibraryPaths,
             new[] { typeof(IRf4Mod).Assembly });
         var assembly = loadContext.LoadFromAssemblyPath(assemblyPath);
-        var entryTypes = FindEntryTypes(assembly, manifest.EntryType).ToList();
+        var entryTypes = FindEntryTypes(assembly, manifest.EntryType, out var loaderError).ToList();
 
         if (entryTypes.Count == 0)
         {
+            var requested = string.IsNullOrWhiteSpace(manifest.EntryType) ? "" : $" matching '{manifest.EntryType}'";
+            var details = loaderError == null ? "" : $" Type loading was incomplete: {loaderError.Message}";
             throw new InvalidOperationException(
-                $"No concrete {nameof(IRf4Mod)} implementation found in '{manifest.EntryAssembly}'.");
+                $"No concrete {nameof(IRf4Mod)} implementation{requested} found in '{manifest.EntryAssembly}'.{details}",
+                loaderError);
         }
 
         if (entryTypes.Count > 1)
@@ -208,8 +211,9 @@ internal static class ModEntryLoader
         }
     }
 
-    private static IEnumerable<Type> FindEntryTypes(Assembly assembly, string? requestedType)
+    private static IEnumerable<Type> FindEntryTypes(Assembly assembly, string? requestedType, out Exception? loaderError)
     {
+        loaderError = null;
         Type[] types;
         try
         {
@@ -217,9 +221,16 @@ internal static class ModEntryLoader
         }
         catch (ReflectionTypeLoadException exception)
         {
+            // Optional integrations may be absent while the requested entry still loads.
+            loaderError = exception.LoaderExceptions.FirstOrDefault(error => error != null) ?? exception;
             types = exception.Types.Where(type => type is not null).Cast<Type>().ToArray();
         }
 
+        return MatchEntries(types, requestedType);
+    }
+
+    private static IEnumerable<Type> MatchEntries(IEnumerable<Type> types, string? requestedType)
+    {
         foreach (var type in types)
         {
             if (!type.IsClass || type.IsAbstract || !typeof(IRf4Mod).IsAssignableFrom(type))

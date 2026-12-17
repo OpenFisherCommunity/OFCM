@@ -3,7 +3,8 @@ using Rf4.Ofcm.Core;
 
 internal sealed record ModValidation(int Manifests, int Disabled, IReadOnlyList<ModManifest> Ordered,
     IReadOnlyList<OfcmIssue> Issues, IReadOnlyList<PlannedItem> Items, IReadOnlyList<PlannedFish> Fish,
-    IReadOnlyList<PlannedBundle> Bundles, IReadOnlyList<GearModelRoute> GearModels, IReadOnlyList<PlannedMap> Maps)
+    IReadOnlyList<PlannedBundle> Bundles, IReadOnlyList<GearModelRoute> GearModels, IReadOnlyList<PlannedMap> Maps,
+    ContentIndex DeclaredContent)
 {
     public static ModValidation Inspect(string modsDirectory, string gameVersion)
     {
@@ -13,7 +14,8 @@ internal sealed record ModValidation(int Manifests, int Disabled, IReadOnlyList<
         var resolution = ContentPreflight.Inspect(
             new DependencyResolver().Resolve(manifests, gameVersion, OfcmApi.ParsedVersion));
         return new(discovery.Manifests.Count, disabled.Count, resolution.Ordered,
-            discovery.Issues.Concat(resolution.Issues).ToList(), resolution.Items, resolution.Fish, resolution.Bundles, resolution.GearModels, resolution.Maps);
+            discovery.Issues.Concat(resolution.Issues).ToList(), resolution.Items, resolution.Fish, resolution.Bundles,
+            resolution.GearModels, resolution.Maps, resolution.DeclaredContent);
     }
 
     private static object DescribeEnvironment(MapEnvironment env) => new {
@@ -30,6 +32,10 @@ internal sealed record ModValidation(int Manifests, int Disabled, IReadOnlyList<
             {
                 schema = 1, ok = Issues.Count == 0, manifests = Manifests, disabled = Disabled,
                 order = Ordered.Select(mod => mod.Id),
+                contentProviders = Ordered.Where(mod => mod.Client?.ContentProvider != null)
+                    .Select(mod => new { modId = mod.Id, providerModId = mod.Client!.ContentProvider }),
+                declaredContent = DeclaredContent.All.Select(row =>
+                    new { modId = row.OwnerModId, contentId = row.Id, kind = row.Kind }),
                 nativeFiles = Ordered.SelectMany(mod => (mod.Native?.Files ?? Array.Empty<NativeClientFile>())
                     .Select(f => new { modId = mod.Id, path = f.Path.Replace('\\', '/'), mode = f.Mode,
                         merge = f.Merge, baseSha256 = f.BaseSha256 })).OrderBy(f => f.path, StringComparer.OrdinalIgnoreCase)

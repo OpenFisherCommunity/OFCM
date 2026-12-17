@@ -1,5 +1,25 @@
 # 内容与聊天 API
 
+## 读取完成注册的内容
+
+纯数据包直接声明内容文件。需要跨包联动的托管 Mod 可以在 `OnLoad` 中订阅 `ContentReadyEvent`。宿主完成全部入口的加载、失败回滚和依赖筛选后发布一次，早于 `OnGameReady`。这样先加载的观察者也能看到后注册的定义。需要共享行为且保留各包身份时，见[可选的内容包前置](MOD_MANIFEST.md#可选的内容包前置)。
+
+```csharp
+public override void OnLoad(IModContext context)
+{
+    context.Events.Subscribe<ContentReadyEvent>(ready =>
+    {
+        foreach (var entry in ready.Index.ByOwner(context.ModId))
+        {
+            if (context.Content.TryGet(entry.Id, out var definition) && definition != null)
+                context.Logger.Info($"{entry.Kind}: {definition.DisplayName}");
+        }
+    });
+}
+```
+
+`Index.All` 按内容 ID 排序，`Find(id)` 和 `ByOwner(modId)` 区分大小写，`ByKind(kind)` 忽略大小写，也支持自定义种类。快照只含归属、ID 和种类，包含入口在加载期动态注册的内容。之后的实时查询使用 `context.Content`。快照不代表服务端已接受该包，也不代表场景已就绪。地图交互需等待对应场景和会话；默认旅行用 `TeleportAsync`，仅对 `data.spotSpawns` 声明的编号使用 `TeleportToSpotAsync`。
+
 ## 声明式内容文件
 
 内容文件使用 `content` 数组：

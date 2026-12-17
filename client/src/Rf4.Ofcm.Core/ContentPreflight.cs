@@ -11,6 +11,7 @@ public sealed class ContentPreflight
     public IReadOnlyList<OfcmIssue> Issues { get; }
     public IReadOnlyList<PlannedItem> Items { get; }
     public IReadOnlyList<PlannedFish> Fish { get; }
+    public ContentIndex DeclaredContent { get; private init; } = ContentIndex.Empty;
 
     public IReadOnlyList<PlannedMap> Maps { get; private init; } = Array.Empty<PlannedMap>();
     public IReadOnlyList<GearModelRoute> GearModels { get; private init; } = Array.Empty<GearModelRoute>();
@@ -221,6 +222,7 @@ public sealed class ContentPreflight
         species.Sort((a, b) => StringComparer.Ordinal.Compare(a.ContentId, b.ContentId));
         return new ContentPreflight(ordered, issues, items, species)
         {
+            DeclaredContent = new ContentIndex(ordered.SelectMany(mod => registries[mod.Id].All)),
             Maps = ordered.SelectMany(mod => registries[mod.Id].Maps.Select(map => new PlannedMap(mod.Id, map)))
                 .OrderBy(row => row.Map.Id, StringComparer.Ordinal).ToArray(),
             GearModels = gearModels.Where(g => !blocked.Contains(g.ModId))

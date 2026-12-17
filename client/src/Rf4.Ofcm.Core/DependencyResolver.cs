@@ -93,6 +93,13 @@ public sealed class DependencyResolver
                     break;
                 }
 
+                if (manifest.Client?.ContentProvider == requirement &&
+                    (dependency.Runtime != ModRuntimeKinds.Managed || dependency.Client?.Enabled == false))
+                {
+                    errors[manifest.Id] = $"Content provider '{requirement}' must have an enabled managed client.";
+                    break;
+                }
+
                 if (!dependency.Enabled)
                 {
                     errors[manifest.Id] = $"Dependency '{requirement}' is disabled.";

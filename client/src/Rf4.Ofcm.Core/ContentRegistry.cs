@@ -700,9 +700,11 @@ internal sealed class ContentRegistry : IContentCatalog
     }
 }
 
-internal sealed class ScopedContentRegistry : IContentRegistry
+internal sealed class ScopedContentRegistry : IContentRegistry, IDisposable
 {
+    private readonly object _gate = new();
     private readonly ContentRegistry _inner;
+    private bool _disposed;
     private readonly string _ownerModId;
 
     public ScopedContentRegistry(ContentRegistry inner, string ownerModId)
@@ -717,56 +719,42 @@ internal sealed class ScopedContentRegistry : IContentRegistry
         string displayName,
         IReadOnlyDictionary<string, string>? properties = null,
         string? dataJson = null) =>
-        _inner.Register(_ownerModId, id, kind, displayName, properties, dataJson);
+        Write(() => _inner.Register(_ownerModId, id, kind, displayName, properties, dataJson));
 
-    public void RegisterAsset(AssetContentDefinition asset)
+    public void RegisterAsset(AssetContentDefinition asset) =>
+        Write(() => _inner.RegisterAsset(_ownerModId, asset));
+
+    public void RegisterItem(ItemContentDefinition item) =>
+        Write(() => _inner.RegisterItem(_ownerModId, item));
+
+    public void RegisterGear(GearContentDefinition gear) =>
+        Write(() => _inner.RegisterGear(_ownerModId, gear));
+
+    public void RegisterMap(MapContentDefinition map) =>
+        Write(() => _inner.RegisterMap(_ownerModId, map));
+
+    public void RegisterFish(FishContentDefinition fish) =>
+        Write(() => _inner.RegisterFish(_ownerModId, fish));
+
+    // A shared provider can outlive a failed pack. Serialize the last write with
+    // rollback so a retained callback cannot bring back a removed owner's entries.
+    private void Write(Action register)
     {
-        if (!asset.Id.StartsWith(_ownerModId + ".", StringComparison.Ordinal))
+        lock (_gate)
         {
-            throw new InvalidOperationException($"Asset '{asset.Id}' is outside mod namespace '{_ownerModId}'.");
+            if (_disposed) throw new ObjectDisposedException(nameof(ScopedContentRegistry));
+            register();
         }
-
-        _inner.RegisterAsset(_ownerModId, asset);
     }
 
-    public void RegisterItem(ItemContentDefinition item)
+    public void Dispose()
     {
-        if (!item.Id.StartsWith(_ownerModId + ".", StringComparison.Ordinal))
+        lock (_gate)
         {
-            throw new InvalidOperationException($"Item '{item.Id}' is outside mod namespace '{_ownerModId}'.");
+            if (_disposed) return;
+            _disposed = true;
+            _inner.RemoveAllByOwner(_ownerModId);
         }
-
-        _inner.RegisterItem(_ownerModId, item);
-    }
-
-    public void RegisterGear(GearContentDefinition gear)
-    {
-        if (!gear.Id.StartsWith(_ownerModId + ".", StringComparison.Ordinal))
-        {
-            throw new InvalidOperationException($"Gear '{gear.Id}' is outside mod namespace '{_ownerModId}'.");
-        }
-
-        _inner.RegisterGear(_ownerModId, gear);
-    }
-
-    public void RegisterMap(MapContentDefinition map)
-    {
-        if (!map.Id.StartsWith(_ownerModId + ".", StringComparison.Ordinal))
-        {
-            throw new InvalidOperationException($"Map '{map.Id}' is outside mod namespace '{_ownerModId}'.");
-        }
-
-        _inner.RegisterMap(_ownerModId, map);
-    }
-
-    public void RegisterFish(FishContentDefinition fish)
-    {
-        if (!fish.Id.StartsWith(_ownerModId + ".", StringComparison.Ordinal))
-        {
-            throw new InvalidOperationException($"Fish '{fish.Id}' is outside mod namespace '{_ownerModId}'.");
-        }
-
-        _inner.RegisterFish(_ownerModId, fish);
     }
 
     public bool TryGet(string id, out ContentDefinition? definition) => _inner.TryGet(id, out definition);

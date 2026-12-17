@@ -77,6 +77,7 @@ public sealed class ClientModManifest
     public string Runtime { get; init; } = "auto";
     public string? Entry { get; init; }
     public string? EntryType { get; init; }
+    public string? ContentProvider { get; init; }
     public string? NativeEntry { get; init; }
     public IReadOnlyList<string> ContentFiles { get; init; } = Array.Empty<string>();
     public IReadOnlyList<string> RequiredFiles { get; init; } = Array.Empty<string>();

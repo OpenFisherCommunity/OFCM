@@ -68,6 +68,7 @@ public static class ManifestLoader
                 Runtime = runtime,
                 Entry = entryAssembly,
                 EntryType = entryType,
+                ContentProvider = client?.ContentProvider,
                 NativeEntry = nativeEntry,
                 ContentFiles = contentFiles,
                 RequiredFiles = client?.RequiredFiles ?? Array.Empty<string>(),
@@ -133,6 +134,7 @@ public static class ManifestLoader
             Runtime = (OptionalString(client, "runtime") ?? "auto").ToLowerInvariant(),
             Entry = OptionalString(client, "entry"),
             EntryType = OptionalString(client, "entryType"),
+            ContentProvider = OptionalString(client, "contentProvider"),
             NativeEntry = OptionalString(client, "nativeEntry"),
             ContentFiles = StringArray(client, "contentFiles"),
             RequiredFiles = ReadRequiredFiles(client),
@@ -377,6 +379,17 @@ public static class ManifestLoader
             throw new ManifestException("runtime must be 'none', 'managed', 'native' or 'declarative'.");
         }
         ValidateRelativePath(manifest.EntryAssembly, "entryAssembly");
+        if (manifest.Client?.ContentProvider is { } provider)
+        {
+            if (!manifest.Client.Enabled || manifest.Runtime != ModRuntimeKinds.Declarative ||
+                manifest.ContentFiles.Count == 0 ||
+                manifest.Client.Native != null || !string.IsNullOrEmpty(manifest.EntryType) ||
+                manifest.LibraryPaths.Count != 0 || manifest.NativeLibraryPaths.Count != 0)
+                throw new ManifestException("client.contentProvider requires declarative content without client code.");
+            if (!ManifestValidation.IsValidModId(provider) || provider == manifest.Id ||
+                !manifest.Dependencies.Contains(provider, StringComparer.Ordinal))
+                throw new ManifestException("client.contentProvider must name a direct dependency.");
+        }
         ValidateRelativePath(manifest.NativeEntry, "nativeEntry");
         if (manifest.Runtime == ModRuntimeKinds.Managed && string.IsNullOrWhiteSpace(manifest.EntryAssembly))
         {

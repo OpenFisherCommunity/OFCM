@@ -41,7 +41,29 @@
 
 SDK 打包和复验时检查文件是否齐全。玩家端的 `doctor`、`validate`、原生准备和加载会在解析依赖时检查已启用的客户端。缺失文件会阻止该 Mod 和依赖它的 Mod 加载，补齐文件后可重新检查。检查仅确认文件存在，不执行程序，也不安装依赖或验证文件内容。旧版 OFCM 会忽略此字段。
 
-Native：
+### 可选的内容包前置
+
+多个声明式包可以复用同一个托管 Mod 的逻辑。把它的 ID 同时写入 `dependencies` 和 `client.contentProvider`，并列出至少一个内容文件。例如：
+
+```json
+{
+  "id": "example.lake",
+  "version": "1.0.0",
+  "apiVersion": "0.8.0",
+  "dependencies": ["example.factory"],
+  "client": {
+    "runtime": "declarative",
+    "contentProvider": "example.factory",
+    "contentFiles": ["items.json"]
+  }
+}
+```
+
+前置的托管入口实现 `IRf4ContentProvider`，在 `CreatePack(string packId)` 中为每个包返回新的 `IRf4Mod`。宿主在内容预检后用包自己的上下文调用 `OnLoad`，命令、内容和 RPC 归属于包。关闭时先卸载包，再卸载前置。包自身只声明数据，不能同时配置托管或原生入口、库搜索路径或原生补丁。
+
+缺少前置、前置未启用或类型不符时，该包无法加载。返回空值、复用实例或抛出异常会使该包加载失败，宿主会清理它的注册。未指定此字段的声明式包保持原行为。旧宿主可能忽略此字段，分发前请确认宿主已支持该接口。
+
+### Native
 
 ```json
 {

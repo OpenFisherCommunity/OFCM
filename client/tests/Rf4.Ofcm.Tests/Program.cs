@@ -30,7 +30,10 @@ var tests = new (string Name, Action Run)[]
     ("data-only mod loads", DataOnlyModLoads),
     ("typed content pack loads", TypedContentPackLoads),
     ("chat command registration executes", ChatCommandsExecute),
+    ("declarative providers isolate scopes and roll back failed packs", ContentProviders),
+    ("content provider references require a declarative pack and a direct dependency", ProviderManifestRules),
     ("failed content registration rolls back", FailedContentRegistrationRollsBack),
+    ("content index excludes failed owners and dependents after activation", IndexFollowsActivation),
     ("asset override conflicts are rejected", AssetOverrideConflictsAreRejected),
     ("map identity conflicts are rejected", MapIdentityConflictsAreRejected),
     ("independent maps resolve one streamed scene", MapSceneSelection),
@@ -2229,6 +2232,150 @@ static void ChatCommandsExecute()
 
         AssertTrue(!host.TryExecuteChatCommand("ordinary chat", out _, out _));
         AssertTrue(!host.TryExecuteChatCommand("!missing", out _, out _));
+    });
+}
+
+static void ProviderManifestRules()
+{
+    WithTempRoot(root =>
+    {
+        ModManifest Read(object provider, string field = "", object? value = null)
+        {
+            var client = new Dictionary<string, object?>
+            {
+                ["runtime"] = "declarative", ["contentProvider"] = provider, ["contentFiles"] = new[] { "items.json" }
+            };
+            if (field.Length > 0) client[field] = value;
+            WriteManifest(root, JsonSerializer.Serialize(new
+            {
+                id = "example.pack", version = "1.0.0",
+                dependencies = new[] { provider as string ?? "example.factory" }, client
+            }));
+            return ManifestLoader.LoadFromDirectory(root);
+        }
+
+        foreach (var attempt in new Func<ModManifest>[]
+        {
+            () => Read("example.pack"), () => Read(123), () => Read("example.factory", "contentFiles", Array.Empty<string>()),
+            () => Read("example.factory", "enabled", false),
+            () => Read("example.factory", "entry", "other.dll"),
+            () => Read("example.factory", "nativeEntry", "other.dll")
+        })
+        {
+            try { attempt(); }
+            catch (ManifestException) { continue; }
+            throw new Exception("Invalid content provider accepted.");
+        }
+
+        var pack = Read("example.factory", "runtime", "auto");
+        AssertEqual(ModRuntimeKinds.Declarative, pack.Runtime);
+        var result = new DependencyResolver().Resolve(
+            new[] { Manifest("example.factory"), pack, Manifest("example.unrelated") },
+            "4.0.25034", OfcmApi.ParsedVersion);
+        AssertTrue(result.Issues.Any(i => i.ModId == pack.Id && i.Message.Contains("managed client")));
+        AssertSequence(new[] { "example.factory", "example.unrelated" }, result.Ordered.Select(m => m.Id));
+    });
+}
+
+static void ContentProviders()
+{
+    const string provider = "example.provider";
+    var root = Path.Combine(AppContext.BaseDirectory, "provider-fixture");
+    var dir = Path.Combine(root, provider);
+    File.WriteAllText(Path.Combine(dir, "mod.json"), """
+        { "id": "example.provider", "version": "1.0.0", "apiVersion":"0.8.0",
+          "client": {"runtime":"managed", "entry":"provider.dll", "entryType":"PackFactory"} }
+        """);
+    void Pack(string key, bool dependency = true)
+    {
+        var id = "example." + key;
+        var folder = Directory.CreateDirectory(Path.Combine(root, id)).FullName;
+        File.WriteAllText(Path.Combine(folder, "mod.json"), JsonSerializer.Serialize(new
+        {
+            id, version = "1.0.0", apiVersion = "0.8.0",
+            dependencies = dependency ? new[] { provider } : Array.Empty<string>(),
+            client = new { runtime = "declarative", contentProvider = provider, contentFiles = new[] { "items.json" } }
+        }));
+        File.WriteAllText(Path.Combine(folder, "items.json"), JsonSerializer.Serialize(new
+        {
+            content = new[] { new { id = id + ".sample", kind = "sample" } }
+        }));
+    }
+    Pack("first");
+    Pack("second");
+    Pack("invalid");
+    Pack("undeclared", false);
+    Pack("null");
+    Pack("self");
+    Pack("reuse");
+    Pack("retry");
+    using var host = new OfcmHost(new OfcmHostOptions(root));
+    var result = host.Load();
+    AssertEqual(3, result.LoadedMods.Count);
+    AssertEqual(6, result.Issues.Count);
+    foreach (var reason in new[] { "invalid pack", "direct dependency", "no controller" })
+        AssertEqual(true, result.Issues.Any(issue => issue.Message.Contains(reason)));
+    AssertEqual(3, result.Issues.Count(issue => issue.Message.Contains("fresh mod instance")));
+    AssertEqual(2, host.Content.All.Count);
+    AssertTrue(host.TryExecuteChatCommand("!replay", out _, out var replay));
+    AssertEqual("blocked", replay?.Response);
+    AssertTrue(host.TryExecuteChatCommand("!late", out _, out var late));
+    AssertEqual("disposed", late?.Response);
+    AssertTrue(!host.Content.TryGet("example.invalid.late", out _));
+    foreach (var key in new[] { "first", "second" })
+    {
+        AssertEqual(true, host.TryExecuteChatCommand("!" + key, out _, out var answer));
+        AssertEqual("example." + key, answer?.Response);
+        AssertEqual("example." + key, host.Chat.Commands.Single(c => c.Name == key).OwnerModId);
+        AssertTrue(host.TryExecuteChatCommand("!ready" + key, out _, out var ready));
+        AssertEqual("1:example.first.sample,example.second.sample", ready?.Response);
+    }
+    AssertEqual(false, host.TryExecuteChatCommand("!invalid", out _, out _));
+    host.Shutdown();
+    AssertEqual(0, host.Content.All.Count);
+    AssertEqual(false, host.TryExecuteChatCommand("!first", out _, out _));
+}
+
+static void IndexFollowsActivation()
+{
+    WithTempRoot(root =>
+    {
+        void Pack(string id, bool broken = false, params string[] dependencies)
+        {
+            var dir = Path.Combine(root, id);
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(Path.Combine(dir, "mod.json"), JsonSerializer.Serialize(new
+            {
+                id, version = "1.0.0", apiVersion = "0.8.0", dependencies,
+                client = new { enabled = true, runtime = broken ? "managed" : "declarative",
+                    entry = broken ? "broken.dll" : null, contentFiles = new[] { "data.json" } }
+            }));
+            File.WriteAllText(Path.Combine(dir, "data.json"), JsonSerializer.Serialize(new
+            {
+                content = new[] { new { id = id + ".pier", kind = "marker" },
+                    new { id = id + ".bell", kind = "custom.sound" } }
+            }));
+            if (broken) File.WriteAllText(Path.Combine(dir, "broken.dll"), "not an assembly");
+        }
+
+        Pack("demo.base", true);
+        Pack("demo.link", false, "demo.base");
+        Pack("demo.other");
+        var plan = ContentPreflight.Inspect(new DependencyResolver().Resolve(
+            ModDiscovery.Discover(root).Manifests, "4.0.25034", OfcmApi.ParsedVersion));
+        AssertEqual(6, plan.DeclaredContent.All.Count);
+        using var host = new OfcmHost(new OfcmHostOptions(root));
+        var result = host.Load();
+        AssertSequence(new[] { "demo.other" }, result.LoadOrder);
+        AssertTrue(result.Issues.Any(x => x.Stage == "load" && x.ModId == "demo.base"));
+        var active = host.RegisteredContent;
+        AssertSequence(new[] { "demo.other.bell", "demo.other.pier" }, active.All.Select(row => row.Id));
+        AssertEqual("demo.other", active.ByKind("MARKER").Single().OwnerModId);
+        AssertEqual("custom.sound", active.Find("demo.other.bell")!.Kind);
+        AssertTrue(!active.ByOwner("demo.base").Any() && active.Find("demo.link.bell") == null);
+        host.Shutdown();
+        AssertEqual(0, host.RegisteredContent.All.Count);
+        AssertEqual(2, active.ByOwner("demo.other").Count());
     });
 }
 
@@ -4601,6 +4748,56 @@ internal sealed class RodRigFishingSet
     public float ongpajdanel => 0.02f;
     public float mfejlichkdj => 0.6f;
     public bool kcfbnmeplil => true;
+}
+
+public sealed class PackFactory : Rf4ModBase, IRf4ContentProvider
+{
+    public override void OnLoad(IModContext context)
+    {
+        context.Chat.Register("replay", _ =>
+        {
+            try { context.Events.Publish(new ContentReadyEvent(ContentIndex.Empty)); }
+            catch (InvalidOperationException) { return ChatCommandResult.HandledLocal("blocked"); }
+            return ChatCommandResult.HandledLocal("duplicated");
+        });
+        context.Chat.Register("late", _ =>
+        {
+            try { _failed.Content!.Register("example.invalid.late", "sample", "Late"); }
+            catch (ObjectDisposedException) { return ChatCommandResult.HandledLocal("disposed"); }
+            return ChatCommandResult.HandledLocal("leaked");
+        });
+    }
+    private readonly Controller _first = new();
+    private readonly Controller _failed = new();
+    public IRf4Mod CreatePack(string packId) => packId switch
+    {
+        "example.null" => null!,
+        "example.self" => this,
+        "example.first" or "example.reuse" => _first,
+        "example.invalid" or "example.retry" => _failed,
+        _ => new Controller()
+    };
+
+    private sealed class Controller : Rf4ModBase
+    {
+        public IContentRegistry? Content { get; private set; }
+
+        public override void OnLoad(IModContext context)
+        {
+            Content = context.Content;
+            var calls = 0;
+            var ids = "";
+            context.Events.Subscribe<ContentReadyEvent>(evt =>
+            {
+                calls++;
+                ids = string.Join(",", evt.Index.All.Select(row => row.Id));
+            });
+            var name = context.ModId.Split('.').Last();
+            context.Chat.Register(name, _ => ChatCommandResult.HandledLocal(context.ModId));
+            context.Chat.Register("ready" + name, _ => ChatCommandResult.HandledLocal($"{calls}:{ids}"));
+            if (name == "invalid") throw new InvalidDataException("invalid pack");
+        }
+    }
 }
 
 internal sealed class TestSession : ISessionContext
