@@ -220,6 +220,8 @@ try {
             throw 'Player files in SDK'
         }
         foreach ($file in 'unity/Shared/WaterLanding.cs','unity/Shared/WaterFixtures.cs',
+            'unity/Editor/WaterSurvey.cs','unity/Editor/WaterTextures.cs',
+            'unity/Checks/Editor/WaterSurveyChecks.cs','unity/README.md',
             'docs/INDEPENDENT_WATERS.md','docs/PLACEMENTS.md') {
             if ($inventory[$file] -cne 'sdk') { throw "Missing water authoring file: $file" }
         }

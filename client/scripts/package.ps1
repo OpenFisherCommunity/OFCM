@@ -99,6 +99,11 @@ function Build-Sdk {
     Copy-Item "$client\tools\bundle\ofcm_bundle.py","$client\tools\bundle\ofcm_rebase.py","$client\tools\bundle\requirements.txt" $bundle
     $helpers = New-PackageDirectory "$dist\unity\Shared"
     Copy-Item "$repo\sdk\unity\Shared\WaterFixtures.cs","$repo\sdk\unity\Shared\WaterLanding.cs" $helpers
+    $editor = New-PackageDirectory "$dist\unity\Editor"
+    Copy-Item "$repo\sdk\unity\Editor\WaterSurvey.cs","$repo\sdk\unity\Editor\WaterTextures.cs" $editor
+    $checks = New-PackageDirectory "$dist\unity\Checks\Editor"
+    Copy-Item "$repo\sdk\unity\Checks\Editor\WaterSurveyChecks.cs" $checks
+    Copy-Item "$repo\sdk\unity\README.md" "$dist\unity"
     $docs = New-PackageDirectory "$dist\docs"
     foreach ($name in 'SDK','MOD_AUTHORING','MOD_MANIFEST','INTEGRATION_PATTERNS','CONTENT_API',
         'CONTENT_NEGOTIATION','INDEPENDENT_WATERS','PLACEMENTS','ASSET_RESOURCE_SPEC','NATIVE_MOD_ABI','SIGNING','SECURITY') {
