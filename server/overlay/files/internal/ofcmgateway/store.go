@@ -40,13 +40,29 @@ func (s *Persistence) SaveOfcmContentPack(ctx context.Context, contentHash strin
 		return err
 	}
 	items := make([]store.OfcmItemDef, 0, len(request.Items))
+	expanded, err := expandFactoryItems(request.Items, request.Content, func(id string) (*store.ItemDef, error) {
+		return s.db.GetItemDefByItemID(ctx, id)
+	})
+	if err != nil {
+		return err
+	}
+	parents := make(map[string]string, len(request.Items))
 	for _, item := range request.Items {
-		attrs := string(item.ServerAttributes)
-		if attrs == "" {
-			attrs = "{}"
+		parents[item.SystemID] = item.TemplateSystemID
+	}
+	for i, item := range request.Items {
+		// The expansion above rejects cycles. Keep the direct parent in the
+		// manifest, but the repair and consumable adapters need the stock ID.
+		root := item.TemplateSystemID
+		for root != "" {
+			next, found := parents[root]
+			if !found {
+				break
+			}
+			root = next
 		}
 		configJSON, err := json.Marshal(map[string]any{
-			"fields": item.ConfigFields, "templateSystemId": item.TemplateSystemID,
+			"fields": item.ConfigFields, "templateSystemId": root,
 		})
 		if err != nil {
 			return err
@@ -56,10 +72,9 @@ func (s *Persistence) SaveOfcmContentPack(ctx context.Context, contentHash strin
 			return err
 		}
 		items = append(items, store.OfcmItemDef{
-			TemplateSystemID: item.TemplateSystemID,
-			ItemID:           item.SystemID, NumericID: item.NumericID, ContentHash: contentHash,
-			DisplayName: item.DisplayName, Category: item.CategoryID, Kind: item.Kind, Brand: item.Brand,
-			ConfigType: item.ConfigType, AttrsJSON: attrs, ConfigJSON: string(configJSON),
+			ItemID: item.SystemID, NumericID: item.NumericID, ContentHash: contentHash,
+			DisplayName: item.DisplayName, Category: item.CategoryID, Kind: item.Kind, Brand: expanded[i].Brand,
+			ConfigType: item.ConfigType, AttrsJSON: expanded[i].AttrsJSON, ConfigJSON: string(configJSON),
 			AssetIDsJSON: string(assetsJSON),
 		})
 	}

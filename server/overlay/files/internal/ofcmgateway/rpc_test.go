@@ -770,6 +770,29 @@ func TestMapTeleportRPCForwardsSpotAndEchoesWithout(t *testing.T) {
 	if !echoed.OK || !strings.Contains(string(echoed.Result), `"queued":true`) || forwardCalls != 1 {
 		t.Fatalf("echo result=%+v calls=%d", echoed, forwardCalls)
 	}
+	if _, err := db.SQL.Exec(`UPDATE ofcm_content_definition SET properties_json='{"travelMode":"additive","mapKey":"test_island"}' WHERE content_id='community.example.lake'`); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		id, fields string
+		ok         bool
+	}{
+		{"visit-missing", "", false},
+		{"visit-whole", `,"spot":0`, false},
+		{"visit-spot", `,"spot":4,"visit":"enter"`, false},
+		{"visit-ok", `,"spot":0,"visit":"enter"`, true},
+	} {
+		resp := rpcRequest(t, server.Client(), server.URL, `{"apiVersion":"ofcm.v1","requestId":"`+c.id+`","modId":"community.example","method":"ofcm.map.teleport","payload":{"mapId":"community.example.lake"`+c.fields+`}}`)
+		var got ofcmcontent.RPCResponse
+		err := json.NewDecoder(resp.Body).Decode(&got)
+		resp.Body.Close()
+		if err != nil || got.OK != c.ok || strings.Contains(string(got.Result), "queued") {
+			t.Fatalf("%s: %+v, %v", c.id, got, err)
+		}
+	}
+	if forwardCalls != 2 || !strings.Contains(forwardedPayload, `"visit":"enter"`) {
+		t.Fatalf("additive travel lost: %d %s", forwardCalls, forwardedPayload)
+	}
 	if _, err := db.SQL.Exec(`INSERT INTO ofcm_mod_install(mod_id,version,protocol,installed_at,updated_at)
 		VALUES ('community.example','1','ofcm.mod.v1',1,1);
 		INSERT INTO ofcm_map_travel VALUES ('community.example','community.example.lake','new_lake','new_scene','level_001_lake',8);
@@ -779,7 +802,7 @@ func TestMapTeleportRPCForwardsSpotAndEchoesWithout(t *testing.T) {
 	independent := rpcRequest(t, server.Client(), server.URL,
 		`{"apiVersion":"ofcm.v1","requestId":"tp-3","modId":"community.example","method":"ofcm.map.teleport","payload":{"mapId":"community.example.lake"}}`)
 	defer independent.Body.Close()
-	if independent.StatusCode != http.StatusOK || forwardCalls != 2 || !strings.Contains(forwardedPayload, `"spot":8`) {
+	if independent.StatusCode != http.StatusOK || forwardCalls != 3 || !strings.Contains(forwardedPayload, `"spot":8`) {
 		t.Fatalf("default travel status=%d calls=%d payload=%s", independent.StatusCode, forwardCalls, forwardedPayload)
 	}
 
@@ -832,6 +855,51 @@ func TestMapTeleportRPCForwardsSpotAndEchoesWithout(t *testing.T) {
 	for _, page := range []int{-1, 2} {
 		if err := call("dock", page, "content.items"); err == nil || event.Event != "" {
 			t.Fatalf("unexpected page: %d", page)
+		}
+	}
+}
+
+func TestCommunityShelfRPCUsesCurrentStoreAndBinding(t *testing.T) {
+	ctx := context.Background()
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	db, err := store.Open(filepath.Join(t.TempDir(), "shop.db"))
+	check(err)
+	defer db.Close()
+	check(db.Migrate())
+	check(ofcmschema.Apply(ctx, db.SQL))
+	const pack = "angler-pack"
+	check(db.SaveOfcmContentPack(ctx, store.OfcmContentPack{ContentHash: pack, APIVersion: ofcmcontent.APIVersion, ClientID: "test", ModsJSON: `[{"id":"angler"}]`, CapabilitiesJSON: `["content.items"]`, ManifestJSON: "{}"},
+		[]store.OfcmItemDef{{ItemID: "angler.rod", ContentHash: pack, DisplayName: "Tackle", Category: 3, Kind: "rod", AttrsJSON: "{}", ConfigJSON: "{}", AssetIDsJSON: "[]"}}))
+	check(db.SaveOfcmContentDefinitions(ctx, pack, []store.OfcmContentDefinition{{
+		ContentID: "angler.rod", ModID: "angler", Kind: "item", DisplayName: "Rod", PropertiesJSON: `{"systemId":"angler.rod"}`, DataJSON: "{}",
+	}, {
+		ContentID: "angler.shop", ModID: "angler", Kind: "shop", DisplayName: "Tackle", PropertiesJSON: `{"nativeAppend":"fishing"}`,
+		DataJSON: `{"items":[{"id":"angler.rod","itemId":"angler.rod","currency":"silver","silver":1}]}`,
+	}}))
+	p := NewPersistence(db)
+	check(p.SaveOfcmBinding(ctx, ofcmcontent.Binding{UserID: 7, APIVersion: ofcmcontent.APIVersion, ClientID: "test", ContentHash: pack, Accepted: true, Mods: []ofcmcontent.Mod{{ID: "angler", Version: "1.0.0"}}, Capabilities: []string{"content.items"}}, time.Hour))
+	check(db.BindOfcmItemNumericIDs(ctx, 7, pack, []store.OfcmItemBinding{{SystemID: "angler.rod", NumericID: 16437}}))
+	service := newRPCService(config.OFCM{}, p, fakeTokenStore{}, logging.Discard())
+	read := service.methods["ofcm.shop.shelf"].handler
+	for _, tc := range []struct {
+		id    int64
+		store string
+		price int64
+	}{{7, "tool_store_01", 0}, {7, "fishing_store_01", 1}, {8, "fishing_store_01", 0}, {7, "tool_store_01", 0}} {
+		resp, err := read(ctx, RPCContext{UserID: tc.id}, json.RawMessage(`{"storeId":"`+tc.store+`","itemIds":["angler.rod","missing"]}`))
+		check(err)
+		var out struct {
+			StoreID string
+			Prices  map[string]int64
+		}
+		check(json.Unmarshal(resp, &out))
+		if out.StoreID != tc.store || out.Prices["angler.rod"] != tc.price || len(out.Prices) != int(tc.price) {
+			t.Fatal(string(resp))
 		}
 	}
 }

@@ -488,6 +488,9 @@ func normalizeContent(values []ContentDefinition, completePackage bool) ([]Conte
 			if err != nil {
 				return nil, fmt.Errorf("map %s: %w", id, err)
 			}
+			if dest != nil && dest.Mode == "independent" {
+				properties["travelMode"] = dest.Mode
+			}
 			if completePackage {
 				travel[id] = dest != nil
 			} else if _, err := ParseMapPoints(id, data); err != nil {
@@ -689,6 +692,25 @@ func normalizeObjectJSON(value json.RawMessage, maxBytes int) (json.RawMessage, 
 		return nil, err
 	}
 	return normalized, nil
+}
+
+// LocalSystemPrefix scopes short names to the mod that declared them.
+func LocalSystemPrefix(owner string) string {
+	hash := sha256.Sum256([]byte(owner))
+	return fmt.Sprintf("ofcm_%x_", hash[:8])
+}
+
+// ResolveSystemID expands @local names consistently in definitions and native shops.
+func ResolveSystemID(owner, value string) (string, error) {
+	value = strings.TrimSpace(value)
+	if !strings.HasPrefix(value, "@") {
+		return value, nil
+	}
+	local := value[1:]
+	if len(local) < 1 || len(local) > 74 || strings.Trim(local, "abcdefghijklmnopqrstuvwxyz0123456789_") != "" {
+		return "", fmt.Errorf("invalid local content name %q", value)
+	}
+	return LocalSystemPrefix(owner) + local, nil
 }
 
 func validContentToken(value string) bool {

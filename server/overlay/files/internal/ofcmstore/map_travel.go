@@ -22,15 +22,15 @@ func validateMapTravel(d ofcmcontent.ContentDefinition) (*ofcmcontent.MapTravel,
 	if err != nil {
 		return nil, err
 	}
-	if _, ok := originals[dest.TemplateLevelKey]; !ok {
+	if _, ok := originals[dest.TemplateLevelKey]; !ok && dest.Mode != "independent" {
 		return nil, fmt.Errorf("map %s: unknown travel template %q", d.ID, dest.TemplateLevelKey)
 	}
 	for k := range originals {
-		if strings.EqualFold(k, dest.LevelKey) || strings.EqualFold(k, dest.SceneName) {
+		if strings.EqualFold(k, dest.LevelKey) || strings.EqualFold(k, dest.SceneName) || strings.EqualFold(k, dest.Location) {
 			return nil, fmt.Errorf("map %s: reserved original map key %q", d.ID, k)
 		}
 	}
-	for _, key := range []string{dest.LevelKey, dest.SceneName} {
+	for _, key := range []string{dest.LevelKey, dest.SceneName, dest.Location} {
 		if strings.EqualFold(key, "loc1_01") || strings.EqualFold(key, "lvl2_01") {
 			return nil, fmt.Errorf("map %s: reserved original scene %q", d.ID, key)
 		}

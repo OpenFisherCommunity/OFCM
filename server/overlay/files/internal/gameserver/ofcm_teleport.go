@@ -68,18 +68,16 @@ func (s *Server) TeleportOfcmMap(ctx context.Context, userID int64, levelKey str
 		return result, fmt.Errorf("content_mod_mismatch")
 	}
 	key, scene := dest.LevelKey, dest.SceneName
-	oldLevel := s.currentLevel(userID)
 	nowUnix := time.Now().Unix()
 	// Build before settling so a bad template never commits a player move.
 	if _, err := s.buildTravelBodyAt(sess, key, nowUnix); err != nil {
 		return result, fmt.Errorf("level_invalid: %w", err)
 	}
 	cctx := sess.pushCtx()
-	charged, err := settleTravelTx(cctx, s, userID, key, scene, spot, false)
+	charged, err := sess.commitDestination(cctx, key, scene, spot, false)
 	if err != nil {
 		return result, err
 	}
-	s.moveLocationMember(userID, oldLevel, key)
 	sess.rememberWeather(key, nowUnix)
 	if s.startTripTimers(cctx, userID, key) {
 		sess.Push2_1()

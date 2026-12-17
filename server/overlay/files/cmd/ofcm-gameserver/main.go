@@ -29,6 +29,7 @@ import (
 )
 
 func attachRuntime(srv *gameserver.Server, sidecars []ofcmhost.Sidecar, log *slog.Logger) {
+	srv.EnableOfcmEquipmentRules()
 	// Built-in RPCs such as shop.buy also serve declarative packs with no sidecar.
 	runtime := ofcmhost.NewRuntime(srv, sidecars, log)
 	srv.SetRPCExecutor(runtime)

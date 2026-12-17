@@ -71,7 +71,13 @@ func (h *Handler) HandleHTTP(w http.ResponseWriter, r *http.Request) bool {
 		writeOfcmJSON(w, http.StatusNotFound, map[string]any{"error": "ofcm_disabled"})
 		return true
 	}
-	policy, err := ofcmPolicy(h.cfg)
+	// The RPC handler must use this request's server package set, never
+	// definitions left behind by an uninstalled pack or a client handshake.
+	var objects map[string]ofcmmod.Package
+	if r.URL.Path == ofcmcontent.RPCPath {
+		objects = make(map[string]ofcmmod.Package)
+	}
+	policy, err := scanOfcmPolicy(h.cfg, objects)
 	if err != nil {
 		h.log.Error("OFCM 策略配置无效", "err", err)
 		writeOfcmJSON(w, http.StatusInternalServerError, map[string]any{"error": "invalid_server_policy"})
@@ -92,7 +98,7 @@ func (h *Handler) HandleHTTP(w http.ResponseWriter, r *http.Request) bool {
 	case ofcmcontent.ItemBindingsPath:
 		h.handleItemBindings(w, r)
 	case ofcmcontent.RPCPath:
-		h.rpc.dispatch(w, r)
+		h.rpc.dispatch(w, r, objects)
 	case ofcmcontent.EventsPath:
 		h.rpc.handleEvents(w, r)
 	default:
@@ -203,6 +209,10 @@ func (h *Handler) handlePolicy(w http.ResponseWriter, r *http.Request, policy of
 }
 
 func ofcmPolicy(cfg config.OFCM) (ofcmcontent.Policy, error) {
+	return scanOfcmPolicy(cfg, nil)
+}
+
+func scanOfcmPolicy(cfg config.OFCM, objects map[string]ofcmmod.Package) (ofcmcontent.Policy, error) {
 	var requirements []ofcmcontent.ModRequirement
 	if cfg.ModsDirectory != "" {
 		scan, err := ofcmmod.Scan(cfg.ModsDirectory, ofcmmod.ScanOptions{})
@@ -212,6 +222,14 @@ func ofcmPolicy(cfg config.OFCM) (ofcmcontent.Policy, error) {
 		for _, pkg := range scan.Packages {
 			if pkg.Manifest.Server == nil || !pkg.Manifest.Server.Enabled {
 				continue
+			}
+			if objects != nil {
+				for _, cap := range pkg.Manifest.Server.Capabilities {
+					if cap == objectCapability {
+						objects[pkg.Manifest.ID] = pkg
+						break
+					}
+				}
 			}
 			client := pkg.Manifest.Client
 			hasClientContent := len(pkg.Manifest.ContentFiles) > 0 || (client != nil && client.Enabled && len(client.ContentFiles) > 0)

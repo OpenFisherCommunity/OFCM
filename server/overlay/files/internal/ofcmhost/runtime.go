@@ -114,6 +114,21 @@ func (r *Runtime) ExecuteServerRPC(ctx context.Context, request tunnel.RPCReques
 		snapshot := buildFishingSnapshot(states, time.Now())
 		return json.Marshal(snapshot)
 	}
+	if r != nil && r.server != nil && strings.EqualFold(strings.TrimSpace(request.Method), "ofcm.shop.open") {
+		var value struct {
+			ShopID string `json:"shopId"`
+		}
+		if err := json.Unmarshal(request.Payload, &value); err != nil {
+			return nil, fmt.Errorf("invalid_shop")
+		}
+		if err := r.server.CheckOfcmShopOpen(ctx, request.UserID, value.ShopID); err != nil {
+			return nil, err
+		}
+		return json.RawMessage(`{"allowed":true}`), nil
+	}
+	if r != nil && r.server != nil && strings.EqualFold(strings.TrimSpace(request.Method), "ofcm.shop.shelf") {
+		return r.server.ReadOfcmShopShelf(ctx, request.UserID, request.Payload)
+	}
 	if r != nil && r.server != nil && strings.EqualFold(strings.TrimSpace(request.Method), "ofcm.shop.buy") {
 		var value struct {
 			ShopID   string `json:"shopId"`
@@ -190,8 +205,10 @@ func (r *Runtime) ExecuteServerRPC(ctx context.Context, request tunnel.RPCReques
 	if r != nil && r.server != nil && strings.EqualFold(strings.TrimSpace(request.Method), "ofcm.map.teleport") {
 		// gateway 只在 payload 携带 spot 时转发；这里执行服务端权威传送（免旅费）。
 		var value struct {
-			MapID string `json:"mapId"`
-			Spot  int64  `json:"spot"`
+			MapID   string `json:"mapId"`
+			Spot    int64  `json:"spot"`
+			Visit   string `json:"visit"`
+			Vehicle string `json:"vehicle"`
 		}
 		if err := json.Unmarshal(request.Payload, &value); err != nil ||
 			strings.TrimSpace(value.MapID) == "" || value.Spot < 0 {
@@ -206,6 +223,22 @@ func (r *Runtime) ExecuteServerRPC(ctx context.Context, request tunnel.RPCReques
 		}
 		if request.ModID != "" && !strings.EqualFold(strings.TrimSpace(request.ModID), content.ModID) {
 			return nil, fmt.Errorf("content_mod_mismatch")
+		}
+		var properties struct {
+			MapKey     string `json:"mapKey"`
+			SceneName  string `json:"sceneName"`
+			TravelMode string `json:"travelMode"`
+		}
+		_ = json.Unmarshal([]byte(content.PropertiesJSON), &properties)
+		if properties.TravelMode == "additive" || properties.TravelMode == "independent" || value.Visit != "" {
+			if request.ModID == "" || value.Spot != 0 {
+				return nil, fmt.Errorf("invalid_visit_owner_or_spot")
+			}
+			result, err := r.server.VisitOfcmMap(ctx, request.UserID, content, value.Visit, value.Vehicle)
+			if err != nil {
+				return nil, err
+			}
+			return json.Marshal(result)
 		}
 		levelKey := content.MapLocationKey()
 		result, err := r.server.TeleportOfcmMap(ctx, request.UserID, levelKey, value.Spot, content.ModID, content.ContentID)

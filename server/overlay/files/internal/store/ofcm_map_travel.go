@@ -10,6 +10,7 @@ import (
 type OfcmMapTravel struct {
 	ModID, MapID, LevelKey, SceneName, TemplateKey string
 	DefaultSpot                                    int64
+	Location, ContentHash                          string
 }
 
 type travelQuery interface {
@@ -34,8 +35,16 @@ func OfcmMapDestination(ctx context.Context, db travelQuery, uid int64, key stri
         ), requested AS (
             SELECT * FROM active WHERE level_key=? OR scene_name=?
         )
-        SELECT a.mod_id,a.map_id,a.level_key,a.scene_name,a.template_key,a.default_spot
-        FROM active a WHERE EXISTS (
+        SELECT a.mod_id,a.map_id,a.level_key,a.scene_name,a.template_key,a.default_spot,
+            CASE WHEN a.template_key='' THEN COALESCE(json_extract(d.properties_json,'$.serverLocationKey'),'') ELSE a.level_key END,
+            COALESCE(d.content_hash,'')
+        FROM active a
+        JOIN ofcm_mod_install mi ON mi.mod_id=a.mod_id
+        LEFT JOIN ofcm_content_definition d ON d.mod_id=a.mod_id AND d.content_id=a.map_id AND lower(d.kind)='map'
+            AND d.content_hash=COALESCE(NULLIF(mi.contract_hash,''),mi.server_hash)
+            AND json_extract(d.data_json,'$.travel.mode')='independent'
+            AND json_extract(d.properties_json,'$.mapKey')=a.level_key
+        WHERE EXISTS (
             SELECT 1 FROM requested r WHERE a.level_key IN (r.level_key,r.scene_name)
                OR a.scene_name IN (r.level_key,r.scene_name))
         ORDER BY a.mod_id,a.map_id LIMIT 2`, uid, float64(time.Now().Unix()), key, key)
@@ -48,7 +57,7 @@ func OfcmMapDestination(ctx context.Context, db travelQuery, uid int64, key stri
 	defer rows.Close()
 	for rows.Next() {
 		var next OfcmMapTravel
-		if err := rows.Scan(&next.ModID, &next.MapID, &next.LevelKey, &next.SceneName, &next.TemplateKey, &next.DefaultSpot); err != nil {
+		if err := rows.Scan(&next.ModID, &next.MapID, &next.LevelKey, &next.SceneName, &next.TemplateKey, &next.DefaultSpot, &next.Location, &next.ContentHash); err != nil {
 			return dest, false, err
 		}
 		if dest.MapID != "" {
@@ -62,7 +71,10 @@ func OfcmMapDestination(ctx context.Context, db travelQuery, uid int64, key stri
 	if dest.MapID != "" {
 		// Resolve the roster before persisting a move. Exhausting rows releases
 		// the reader first, including when the caller owns a transaction.
-		if _, err := mapRoster(ctx, db, uid, dest.LevelKey); err != nil {
+		if dest.TemplateKey == "" && (dest.Location == "" || dest.ContentHash == "" || dest.LevelKey != dest.SceneName) {
+			return OfcmMapTravel{}, false, fmt.Errorf("invalid independent map registration: %s", dest.MapID)
+		}
+		if _, err := mapRoster(ctx, db, uid, dest.Location); err != nil {
 			return OfcmMapTravel{}, false, err
 		}
 	}

@@ -2,7 +2,6 @@ package ofcmmod
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -317,16 +316,7 @@ func resolveShopItems(raw json.RawMessage, local map[string]string) (json.RawMes
 }
 
 func resolveSystemID(owner, value string) (string, error) {
-	value = strings.TrimSpace(value)
-	if !strings.HasPrefix(value, "@") {
-		return value, nil
-	}
-	local := value[1:]
-	if len(local) < 1 || len(local) > 74 || strings.Trim(local, "abcdefghijklmnopqrstuvwxyz0123456789_") != "" {
-		return "", fmt.Errorf("invalid local content name %q", value)
-	}
-	hash := sha256.Sum256([]byte(owner))
-	return fmt.Sprintf("ofcm_%x_%s", hash[:8], local), nil
+	return ofcmcontent.ResolveSystemID(owner, value)
 }
 
 func parseItem(owner string, entry rawContentEntry) (ofcmcontent.ItemDefinition, error) {
