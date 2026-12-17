@@ -27,7 +27,7 @@ https://127.0.0.1:<gateway-https-port>/ofcm/admin
 
 ZIP 必须：
 
-- 大小不超过 256 MiB，解压后不超过 512 MiB；
+- 大小不超过 1 GiB，解压后不超过 2 GiB；
 - 最多 8192 个条目；
 - 只包含一个 Mod 包；
 - 包根目录有合法 `mod.json`；
@@ -40,7 +40,7 @@ ZIP 必须：
 大型 Unity Bundle 不应塞进一个超大 ZIP。可以把拆分后的 Bundle 直接放到
 Mod 包目录，gateway 会按 SHA-256 索引最大 64 GiB 的内容文件，并通过
 `GET /ofcm/v1/content/<sha256>` 支持 HTTP Range 分段下载；客户端缓存也使用
-`.part` 文件断点续传并在完成后复核 SHA-256。ZIP 安装上限仍是 256 MiB。
+`.part` 文件断点续传并在完成后复核 SHA-256。超过 1 GiB 的 ZIP 请用目录部署。
 
 ## 隔离卸载
 

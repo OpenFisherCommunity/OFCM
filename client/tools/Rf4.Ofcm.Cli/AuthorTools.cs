@@ -84,7 +84,7 @@ internal static class AuthorTools
             File.Delete(temporary);
         }
         if (zipBytes > ModArchive.MaxZipBytes)
-            package.Warnings.Add("ZIP exceeds the server Web Manager limit of 256 MiB. Use directory deployment.");
+            package.Warnings.Add("ZIP exceeds the server Web Manager limit of 1 GiB. Use directory deployment.");
         if (json)
         {
             WriteReport(package, zipBytes, sha256, output);
@@ -257,7 +257,7 @@ internal static class AuthorTools
 
         var warnings = new List<string>();
         if (files.Count > ModArchive.MaxEntries || bytes > ModArchive.MaxUnpackedBytes)
-            warnings.Add("Exceeds the server Web Manager limit (8192 files, 512 MiB unpacked). Use directory deployment.");
+            warnings.Add("Exceeds the server Web Manager limit (8192 files, 2 GiB unpacked). Use directory deployment.");
         if (mod.Native?.Files.Any(file => file.Mode == "qdp") == true)
             warnings.Add("QDP output must be verified against the matching game baseline before launch.");
         return new(mod, files, bytes, count, digests, warnings);

@@ -6,7 +6,9 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"io"
 	"io/fs"
 	"mime/multipart"
@@ -28,6 +30,75 @@ import (
 type adminInstallTestResponse struct {
 	StatusCode int
 	Body       []byte
+}
+
+func TestReceivePackageStreamsWithinLimit(t *testing.T) {
+	payload := bytes.Repeat([]byte("01234567"), 8193)
+	for _, tc := range []struct {
+		name   string
+		limit  int
+		fields []string
+		fail   bool
+	}{
+		{"exact limit with flag last", len(payload), []string{"package", "overwrite"}, false},
+		{"flag first", len(payload), []string{"overwrite", "package"}, false},
+		{"single byte over", len(payload) - 1, []string{"package"}, true},
+		{"duplicate upload", len(payload), []string{"package", "package"}, true},
+		{"duplicate flag", len(payload), []string{"overwrite", "package", "overwrite"}, true},
+		{"oversized field", len(payload), []string{"package", "long"}, true},
+		{"truncated multipart", len(payload), []string{"package"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var body bytes.Buffer
+			w := multipart.NewWriter(&body)
+			for _, name := range tc.fields {
+				switch name {
+				case "package":
+					f, err := w.CreateFormFile("package", "archive.zip")
+					if err != nil {
+						t.Fatal(err)
+					}
+					if _, err := f.Write(payload); err != nil {
+						t.Fatal(err)
+					}
+				case "long":
+					if err := w.WriteField("overwrite", strings.Repeat("1", 33)); err != nil {
+						t.Fatal(err)
+					}
+				default:
+					if err := w.WriteField(name, "true"); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if tc.name != "truncated multipart" {
+				if err := w.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			req := httptest.NewRequest("POST", "/", &body)
+			req.Header.Set("Content-Type", w.FormDataContentType())
+			dest := filepath.Join(t.TempDir(), "upload")
+			hash, overwrite, err := receivePackage(req, dest, int64(tc.limit))
+			if tc.fail {
+				if err == nil {
+					t.Fatal("accepted invalid form")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(dest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !overwrite || !bytes.Equal(payload, data) || hash != fmt.Sprintf("%x", sha256.Sum256(payload)) ||
+				(req.MultipartForm != nil && len(req.MultipartForm.File) != 0) {
+				t.Fatalf("bad upload: overwrite=%v hash=%q saved=%d", overwrite, hash, len(data))
+			}
+		})
+	}
 }
 
 func TestAdminModInstallUploadsValidatedPackage(t *testing.T) {
