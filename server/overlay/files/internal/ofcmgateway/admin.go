@@ -98,6 +98,8 @@ func (h *Handler) handleAdminHTTP(w http.ResponseWriter, r *http.Request) bool {
 	}
 
 	switch {
+	case path == "/ofcm/v1/admin/placements":
+		h.handlePlacements(w, r)
 	case path == "/ofcm/v1/admin/status" && r.Method == http.MethodGet:
 		h.writeAdminStatus(w, r)
 	case path == "/ofcm/v1/admin/health" && r.Method == http.MethodGet:

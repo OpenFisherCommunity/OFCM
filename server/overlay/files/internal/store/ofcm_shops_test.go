@@ -71,7 +71,7 @@ func TestCommunityTackleIsAdditiveAndBound(t *testing.T) {
 	check(db.SaveOfcmContentDefinitions(ctx, "catalog", []OfcmContentDefinition{{
 		ContentID: "angler.bobber", ModID: "angler", Kind: "item", DisplayName: "Bobber", PropertiesJSON: `{"systemId":"angler.float"}`, DataJSON: "{}",
 	}, {
-		ContentID: "angler.shop", ModID: "angler", Kind: "shop", DisplayName: "Community", PropertiesJSON: `{"nativeAppend":"fishing"}`,
+		ContentID: "angler.shop", ModID: "angler", Kind: "shop", DisplayName: "Community", PropertiesJSON: `{"nativeAppend":"selected","nativeStoreIds":"fishing_store_01"}`,
 		DataJSON: `{"items":["ignore",{"id":"angler.float","itemId":"angler.float","currency":"gold","gold":5},{"id":"angler.float","itemId":"angler.float","currency":"silver","silver":3},{"id":"angler.float","itemId":"angler.float","currency":"silver","silver":9}]}`,
 	}, {
 		ContentID: "angler.closed", ModID: "angler", Kind: "shop", DisplayName: "Closed",
@@ -132,8 +132,8 @@ func TestCommunityTackleIsAdditiveAndBound(t *testing.T) {
 		props  string
 		listed bool
 	}{
-		{`{"protocol":"community.ofcm.content-foundation.v1"}`, true},
-		{`{"protocol":"community.ofcm.content-foundation.v1","nativeAppend":"off"}`, false},
+		{`{"protocol":"legacy"}`, false},
+		{`{"nativeAppend":"off"}`, false},
 		{`{}`, false},
 	} {
 		_, err = db.SQL.Exec("UPDATE ofcm_content_definition SET properties_json=? WHERE content_id='angler.shop'", c.props)
@@ -148,7 +148,7 @@ func TestCommunityTackleIsAdditiveAndBound(t *testing.T) {
 			t.Fatal("legacy shelf missing")
 		}
 	}
-	_, err = db.SQL.Exec(`UPDATE ofcm_content_definition SET properties_json='{"nativeAppend":"fishing","nativeStoreIds":"fishing_store_02"}' WHERE content_id='angler.shop'`)
+	_, err = db.SQL.Exec(`UPDATE ofcm_content_definition SET properties_json='{"nativeAppend":"selected","nativeStoreIds":"fishing_store_02"}' WHERE content_id='angler.shop'`)
 	check(err)
 	hidden(user, shop)
 	if p, e := db.ShopItemGet(user, "fishing_store_02", id); e != nil || p == nil || p.Silver != 3 {
@@ -186,9 +186,9 @@ func TestCommunityLocationRouting(t *testing.T) {
 		count   int
 		witness string
 	}{
-		{`{"nativeAppend":"fishing"}`, 18, "fishing_store_01"},
-		{`{"nativeAppend":"fishing","nativeMapKeys":"level_005_volhov"}`, 2, "fishingstore_volhov_isle"},
-		{`{"nativeAppend":"fishing","nativeMapKeys":"level_005_volhov","nativeStoreIds":"fishingstore_volhov_isle, fishing_store_01"}`, 1, "fishingstore_volhov_isle"},
+		{`{"nativeAppend":"fishing"}`, 0, ""},
+		{`{"nativeAppend":"fishing","nativeMapKeys":"level_005_volhov"}`, 0, ""},
+		{`{"nativeAppend":"selected","nativeMapKeys":"level_005_volhov","nativeStoreIds":"fishingstore_volhov_isle, fishing_store_01"}`, 1, "fishingstore_volhov_isle"},
 		{`{"nativeAppend":"selected","nativeStoreIds":"belugastore_006, atm_01"}`, 1, "belugastore_006"},
 		{`{"nativeAppend":"selected","nativeStoreIds":"food_store_01,tool_store_01,atm_01"}`, 2, "tool_store_01"},
 		{`{"nativeAppend":"selected"}`, 0, ""},

@@ -67,6 +67,8 @@ func (w *islandWater) depth(x, z float64) float64 {
 }
 
 type islandWater struct {
+	base      *islandWater
+	links     []store.Placement
 	Transport *waterTransport
 	Services  *waterServices
 	Climate   *waterClimate

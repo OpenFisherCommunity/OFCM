@@ -111,6 +111,14 @@ func (s *Session) checkOfcmVisit(ctx context.Context) error {
 		return errors.New("visit_unavailable")
 	}
 	if v.Water != nil {
+		water, err := v.Water.withPlacements(ctx, s.Srv.DB, s.Userid, match)
+		if err != nil {
+			return err
+		}
+		if water != v.Water {
+			v.Water = water
+			s.SetState(visitSlot, v)
+		}
 		for key, p := range v.Water.profiles {
 			if p.ModID == v.Mod {
 				continue

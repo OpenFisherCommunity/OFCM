@@ -10,6 +10,24 @@
 header{padding:24px 28px 18px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:18px}header h1{font-size:22px;margin:0}header p{margin:3px 0 0;color:var(--muted)}.grow{flex:1}.badge{padding:5px 9px;border:1px solid var(--line);border-radius:999px;color:var(--muted);font-size:12px}.badge.ok{color:var(--ok);border-color:#245744}.badge.warn{color:var(--warn);border-color:#654d23}
 main{padding:22px 28px 50px;max-width:1500px;margin:auto}.grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:14px}.card{background:linear-gradient(160deg,var(--panel),#0d1826);border:1px solid var(--line);border-radius:14px;padding:16px}.metric b{display:block;font-size:26px}.metric span{color:var(--muted)}section{margin-top:22px}.section-head{display:flex;align-items:center;gap:12px;margin-bottom:10px}.section-head h2{font-size:17px;margin:0}.search{margin-left:auto;background:#07131f;border:1px solid var(--line);color:var(--text);border-radius:9px;padding:9px 12px;min-width:260px;outline:none}.search:focus{border-color:var(--accent)}.install{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.install input[type=file]{max-width:230px;color:var(--muted)}.install label{font-size:12px;color:var(--muted)}.trust-editor{width:100%;min-height:260px;background:#07131f;border:1px solid var(--line);color:var(--text);border-radius:10px;padding:12px;font:12px/1.5 Consolas,monospace;resize:vertical}.trust-actions{display:flex;align-items:center;gap:10px;margin-top:10px}
 .banner{display:none;margin:16px 0;padding:12px 14px;border:1px solid #6b5120;background:#362913;color:#ffe2a6;border-radius:10px}.banner.on{display:block}.mods{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.mod h3{margin:0;font-size:16px}.mod-id{font:11px Consolas,monospace;color:var(--muted);word-break:break-all}.tags{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0}.tag{font-size:11px;padding:3px 7px;border-radius:6px;background:#172a3e;border:1px solid var(--line);color:#abc4dc}.tag.client{color:#7cc4ff}.tag.server{color:#67e8b6}.tag.shared{color:#d6a6ff}.tag.off{color:#ff8293}.tag.scope-player{color:#ffd479;border-color:#655126}.tag.scope-global{color:#ff9b78;border-color:#6e3d31;background:#31201c}.tag.runtime{color:#c9b6ff}.tag.native{color:#7ef0d2;border-color:#235c50}.mod.global{border-color:#684034;box-shadow:inset 0 0 0 1px #3f2822}.mod-foot{display:flex;align-items:center;gap:10px;margin-top:12px}.toggle{margin-left:auto;border:1px solid var(--line);background:#132338;color:var(--text);padding:7px 12px;border-radius:8px;cursor:pointer}.toggle:hover{border-color:var(--accent)}.toggle.on{background:#12382c;color:#70efb8}.toggle.danger{color:#ff9aac;border-color:#67303b}.toggle.danger:hover{border-color:#c34d64;background:#351821}.muted{color:var(--muted)}.mono{font-family:Consolas,monospace;font-size:11px}.table-wrap{overflow:auto;border:1px solid var(--line);border-radius:12px}table{width:100%;border-collapse:collapse}th,td{padding:10px 12px;border-bottom:1px solid #1d3146;text-align:left;white-space:nowrap}th{background:#0d1a28;color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.06em}tr:last-child td{border-bottom:0}.empty{padding:24px;color:var(--muted);text-align:center}.error{color:var(--bad)}@media(max-width:1250px){.grid{grid-template-columns:repeat(3,1fr)}}@media(max-width:1050px){.grid{grid-template-columns:repeat(2,1fr)}.mods{grid-template-columns:1fr}}@media(max-width:640px){header{padding:18px}main{padding:16px}.grid{grid-template-columns:1fr}.search{min-width:0;width:100%} .section-head{flex-wrap:wrap}}
+.pl-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+#placement label{display:grid;color:var(--muted);gap:5px;min-width:0}
+#placement select,#plAmount,#plRows input{min-width:0;width:100%;padding:10px;border:1px solid var(--line);border-radius:7px;background:var(--bg);color:var(--text);font:inherit}
+#placement button:disabled{opacity:.5;cursor:default}
+#plDetail,#plNotice{overflow-wrap:anywhere;margin:12px 0}
+#placement .section-head{flex-wrap:wrap}
+.pl-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+#plPreview{color:var(--accent);overflow-wrap:anywhere}
+#plRows small{display:block;color:var(--muted);overflow-wrap:anywhere}
+#plRows button{margin:2px;white-space:nowrap}
+#placement p{margin:10px 0 0}
+@media(max-width:850px){.pl-grid{grid-template-columns:1fr 1fr}}
+@media(max-width:550px){.pl-grid{grid-template-columns:1fr}#plFind,#plSearch{min-width:0;width:100%}}
+#plRows input{width:104px}
+#plRows td:last-child{min-width:156px}
+#plFind{margin-left:auto}
+#plRows td{white-space:normal;overflow-wrap:anywhere}
+#plRows td:first-child,#plRows td:nth-child(2){max-width:22em}
 </style>
 </head>
 <body>
@@ -42,6 +60,28 @@ main{padding:22px 28px 50px;max-width:1500px;margin:auto}.grid{display:grid;grid
     <div id="modsError" class="error"></div>
   </section>
 
+  <section id="placement">
+  <div class="section-head"><h2>投放管理中心</h2><span id="plSummary" class="muted"></span><input type="search" id="plFind" class="search" aria-label="筛选来源对象" placeholder="按名称、编号、标签查找对象"><button id="plRefresh" class="toggle">刷新目录</button></div>
+  <div class="card">
+    <form id="plForm">
+      <div class="pl-grid">
+        <label>来源包<select id="plOwner" required></select></label>
+        <label>对象分类<select id="plType" required></select></label>
+        <label>提供的对象<select id="plSource" required></select></label>
+        <label>目标水域<select id="plMap" required></select></label>
+        <label><span id="plLocation">投放位置</span><select id="plTarget" required></select></label>
+        <label><span id="plUnits">投放量</span><input id="plAmount" type="number" required></label>
+      </div>
+      <div id="plDetail" class="muted"></div>
+      <div class="pl-actions"><span id="plPreview" aria-live="polite"></span><button id="plApply" type="submit" class="toggle on" disabled>确认投放</button></div>
+    </form>
+    <p class="muted">规则只在当前世界生效。海水、淡水由你判断，标签只用于筛选。玩家绑定所需的包后，在下次抛竿或刷新货架时生效。更新包后，请核对失效的规则。</p>
+  </div>
+  <div id="plNotice" role="status" aria-live="polite"></div>
+  <div class="section-head"><h3>投放记录</h3><input id="plSearch" class="search" type="search" aria-label="筛选投放记录" placeholder="按包、对象、水域、标签筛选"></div>
+  <div class="table-wrap"><table><thead><tr><th>对象 / 来源包</th><th>水域 / 接收包</th><th>位置</th><th>规则</th><th>状态</th><th>管理</th></tr></thead><tbody id="plRows"></tbody></table></div>
+</section>
+
   <section>
     <div class="section-head"><h2>客户端内容绑定</h2></div>
     <div class="table-wrap"><table><thead><tr><th>User ID</th><th>Client</th><th>状态</th><th>内容哈希</th><th>Mods</th><th>Capabilities</th><th>过期时间</th></tr></thead><tbody id="bindings"></tbody></table></div>
@@ -73,11 +113,163 @@ let state=null;
 const el=id=>document.getElementById(id);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 async function api(path,opt){const r=await fetch(path,opt);if(!r.ok)throw new Error(await r.text()||('HTTP '+r.status));return r.json()}
+// Supply and outlet labels can come from third-party packs. Use DOM text only.
+const loadPlacements=(()=>{
+  const endpoint='/ofcm/v1/admin/placements', native='@ofcm/native';
+  const names={'species.fish':'鱼种','tackle.rod':'鱼竿','tackle.reel':'渔轮','utility.tool':'工具','consumable.food':'食品'};
+  const $=id=>el('pl'+id), pack=id=>id===native?'原版':id;
+  const value=id=>$(id).value, select=id=>$(id).selectedOptions[0]?.object;
+  const unique=(xs,key)=>[...new Map(xs.map(x=>[key(x),x])).values()];
+  let sources=[],targets=[],links=[],saving=false;
+  function choices(id,list,key,label,hint){
+    const input=$(id), old=input.value;
+    input.replaceChildren(new Option(hint,''));
+    for(const x of list){
+      const option=new Option(label(x),key(x)); option.object=x; input.add(option);
+    }
+    if([...input.options].some(o=>o.value===old))input.value=old;
+    if(!input.value&&list.length===1&&id!=='Map'&&id!=='Target')input.selectedIndex=1;
+    input.disabled=list.length===0;
+  }
+  function compatible(a,b){
+    return a&&a.kind===b.kind&&b.classes.includes(a.class);
+  }
+  const mapKey=b=>JSON.stringify([b.owner,b.mapId,b.hash]);
+  function redraw(){
+    const relevant=sources.filter(x=>x.owner===value('Owner'));
+    choices('Type',unique(relevant,x=>x.class),x=>x.class,x=>names[x.class]||x.class,'选择类型');
+    const needle=value('Find').trim().toLowerCase();
+    const offered=relevant.filter(x=>x.class===value('Type')&&[x.id,x.key,x.name,...x.tags].join(' ').toLowerCase().includes(needle));
+    choices('Source',offered,x=>JSON.stringify([x.id,x.hash]),x=>(x.name||x.id)+' · '+x.id,needle&&!offered.length?'无匹配对象':'选择具体对象');
+    const a=select('Source'), suitable=targets.filter(b=>compatible(a,b));
+    choices('Map',unique(suitable,mapKey),mapKey,b=>b.mapName+' · '+pack(b.owner),a&&!suitable.length?'暂无匹配水域':'选择一张地图');
+    const onMap=suitable.filter(b=>mapKey(b)===value('Map'));
+    choices('Target',onMap,b=>b.id,b=>b.name===b.id?b.id:b.name+' · '+b.id,'选择具体位置');
+
+    const fish=value('Type')==='species.fish', amount=$('Amount');
+    $('Location').textContent=fish?'钓区':'商店';
+    $('Units').textContent=fish?'相对权重（1–100）':'售价（银币）';
+    amount.min=amount.step=fish?'1':'0.01'; amount.max=fish?'100':'1000000';
+    const b=select('Target');
+    $('Detail').textContent=a?[a.id,...a.tags,'匹配 '+suitable.length+' 处',...(b?.tags||[]).map(t=>'位置标签 '+t)].join('  ·  '):
+      (sources.length?'选择来源包，查看该包开放投放的内容。':'暂无可投放对象。请安装并启用含公开鱼种或物品的包。');
+    const taken=a&&b&&links.some(p=>p.owner===b.owner&&p.mapId===b.mapId&&p.target===b.id&&p.kind===a.kind&&p.key===a.key);
+    const valid=a&&b&&!taken&&amount.validity.valid;
+    $('Apply').disabled=saving||!valid;
+    $('Preview').textContent=taken?'这个位置已有该对象，请在投放记录中管理。':
+      valid?(a.name||a.id)+' → '+b.mapName+' / '+b.name+' · '+(fish?'权重 '+amount.value:Number(amount.value).toFixed(2)+' 银币'):'';
+  }
+
+  function records(){
+    const rows=$('Rows'),term=value('Search').trim().toLowerCase();
+    rows.replaceChildren();
+    for(const p of links){
+      const a=sources.find(x=>x.owner===p.provider&&x.id===p.sourceId&&x.hash===p.sourceHash&&x.key===p.key);
+      const b=targets.find(x=>x.owner===p.owner&&x.mapId===p.mapId&&x.hash===p.mapHash&&x.id===p.target&&x.kind===p.kind);
+      const valid=b&&compatible(a,b);
+      const status=!a?'来源已变更或停用':!b?'目标已变更或停用':!valid?'分类不匹配':p.enabled?'已启用':'已暂停';
+      const row=document.createElement('tr');
+      function item(label,detail){
+        const cell=row.insertCell();cell.textContent=label;
+        if(detail){const small=document.createElement('small');small.textContent=detail;cell.append(small)}
+        return cell;
+      }
+      item(a?.name||p.sourceId,pack(p.provider)+' · '+p.sourceId);
+      item(b?.mapName||p.mapId,pack(p.owner)+' · '+p.mapId);
+      item(b?.name||p.target,b&&b.id!==b.name?b.id:'');
+      const priceCell=item(p.kind==='fish'?'权重 '+p.amount:(p.amount/100).toFixed(2)+' 银币');
+      item(status).style.color=!valid?'var(--warn)':p.enabled?'var(--ok)':'var(--muted)';
+      if(term&&![row.textContent,...(a?.tags||[]),...(b?.tags||[])].join(' ').toLowerCase().includes(term))continue;
+      const controls=row.insertCell();
+      function button(label,action,danger){
+        const btn=document.createElement('button'); btn.type='button';btn.className='toggle'+(danger?' danger':'');
+        btn.textContent=label;btn.onclick=action;btn.disabled=saving;
+        controls.append(btn);
+      }
+      if(valid&&p.enabled)button('调整',()=>{
+        const fish=p.kind==='fish',scale=fish?1:100,input=document.createElement('input');
+        input.type='number';input.required=true;input.min=input.step=String(1/scale);
+        input.max=fish?'100':'1000000';input.value=String(p.amount/scale);
+        const unit=fish?'权重':'银币';
+        input.setAttribute('aria-label','调整'+(a.name||a.id)+'的'+unit);
+        priceCell.replaceChildren(input,' '+unit);
+        controls.replaceChildren();
+        function save(){
+          if(input.reportValidity())write({id:p.id,enabled:true,amount:Math.round(input.valueAsNumber*scale)});
+        }
+        button('保存',save);button('取消',records);
+        input.onkeydown=e=>{if(e.key==='Enter')save();if(e.key==='Escape')records()};
+        input.select();
+      });
+      if(valid)button(p.enabled?'暂停':'恢复',()=>write({id:p.id,enabled:!p.enabled}));
+      button('移除',()=>{
+        if(confirm('移除 '+(a?.name||p.sourceId)+' 在 '+(b?.mapName||p.mapId)+' / '+(b?.name||p.target)+' 的投放？'))write({id:p.id},true);
+      },true);
+      rows.append(row);
+    }
+    if(!rows.children.length){
+      const cell=rows.insertRow().insertCell();cell.colSpan=6;cell.className='muted';
+      cell.textContent=links.length?'没有符合筛选条件的记录':'暂无投放。安装包只登记对象，请在上方指定用途和位置。';
+    }
+    $('Summary').textContent=unique(sources,x=>x.owner).length+' 个来源 · '+sources.length+' 个对象 · '+links.length+' 条规则';
+  }
+  const reasons={placement_target_unavailable:'目标已变更或不符合分类要求',placement_source_unavailable:'请重新核对来源包',placement_would_override_content:'此处已有该对象，保留地图原有设置',invalid_placement_amount:'请核对权重或售价',placement_limit:'该水域鱼种或柜台投放已达到 256 个上限',placement_missing:'该规则已移除',placement_duplicate:'此处已有相同规则'};
+  function notice(msg,failed=false){
+    $('Notice').textContent=msg;$('Notice').style.color=failed?'var(--warn)':'var(--ok)';
+  }
+
+  async function write(payload,remove=false){
+    if(saving)return;
+    saving=true;redraw();records();
+    try{
+      await api(endpoint,{method:remove?'DELETE':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+      notice(remove?'投放已移除':payload.amount&&payload.id?'投放已更新':payload.enabled?'投放已启用':'投放已暂停');
+      $('Amount').value='';
+    }catch(e){
+      let key;try{key=JSON.parse(e.message).error}catch{}
+      notice(reasons[key]||'保存失败，请刷新后核对投放记录。',true);
+    }finally{saving=false;await refresh()}
+  }
+  let serial=0;
+  async function refresh(){
+    const seq=++serial;
+    try{
+      const data=await api(endpoint);
+      if(serial!==seq)return;
+      ({sources,targets,links}=data);
+      choices('Owner',unique(sources,a=>a.owner),a=>a.owner,a=>pack(a.owner),'选择提供内容的包');
+      redraw();records();
+    }catch(e){$('Apply').disabled=true;notice('无法读取投放目录，请刷新重试。',true)}
+  }
+  $('Form').onsubmit=e=>{
+    e.preventDefault();
+    if($('Apply').disabled)return;
+    const a=select('Source'),b=select('Target');
+    const amount=Math.round(Number(value('Amount'))*(a.kind==='item'?100:1));
+    write({kind:a.kind,provider:a.owner,sourceId:a.id,sourceHash:a.hash,
+      owner:b.owner,mapId:b.mapId,mapHash:b.hash,target:b.id,amount,enabled:true});
+  };
+  for(const id of ['Owner','Type','Source','Map','Target'])$(id).onchange=()=>{
+    $('Amount').value='';notice('');
+    if(['Owner','Type','Source'].includes(id))$('Map').value='';
+    if(id!=='Target')$('Target').value='';
+    redraw();
+  };
+  $('Amount').oninput=redraw;
+  $('Find').oninput=()=>{
+    $('Amount').value='';$('Source').value='';$('Map').value='';$('Target').value='';
+    notice('');redraw();
+  };
+  $('Search').oninput=records;
+  $('Refresh').onclick=()=>{notice('');refresh()};
+  return refresh;
+})();
+
 async function load(){
   try{
     state=await api('/ofcm/v1/admin/status');
     el('health').textContent='已连接'; el('health').className='badge ok';
-    render(); el('modsError').textContent='';
+    render();loadPlacements(); el('modsError').textContent='';
   }catch(e){el('health').textContent='连接失败';el('health').className='badge warn';el('modsError').textContent=e.message}
 }
 function render(){

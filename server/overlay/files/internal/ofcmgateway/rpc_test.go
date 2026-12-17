@@ -878,7 +878,7 @@ func TestCommunityShelfRPCUsesCurrentStoreAndBinding(t *testing.T) {
 	check(db.SaveOfcmContentDefinitions(ctx, pack, []store.OfcmContentDefinition{{
 		ContentID: "angler.rod", ModID: "angler", Kind: "item", DisplayName: "Rod", PropertiesJSON: `{"systemId":"angler.rod"}`, DataJSON: "{}",
 	}, {
-		ContentID: "angler.shop", ModID: "angler", Kind: "shop", DisplayName: "Tackle", PropertiesJSON: `{"nativeAppend":"fishing"}`,
+		ContentID: "angler.shop", ModID: "angler", Kind: "shop", DisplayName: "Tackle", PropertiesJSON: `{"nativeAppend":"selected","nativeStoreIds":"fishing_store_01"}`,
 		DataJSON: `{"items":[{"id":"angler.rod","itemId":"angler.rod","currency":"silver","silver":1}]}`,
 	}}))
 	p := NewPersistence(db)

@@ -1001,14 +1001,14 @@ index 1733c31..81865a9 100644
  		st.PosSessionID, st.PosLevel = current.PosSessionID, current.PosLevel
  		st.BoatUntil, st.BoatBoardAt, st.BoatOffAt = current.BoatUntil, current.BoatBoardAt, current.BoatOffAt
 diff --git a/internal/gameserver/fishing_roll_cache.go b/internal/gameserver/fishing_roll_cache.go
-index 8091b0f..734693b 100644
+index 8091b0f..4434dba 100644
 --- a/internal/gameserver/fishing_roll_cache.go
 +++ b/internal/gameserver/fishing_roll_cache.go
 @@ -8,6 +8,7 @@ import (
  )
 
  type cachedGradeLines struct {
-+	ofcmSize ofcmSizeRange
++	ofcmSize          ofcmSizeRange
  	val, trophy, blue *int64
  	// minG 是该鱼种的自然最小体重（species_weight.min_g），用于给「未达标」
  	// 档定下界。nil 表示没有可用的 min_g。
@@ -1023,11 +1023,13 @@ index 8091b0f..734693b 100644
  		`SELECT COALESCE(min_g,0) FROM species_weight WHERE fish_key=?`, key).Scan(&v); err != nil {
  		v = 0
  	}
-@@ -124,12 +127,20 @@ func (s *Server) cachedSpeciesMinG(ctx context.Context, c fishRollContext, key s
+@@ -124,12 +127,22 @@ func (s *Server) cachedSpeciesMinG(ctx context.Context, c fishRollContext, key s
  }
 
  func (s *Server) cachedResolveStatLoc(ctx context.Context, c fishRollContext, loc string) string {
-+ if s.ofcmWaterFor(c.uid,loc)!=nil{return loc}
++	if s.ofcmWaterFor(c.uid, loc) != nil {
++		return loc
++	}
  	if s.DB == nil {
  		return ""
  	}
@@ -1045,7 +1047,7 @@ index 8091b0f..734693b 100644
  	}
  	cache.mu.Lock()
  	if value, ok := cache.statLocs[loc]; ok {
-@@ -138,6 +149,12 @@ func (s *Server) cachedResolveStatLoc(ctx context.Context, c fishRollContext, lo
+@@ -138,6 +151,12 @@ func (s *Server) cachedResolveStatLoc(ctx context.Context, c fishRollContext, lo
  	}
  	cache.mu.Unlock()
  	value := s.DB.ResolveStatLoc(ctx, loc)
@@ -1058,14 +1060,24 @@ index 8091b0f..734693b 100644
  	cache.mu.Lock()
  	cache.statLocs[loc] = value
  	cache.mu.Unlock()
-@@ -145,12 +162,13 @@ func (s *Server) cachedResolveStatLoc(ctx context.Context, c fishRollContext, lo
+@@ -145,12 +164,23 @@ func (s *Server) cachedResolveStatLoc(ctx context.Context, c fishRollContext, lo
  }
 
  func (s *Server) cachedLocRoster(ctx context.Context, c fishRollContext, statLoc string) ([]*store.FishRosterRow, error) {
-+ if water:=s.ofcmWaterFor(c.uid,statLoc);water!=nil{return water.rows(),nil}
++	if water := s.ofcmWaterFor(c.uid, statLoc); water != nil {
++		return water.rows(), nil
++	}
  	if s.DB == nil {
  		return nil, nil
  	}
++	base, err := s.baseLocRoster(ctx, c, statLoc)
++	if err != nil {
++		return nil, err
++	}
++	return s.nativePlacedRoster(ctx, c, statLoc, base)
++}
++
++func (s *Server) baseLocRoster(ctx context.Context, c fishRollContext, statLoc string) ([]*store.FishRosterRow, error) {
  	cache := rollCache(c)
  	if cache == nil {
 -		return s.DB.LocRoster(ctx, statLoc)
@@ -1073,7 +1085,7 @@ index 8091b0f..734693b 100644
  	}
  	cache.mu.Lock()
  	if rows, ok := cache.rosters[statLoc]; ok {
-@@ -158,7 +176,7 @@ func (s *Server) cachedLocRoster(ctx context.Context, c fishRollContext, statLoc
+@@ -158,7 +188,7 @@ func (s *Server) cachedLocRoster(ctx context.Context, c fishRollContext, statLoc
  		return rows, nil
  	}
  	cache.mu.Unlock()
@@ -1082,7 +1094,7 @@ index 8091b0f..734693b 100644
  	if err != nil {
  		return nil, err
  	}
-@@ -174,6 +192,10 @@ func (s *Server) cachedGradeLines(ctx context.Context, c fishRollContext, key st
+@@ -174,6 +204,10 @@ func (s *Server) cachedGradeLines(ctx context.Context, c fishRollContext, key st
  	}
  	cache := rollCache(c)
  	if cache == nil {
@@ -1093,7 +1105,7 @@ index 8091b0f..734693b 100644
  		val, trophy, blue := s.DB.GradeLines(ctx, key)
  		return cachedGradeLines{val: val, trophy: trophy, blue: blue}
  	}
-@@ -183,7 +205,13 @@ func (s *Server) cachedGradeLines(ctx context.Context, c fishRollContext, key st
+@@ -183,7 +217,13 @@ func (s *Server) cachedGradeLines(ctx context.Context, c fishRollContext, key st
  		return lines
  	}
  	cache.mu.Unlock()
@@ -1108,7 +1120,7 @@ index 8091b0f..734693b 100644
  	lines := cachedGradeLines{val: val, trophy: trophy, blue: blue}
  	cache.mu.Lock()
  	cache.gradeLines[key] = lines
-@@ -197,6 +225,9 @@ func (s *Server) cachedSpeciesLengthKP(ctx context.Context, c fishRollContext, k
+@@ -197,6 +237,9 @@ func (s *Server) cachedSpeciesLengthKP(ctx context.Context, c fishRollContext, k
  	}
  	cache := rollCache(c)
  	if cache == nil {
@@ -1118,7 +1130,7 @@ index 8091b0f..734693b 100644
  		k, p := s.DB.SpeciesLengthKP(ctx, key)
  		return calibratedLengthKP(key, k, p)
  	}
-@@ -206,7 +237,12 @@ func (s *Server) cachedSpeciesLengthKP(ctx context.Context, c fishRollContext, k
+@@ -206,7 +249,12 @@ func (s *Server) cachedSpeciesLengthKP(ctx context.Context, c fishRollContext, k
  		return values[0], values[1]
  	}
  	cache.mu.Unlock()
@@ -1132,7 +1144,7 @@ index 8091b0f..734693b 100644
  	k, p = calibratedLengthKP(key, k, p)
  	cache.mu.Lock()
  	cache.lengthKP[key] = [2]float64{k, p}
-@@ -274,7 +310,7 @@ func (s *Server) cachedBaitDefinition(ctx context.Context, c fishRollContext, id
+@@ -274,7 +322,7 @@ func (s *Server) cachedBaitDefinition(ctx context.Context, c fishRollContext, id
  	}
  	cache := rollCache(c)
  	if cache == nil {
@@ -1141,7 +1153,7 @@ index 8091b0f..734693b 100644
  	}
  	cache.mu.Lock()
  	if cached, ok := cache.baitDefs[id]; ok {
-@@ -282,7 +318,7 @@ func (s *Server) cachedBaitDefinition(ctx context.Context, c fishRollContext, id
+@@ -282,7 +330,7 @@ func (s *Server) cachedBaitDefinition(ctx context.Context, c fishRollContext, id
  		return cached.bait, cached.ok
  	}
  	cache.mu.Unlock()
@@ -1150,7 +1162,7 @@ index 8091b0f..734693b 100644
  	cache.mu.Lock()
  	cache.baitDefs[id] = cachedBaitDef{bait: bait, ok: ok}
  	cache.mu.Unlock()
-@@ -338,6 +374,9 @@ func (s *Server) cachedLocalBaitEvidence(ctx context.Context, c fishRollContext,
+@@ -338,6 +386,9 @@ func (s *Server) cachedLocalBaitEvidence(ctx context.Context, c fishRollContext,
  func (s *Server) cachedSettleStatics(ctx context.Context, c fishRollContext, key string) [6]int64 {
  	cache := rollCache(c)
  	if cache == nil {
@@ -1160,7 +1172,7 @@ index 8091b0f..734693b 100644
  		return s.settleStatics(ctx, key)
  	}
  	cache.mu.Lock()
-@@ -346,7 +385,12 @@ func (s *Server) cachedSettleStatics(ctx context.Context, c fishRollContext, key
+@@ -346,7 +397,12 @@ func (s *Server) cachedSettleStatics(ctx context.Context, c fishRollContext, key
  		return values
  	}
  	cache.mu.Unlock()
@@ -1174,7 +1186,7 @@ index 8091b0f..734693b 100644
  	cache.mu.Lock()
  	cache.settleStatics[key] = values
  	cache.mu.Unlock()
-@@ -356,7 +400,12 @@ func (s *Server) cachedSettleStatics(ctx context.Context, c fishRollContext, key
+@@ -356,7 +412,12 @@ func (s *Server) cachedSettleStatics(ctx context.Context, c fishRollContext, key
  func (s *Server) cachedFishEcology(ctx context.Context, c fishRollContext, key string) fishEcologyProfile {
  	cache := rollCache(c)
  	if cache == nil {
@@ -1188,7 +1200,7 @@ index 8091b0f..734693b 100644
  	}
  	cache.mu.Lock()
  	if cache.fishEcologyLoaded[key] {
-@@ -366,6 +415,10 @@ func (s *Server) cachedFishEcology(ctx context.Context, c fishRollContext, key s
+@@ -366,6 +427,10 @@ func (s *Server) cachedFishEcology(ctx context.Context, c fishRollContext, key s
  	}
  	cache.mu.Unlock()
  	profile := s.fishEcology(ctx, key)
@@ -2825,7 +2837,7 @@ index 1ae9cef..b5287e4 100644
  	}
  	return true
 diff --git a/internal/gameserver/shop.go b/internal/gameserver/shop.go
-index 3f869d1..a8a56f0 100644
+index 3f869d1..6b6409c 100644
 --- a/internal/gameserver/shop.go
 +++ b/internal/gameserver/shop.go
 @@ -31,20 +31,37 @@ func hStoreList(ctx *Ctx) ([]byte, bool) {
@@ -2867,7 +2879,35 @@ index 3f869d1..a8a56f0 100644
  		}))
  	}
  	body, err := proto.EncodeValue(out, ctx.Sess.Table())
-@@ -151,6 +168,12 @@ func hStoreBuy(goldCol bool) Handler {
+@@ -56,6 +73,11 @@ func hStoreList(ctx *Ctx) ([]byte, bool) {
+
+ // storePrice 只接受该店生效货架上的价格，避免用全局价目买到不在本店货架上的商品。
+ func (s *Server) storePrice(ctx context.Context, storeID, itemID string, clientOffer uint64, goldCol bool) (uint64, error) {
++	price, _, err := s.ofcmStoreQuote(ctx, storeID, itemID, clientOffer, goldCol)
++	return price, err
++}
++
++func (s *Server) ofcmStoreQuote(ctx context.Context, storeID, itemID string, clientOffer uint64, goldCol bool) (uint64, *store.Placement, error) {
+ 	_ = clientOffer // 客户端报价只用于诊断，绝不作为服务端成交价。
+ 	pick := func(p *store.ShopPrice) (uint64, error) {
+ 		if p == nil {
+@@ -74,9 +96,13 @@ func (s *Server) storePrice(ctx context.Context, storeID, itemID string, clientO
+ 	}
+ 	p, err := s.DB.ShopItemGet(ctx, storeID, itemID)
+ 	if err != nil {
+-		return 0, fmt.Errorf("商品不在该店生效货架: %s@%s: %w", storeID, itemID, err)
++		return 0, nil, fmt.Errorf("商品不在该店生效货架: %s@%s: %w", storeID, itemID, err)
+ 	}
+-	return pick(p)
++	price, err := pick(p)
++	if err != nil {
++		return 0, nil, err
++	}
++	return price, p.OfcmPlacement, nil
+ }
+
+ // prepareStoreGoods 在事务前展开套盒并构造物品对象。
+@@ -151,15 +177,24 @@ func hStoreBuy(goldCol bool) Handler {
  		if len(ints) > 0 {
  			offer = ints[0]
  		}
@@ -2880,10 +2920,26 @@ index 3f869d1..a8a56f0 100644
  		if body, handled := srv.tryBuyWalletAtm(ctx, storeID, itemID, goldCol); handled {
  			return body, true
  		}
-@@ -221,6 +244,9 @@ func hStoreBuy(goldCol bool) Handler {
+ 		cctx := ctx.Sess.pushCtx()
+-		price, err := srv.storePrice(cctx, storeID, itemID, offer, goldCol)
++		price, link, err := srv.ofcmStoreQuote(cctx, storeID, itemID, offer, goldCol)
+ 		if err != nil {
+ 			ctx.Log.Warn("商店拒绝购买", "store", storeID, "item", itemID, "gold", goldCol, "err", err)
+ 			return fail("购买未完成，请刷新商店后重试")
+ 		}
++		if link != nil && link.Owner == store.NativeOwner && srv.currentLevel(uid) != link.MapID {
++			return fail("请在投放水域的商店购买")
++		}
+ 		prepared, isBundle, err := srv.prepareStoreGoods(cctx, uid, itemID)
+ 		if err != nil {
+ 			ctx.Log.Warn("商店商品不可构造", "item", itemID, "err", err)
+@@ -221,6 +256,12 @@ func hStoreBuy(goldCol bool) Handler {
  		}
  		defer func() { _ = tx.Rollback() }()
 
++		if link != nil && !store.VerifyPlacedOffer(cctx, tx, uid, *link) {
++			return fail("商品已下架或价格已更新，请刷新商店")
++		}
 +		if err := services.checkPurchase(cctx, tx, uid, storeID, itemID, 1); err != nil {
 +			return fail("已持有该水域图，或当前无法购买")
 +		}
@@ -3342,7 +3398,7 @@ index 07dfb7c..9926edc 100644
 
  // itemCols 物品查询的公共列清单（Scan 顺序）。
 diff --git a/internal/store/repos2.go b/internal/store/repos2.go
-index 304726f..0de74df 100644
+index 304726f..33c0703 100644
 --- a/internal/store/repos2.go
 +++ b/internal/store/repos2.go
 @@ -409,13 +409,23 @@ func (d *DB) PlaceAccessInsert(ctx context.Context, uid int64, place, kind strin
@@ -3498,7 +3554,15 @@ index 304726f..0de74df 100644
  }
 
  // GetItemByGUID 取单个物品行。
-@@ -680,6 +767,11 @@ type ShopPrice struct {
+@@ -670,6 +757,7 @@ func (d *DB) UpsertRodSetting(ctx context.Context, rodGUID, key, value string) e
+
+ // ShopPrice 货架价（分）。
+ type ShopPrice struct {
++	OfcmPlacement *Placement `json:"-"`
+ 	ItemID string
+ 	Silver int64
+ 	Gold   int64
+@@ -680,6 +768,11 @@ type ShopPrice struct {
  // 再使用同类代表货架，最后按 store_id 应用后台覆盖。未知店或缺少货架定义时
  // 返回空货架，不使用全局价目伪造商品集合。
  func (d *DB) ShopItems(ctx context.Context, storeID string) ([]*ShopPrice, error) {
@@ -3510,7 +3574,7 @@ index 304726f..0de74df 100644
  	shelf, err := d.effectiveShopShelf(ctx, storeID)
  	if err != nil {
  		return nil, err
-@@ -689,11 +781,22 @@ func (d *DB) ShopItems(ctx context.Context, storeID string) ([]*ShopPrice, error
+@@ -689,11 +782,22 @@ func (d *DB) ShopItems(ctx context.Context, storeID string) ([]*ShopPrice, error
 
  // ShopItemGet 单 SKU 的最终价格/库存；商品不在该店生效货架时返回 sql.ErrNoRows。
  func (d *DB) ShopItemGet(ctx context.Context, storeID, itemID string) (*ShopPrice, error) {
@@ -3535,7 +3599,7 @@ index 304726f..0de74df 100644
  		if p.ItemID == itemID {
  			v := *p
 diff --git a/internal/store/repos_integrity.go b/internal/store/repos_integrity.go
-index 2462206..e5beee2 100644
+index 2462206..903dca5 100644
 --- a/internal/store/repos_integrity.go
 +++ b/internal/store/repos_integrity.go
 @@ -4,6 +4,7 @@ import (
@@ -3557,7 +3621,7 @@ index 2462206..e5beee2 100644
 +	"ofcm_mod_install", "ofcm_mod_state", "ofcm_player_mod_state",
 +	"ofcm_item_definition", "ofcm_player_item_numeric", "ofcm_item_origin",
 +	"ofcm_content_definition", "ofcm_map_poi", "ofcm_shop", "ofcm_hook_status",
-+	"ofcm_fish_definition", "ofcm_map_fish_roster", "ofcm_map_travel", "ofcm_shop_receipt",
++	"ofcm_fish_definition", "ofcm_map_fish_roster", "ofcm_map_travel", "ofcm_shop_receipt", "ofcm_placement",
  	"kv", "admin_queue", "achievement_def", "static_dataset_meta", "schema_migrations",
  	"request_receipts", "market_offer", "shop_item_override",
  	"fish_weight_override", "fish_weight_base", "fish_bite_setting", "fish_grade_lines", "skill_link",

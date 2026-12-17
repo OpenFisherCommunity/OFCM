@@ -124,6 +124,13 @@ func (s *Server) PurchaseOfcmShopItemOnce(ctx context.Context, userID int64, req
 			candidate.ID, candidate.ItemID, candidate.SystemID = resolved, resolved, ""
 		}
 	}
+	placed, err := store.PlacedOffers(ctx, s.DB.SQL, userID, shop)
+	if err != nil {
+		return result, err
+	}
+	for _, p := range placed {
+		document.Items = append(document.Items, OfcmShopPurchaseItem{ID: p.Key, ItemID: p.Key, Currency: "silver", Silver: p.Amount})
+	}
 	item, err := resolveOfcmShopRow(document.Items, requestedItemID)
 	if err != nil {
 		return result, err
@@ -207,6 +214,11 @@ func (s *Server) PurchaseOfcmShopItemOnce(ctx context.Context, userID int64, req
 			// First submission. Record the result in this same transaction.
 		default:
 			return result, err
+		}
+	}
+	for _, link := range placed {
+		if link.Key == itemID && !store.VerifyPlacedOffer(ctx, tx, userID, link) {
+			return result, fmt.Errorf("water_offer_withdrawn")
 		}
 	}
 	if err := visit.services().checkPurchase(ctx, tx, userID, shopID, itemID, quantity); err != nil {

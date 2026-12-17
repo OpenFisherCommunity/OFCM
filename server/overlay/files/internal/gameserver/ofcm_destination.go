@@ -77,6 +77,10 @@ func (s *Server) primaryWater(ctx context.Context, uid int64, key string) (ofcmV
 	if err = w.bindSpecies(ctx, s.DB, uid, m); err != nil {
 		return ofcmVisit{}, err
 	}
+	w, err = w.withPlacements(ctx, s.DB, uid, m)
+	if err != nil {
+		return ofcmVisit{}, err
+	}
 	return ofcmVisit{Mod: m.ModID, ID: m.ContentID, Key: r.Location, Level: r.Key, Hash: m.ContentHash, Water: w}, nil
 }
 

@@ -33,7 +33,26 @@ func (d *DB) ofcmNativeShopItems(ctx context.Context, storeID string) ([]*ShopPr
 	}
 	shop, found, err := d.ResolveOfcmShop(ctx, owner, storeID)
 	if err == nil && !found {
-		return d.appendCommunityGoods(ctx, owner, storeID)
+		items, exists, err := d.appendCommunityGoods(ctx, owner, storeID)
+		if err != nil {
+			return nil, false, err
+		}
+		stock, ok := StockCounter(storeID)
+		if !ok {
+			return items, exists, nil
+		}
+		placed, err := PlacedOffers(ctx, d.SQL, owner, stock)
+		if err != nil || len(placed) == 0 {
+			return items, exists, err
+		}
+		if !exists {
+			shelf, err := d.effectiveShopShelf(ctx, storeID)
+			if err != nil {
+				return nil, false, err
+			}
+			items = append([]*ShopPrice(nil), shelf.Effective...)
+		}
+		return addPlacements(items, placed), true, nil
 	}
 	if err != nil {
 		return nil, found, err
@@ -93,7 +112,28 @@ func (d *DB) ofcmNativeShopItems(ctx context.Context, storeID string) ([]*ShopPr
 		}
 		items = append(items, price)
 	}
-	return items, true, nil
+	links, err := PlacedOffers(ctx, d.SQL, owner, shop)
+	if err != nil {
+		return nil, true, err
+	}
+	return addPlacements(items, links), true, nil
+}
+
+func addPlacements(items []*ShopPrice, links []Placement) []*ShopPrice {
+	if len(links) == 0 {
+		return items
+	}
+	seen := make(map[string]bool, len(items))
+	for _, v := range items {
+		seen[v.ItemID] = true
+	}
+	for _, p := range links {
+		if !seen[p.Key] {
+			items = append(items, &ShopPrice{ItemID: p.Key, Silver: p.Amount, Stock: 9999, OfcmPlacement: &p})
+			seen[p.Key] = true
+		}
+	}
+	return items
 }
 
 // Read only explicitly opted-in shops from the current player's active pack.
@@ -115,9 +155,8 @@ func (d *DB) appendCommunityGoods(ctx context.Context, owner int64, storeID stri
                AND c.content_id=s.shop_id AND c.mod_id=s.mod_id AND lower(c.kind)='shop'
           LEFT JOIN ofcm_mod_install m ON m.mod_id=s.mod_id
          WHERE b.userid=? AND b.accepted=1 AND b.expires_at>=? AND COALESCE(m.enabled,1)=1
-           AND (json_extract(c.properties_json,'$.nativeAppend') IN ('selected','fishing')
-                OR (json_type(c.properties_json,'$.nativeAppend') IS NULL AND
-                    json_extract(c.properties_json,'$.protocol')='community.ofcm.content-foundation.v1'))
+           AND json_extract(c.properties_json,'$.nativeAppend') = 'selected'
+           AND COALESCE(json_extract(c.properties_json,'$.waterMapId'),'')=''
            AND COALESCE(json_extract(c.properties_json,'$.nativeStoreId'),'')=''
            AND EXISTS (SELECT 1 FROM json_each(b.mods_json) mo WHERE mo.type='object'
                AND json_extract(mo.value,'$.id')=s.mod_id)
@@ -267,15 +306,7 @@ func matchesCommunityStore(props, id string, def shopStoreDefinition) bool {
 	if !matches("nativeStoreIds", id) || !matches("nativeMapKeys", def.MapKey) {
 		return false
 	}
-	// Old foundation packs predate nativeAppend. Explicit policy (including
-	// "off") always wins; new packs opt in without a managed provider.
-	mode, explicit := p["nativeAppend"]
-	if !explicit && p["protocol"] == "community.ofcm.content-foundation.v1" {
-		mode = "fishing"
-	}
-	switch mode {
-	case "fishing":
-		return def.Kind == 0 && len(def.Brands) == 0 && !strings.HasPrefix(id, "craft_")
+	switch p["nativeAppend"] {
 	case "selected":
 		return (def.Kind == 0 || def.Kind == 1 || def.Kind == 6) && p["nativeStoreIds"] != ""
 	default:
@@ -286,14 +317,15 @@ func matchesCommunityStore(props, id string, def shopStoreDefinition) bool {
 // OfcmShelfQuery only identifies candidates. Prices always come from the
 // same effective shelf as the native 22/1 list, including player bindings.
 type OfcmShelfQuery struct {
-	OwnedItemID string   `json:"-"` // Set only by the server after checking this visit.
-	StoreID     string   `json:"storeId"`
-	ItemIDs     []string `json:"itemIds"`
+	IncludePlacements bool     `json:"includePlacements,omitempty"`
+	OwnedItemID       string   `json:"-"` // Set only by the server after checking this visit.
+	StoreID           string   `json:"storeId"`
+	ItemIDs           []string `json:"itemIds"`
 }
 
 func ParseOfcmShelf(value json.RawMessage) (OfcmShelfQuery, error) {
 	var q OfcmShelfQuery
-	if json.Unmarshal(value, &q) != nil || strings.TrimSpace(q.StoreID) == "" || strings.TrimSpace(q.StoreID) != q.StoreID || len(q.StoreID) > 256 || len(q.ItemIDs) == 0 || len(q.ItemIDs) > 512 {
+	if json.Unmarshal(value, &q) != nil || strings.TrimSpace(q.StoreID) == "" || strings.TrimSpace(q.StoreID) != q.StoreID || len(q.StoreID) > 256 || (len(q.ItemIDs) == 0 && !q.IncludePlacements) || len(q.ItemIDs) > 512 {
 		return q, fmt.Errorf("invalid_shelf_request")
 	}
 	for _, id := range q.ItemIDs {
@@ -314,7 +346,17 @@ func (d *DB) OfcmShelfPrices(ctx context.Context, uid int64, q OfcmShelfQuery) (
 		wanted[id] = true
 	}
 	prices := make(map[string]int64)
+	type listing struct {
+		Owner    string `json:"owner"`
+		ID       string `json:"id"`
+		SystemID string `json:"systemId"`
+		Silver   int64  `json:"silver"`
+	}
+	var placed []listing
 	for _, row := range rows {
+		if grant := row.OfcmPlacement; q.IncludePlacements && grant != nil && row.Stock > 0 && row.Silver > 0 && row.Gold == 0 {
+			placed = append(placed, listing{grant.Provider, grant.SourceID, row.ItemID, row.Silver})
+		}
 		if wanted[row.ItemID] && row.Stock > 0 && row.Silver > 0 && row.Gold == 0 {
 			prices[row.ItemID] = row.Silver
 		}
@@ -326,7 +368,8 @@ func (d *DB) OfcmShelfPrices(ctx context.Context, uid int64, q OfcmShelfQuery) (
 		OwnedItemID string           `json:"ownedItemId,omitempty"`
 		StoreID     string           `json:"storeId"`
 		Prices      map[string]int64 `json:"prices"`
-	}{q.OwnedItemID, q.StoreID, prices})
+		Placements  []listing        `json:"placements,omitempty"`
+	}{q.OwnedItemID, q.StoreID, prices, placed})
 }
 
 // Use the negotiated catalog, not the install hash: an install describes a
