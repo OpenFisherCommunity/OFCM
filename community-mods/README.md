@@ -14,6 +14,7 @@
 | [community.ofcm.map-teleport](../client/samples/Rf4.Ofcm.MapTeleportSample) | OFCM Team | 工具 | 地图传送：纸图右键任意位置传送（确认弹窗 + 落地校准） | 本仓库 `client/samples/` |
 | [community.ofcm.skip-intro](../client/samples/Rf4.Ofcm.SkipIntro) | OFCM Team | 工具 | 启动后直进指定界面（默认登录页）：加载目标场景并卸载开场场景，无光敏提示 / Logo 视频；首帧前深色占位替代白屏（显示即不透明） | 本仓库 `client/samples/` |
 | [RF4 Lens](https://github.com/PrivateLiang/rf4-lens-mod) | PrivateLiang | 工具 | 离线场景对象与类型查看；F8 打开独立工作台，只读显示场景组件和本机程序集类型声明 | [作者仓库](https://github.com/PrivateLiang/rf4-lens-mod) |
+| [威海 · 青屿湾](https://github.com/PrivateLiang/rf4-qingyu-bay) | PrivateLiang | 地图、内容、商店 | 单机独立海钓水域：13 处钓区、18 种新鱼、8 种原有鱼及港口商店、车船；需 RF4 4.0.25034 和 OFCM 0.9.0 双端。 | [作者仓库](https://github.com/PrivateLiang/rf4-qingyu-bay) |
 
 机器可读索引见 [`mods.json`](mods.json)。
 
