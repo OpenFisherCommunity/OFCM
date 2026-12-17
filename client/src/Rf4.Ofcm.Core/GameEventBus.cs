@@ -113,7 +113,12 @@ internal sealed class ScopedEventBus : IGameEventBus, IDisposable
         return subscription;
     }
 
-    public void Publish<TEvent>(TEvent gameEvent) where TEvent : class => _inner.Publish(gameEvent);
+    public void Publish<TEvent>(TEvent gameEvent) where TEvent : class
+    {
+        if (gameEvent is ContentReadyEvent)
+            throw new InvalidOperationException("Only the host can publish the registration snapshot.");
+        _inner.Publish(gameEvent);
+    }
 
     public void Dispose()
     {

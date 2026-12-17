@@ -5,7 +5,7 @@ namespace Rf4.Ofcm.Core;
 
 internal sealed class ModContext : IModContext, IDisposable
 {
-    private readonly ContentRegistry _contentRegistry;
+    private readonly ScopedContentRegistry _content;
     private readonly ScopedChatCommandRegistry _chat;
     private readonly ScopedEventBus _events;
     private bool _disposed;
@@ -29,8 +29,7 @@ internal sealed class ModContext : IModContext, IDisposable
         ModDirectory = manifest.DirectoryPath;
         Version = manifest.Version;
         Logger = new ScopedOfcmLogger(logger, manifest.Id);
-        Content = new ScopedContentRegistry(contentRegistry, manifest.Id);
-        _contentRegistry = contentRegistry;
+        _content = new ScopedContentRegistry(contentRegistry, manifest.Id);
         _chat = new ScopedChatCommandRegistry(chatRegistry, manifest.Id);
         _events = new ScopedEventBus(eventBus);
         Game = gameApi;
@@ -50,7 +49,7 @@ internal sealed class ModContext : IModContext, IDisposable
     public string ModDirectory { get; }
     public string Version { get; }
     public IOfcmLogger Logger { get; }
-    public IContentRegistry Content { get; }
+    public IContentRegistry Content => _content;
     public IMapRuntimeService Maps { get; }
     public INativePanelService NativePanels { get; }
     public IOfcmUiService Ui { get; }
@@ -76,7 +75,7 @@ internal sealed class ModContext : IModContext, IDisposable
         ((ScopedModRpcService)Rpc).Dispose();
         ((ScopedMapRuntimeService)Maps).Dispose();
         ((ScopedModStateService)State).Dispose();
-        _contentRegistry.RemoveAllByOwner(ModId);
+        _content.Dispose();
     }
 }
 

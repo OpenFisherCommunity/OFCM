@@ -79,6 +79,7 @@ public sealed class OfcmHost : IDisposable
     }
 
     public IContentCatalog Content => _contentRegistry;
+    public ContentIndex RegisteredContent { get; private set; } = ContentIndex.Empty;
     public IMapRuntimeService Maps => _mapRuntime;
     public INativePanelService NativePanels => _nativePanels;
     public IOfcmUiService Ui => _ui;
@@ -133,6 +134,8 @@ public sealed class OfcmHost : IDisposable
             $"{_options.GameVersion}, API {_options.ApiVersion}.");
 
         var failed = new HashSet<string>(StringComparer.Ordinal);
+        // Include controllers whose OnLoad failed: a disposed context cannot be rebound.
+        var instances = new HashSet<IRf4Mod>(ReferenceEqualityComparer.Instance);
         foreach (var manifest in resolution.Ordered)
         {
             var missing = manifest.Dependencies.FirstOrDefault(failed.Contains);
@@ -161,7 +164,9 @@ public sealed class OfcmHost : IDisposable
                 ContentFileLoader.Load(_contentRegistry, manifest);
                 _contentRegistry.ValidateFishProviders(manifest);
                 _contentRegistry.ValidateOwnerReferences(manifest.Id);
-                var instance = ModEntryLoader.LoadInstance(manifest, context);
+                var instance = CreateInstance(manifest, context);
+                if (instance != null && !instances.Add(instance))
+                    throw new InvalidOperationException($"'{manifest.Id}' requires a fresh mod instance.");
                 instance?.OnLoad(context);
                 if (instance != null)
                 {
@@ -185,9 +190,26 @@ public sealed class OfcmHost : IDisposable
             }
         }
 
+        // Entry points may register more definitions or fail after preflight.
+        // Let every observer see the same final owners, regardless of load order.
+        RegisteredContent = new ContentIndex(_contentRegistry.All);
+        _eventBus.Publish(new ContentReadyEvent(RegisteredContent));
         return new OfcmLoadResult(
             _loaded.Select(mod => new LoadedModInfo(mod.Manifest, mod.Instance)).ToList(),
             issues);
+    }
+
+    private IRf4Mod? CreateInstance(ModManifest manifest, ModContext context)
+    {
+        if (manifest.Client?.ContentProvider is not { } providerId)
+            return ModEntryLoader.LoadInstance(manifest, context);
+
+        var provider = _loaded.SingleOrDefault(m => m.Manifest.Id == providerId);
+        if (provider?.Manifest.Runtime != ModRuntimeKinds.Managed ||
+            provider.Instance is not IRf4ContentProvider factory)
+            throw new InvalidOperationException($"'{providerId}' does not provide declarative pack controllers.");
+        return factory.CreatePack(manifest.Id)
+            ?? throw new InvalidOperationException($"'{providerId}' returned no controller for '{manifest.Id}'.");
     }
 
     public void Tick()
@@ -336,6 +358,7 @@ public sealed class OfcmHost : IDisposable
         }
 
         _loaded.Clear();
+        RegisteredContent = ContentIndex.Empty;
     }
 
     public void Dispose()
