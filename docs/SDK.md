@@ -48,7 +48,7 @@ if ($LASTEXITCODE) { throw '构建或检查失败' }
 ```xml
 <PropertyGroup>
   <OfcmSdkRoot Condition="'$(OfcmSdkRoot)' == ''">$(OFCM_SDK_ROOT)</OfcmSdkRoot>
-  <OfcmRequiredApiVersion>0.8.0</OfcmRequiredApiVersion>
+  <OfcmRequiredApiVersion>0.9.0</OfcmRequiredApiVersion>
 </PropertyGroup>
 <Import Project="$(OfcmSdkRoot)\build\Ofcm.Mod.props" />
 ```
@@ -69,7 +69,7 @@ if ($LASTEXITCODE) { throw '构建或检查失败' }
 | `validate <mods-dir> [--json]` | 只读检查已启用 Mod 的依赖、声明内容和全局资源冲突，不执行 Mod 代码 |
 | `manifest`、`run` | 可能执行 Mod 代码，仅对可信测试目录显式调用 |
 
-`validate --json` 返回两张按启用组合解析的清单。`declaredContent` 按内容 ID 列出 `modId`、`contentId` 和 `kind`，包含自定义种类；`contentProviders` 列出显式复用逻辑的 `modId` 与对应的 `providerModId`。预检只检查声明和依赖。托管入口的接口实现、运行时注册和加载失败后的实际归属，见[注册完成事件](CONTENT_API.md#读取完成注册的内容)。
+`validate --json` 返回按启用组合解析的清单。`runtime` 给出能力及逐包要求，`waters` 给出[独立水域](INDEPENDENT_WATERS.md)的钓区数、鱼种、柜台和载具。`declaredContent` 按内容 ID 列出 `modId`、`contentId` 和 `kind`，包含自定义种类；`contentProviders` 列出显式复用逻辑的 `modId` 与对应的 `providerModId`。预检只检查声明和依赖。托管入口的接口实现、运行时注册和加载失败后的实际归属，见[注册完成事件](CONTENT_API.md#读取完成注册的内容)。
 
 成品目录只放运行所需文件。包含源码、`bin`、`obj`、宿主 DLL 或私钥等文件时，检查会失败。不要打包 OFCM 的玩家程序、作者工具、签名工具或服务端检查器。自带辅助程序和私有 DLL 请避开这些保留文件名。
 

@@ -25,7 +25,9 @@ internal sealed partial class BepInExContentRuntime : IDisposable
     private readonly OfcmHost _host;
     private readonly ManualLogSource _log;
     private readonly BepInExAssetService _assetService;
+    internal IContentView? View { get; }
     private object? _catalogDictionary;
+    private bool _preparingCatalog;
     private int _catalogVersion = -1;
     private DateTime _nextCatalogRetryUtc = DateTime.MinValue;
     private bool _catalogUnavailableLogged;
@@ -66,27 +68,45 @@ internal sealed partial class BepInExContentRuntime : IDisposable
         _hasSceneBindings = host.Content.Maps.Any(map =>
             MapSceneObject.ForMap(map).Count != 0 || MapSceneMedia.ForMap(map).Count != 0 ||
             MapEnvironment.ForMap(map).HasOverrides);
+        View = ContentView.Create(host, assetService, m => log.LogInfo(m));
+    }
+
+    internal void BeforeCatalogBuild(object dictionary)
+    {
+        lock (CatalogCaptureGate)
+        {
+            // Recovery below can invoke the patched rebuild method itself.
+            if (_preparingCatalog) return;
+            ObserveCatalogDictionary(dictionary);
+            _nextCatalogRetryUtc = DateTime.MinValue;
+            if (PrepareItemCatalog(dictionary))
+                _catalogVersion = _host.Content.Items.Count;
+            else
+                _catalogVersion = -1;
+        }
     }
 
     public void Tick()
     {
         TryInjectLocalization();
-        var itemVersion = _host.Content.Items.Count;
-        if ((itemVersion != _catalogVersion ||
-             !ReferenceEquals(_catalogDictionary, TryGetCatalogDictionary())) &&
-            DateTime.UtcNow >= _nextCatalogRetryUtc)
+        // The result and place dialogs can open before the gear catalog
+        // exists, and a water-only pack may never register any gear.
+        View?.RegisterDescriptions();
+        if (_host.Content.Items.Count == 0) return;
+        lock (CatalogCaptureGate)
         {
+            if (_preparingCatalog || DateTime.UtcNow < _nextCatalogRetryUtc) return;
+            var dictionary = TryGetCatalogDictionary();
+            // When the capture patch is unavailable, poll for readiness every frame.
+            // Back off only on real errors, never on an uninitialized base catalog.
+            if (dictionary is null) return;
+            var itemVersion = _host.Content.Items.Count;
+            if (_catalogVersion == itemVersion && ReferenceEquals(_catalogDictionary, dictionary)) return;
             if (TryInjectItemCatalog())
-            {
                 _catalogVersion = itemVersion;
-                _nextCatalogRetryUtc = DateTime.MinValue;
-            }
             else
-            {
                 _nextCatalogRetryUtc = DateTime.UtcNow.AddSeconds(2);
-            }
         }
-
     }
 
     private void TryInjectLocalization()
@@ -234,7 +254,8 @@ internal sealed partial class BepInExContentRuntime : IDisposable
         return topic switch
         {
             "" => ChatCommandResult.HandledLocal(
-                $"OFCM: {Describe()}. Commands: !ofcm mods, items, maps, places, commands, ui, chat, buy."),
+                $"OFCM: {Describe()}. Commands: !ofcm mods, items, maps, places, shops, commands, ui, chat, buy."),
+            "shops" => ChatCommandResult.HandledLocal(DescribeShops()),
             "items" => ChatCommandResult.HandledLocal(DescribeItems()),
             "maps" => ChatCommandResult.HandledLocal(ShowMapList()),
             "places" => ChatCommandResult.HandledLocal(ShowPlaces(context.Arguments)),
@@ -243,7 +264,7 @@ internal sealed partial class BepInExContentRuntime : IDisposable
             "ui" => ShowUiDemoResult(),
             "chat" => SendChatCommand(context.Arguments),
             "buy" => SendBuyCommand(context.Arguments),
-            _ => ChatCommandResult.HandledLocal("Usage: !ofcm [mods|items|maps|places|commands|ui|chat|buy]")
+            _ => ChatCommandResult.HandledLocal("Usage: !ofcm [mods|items|maps|places|shops|commands|ui|chat|buy]")
         };
     }
 
@@ -348,6 +369,8 @@ internal sealed partial class BepInExContentRuntime : IDisposable
             return ChatCommandResult.HandledLocal($"Map not found: {query}");
         }
 
+        if (WaterRoutes.IsTrip(map))
+            return ChatCommandResult.HandledLocal("请从游戏的水域选择界面前往" + map.DisplayName + "。");
         if (context.Arguments.Count == 1) return ChatCommandResult.HandledLocal(RequestMap(map));
         if (context.Arguments.Count == 2 && uint.TryParse(context.Arguments[1], out var spot))
             return ChatCommandResult.HandledLocal(RequestMap(map, spot));
@@ -435,6 +458,12 @@ internal sealed partial class BepInExContentRuntime : IDisposable
 
     public void Dispose()
     {
+        View?.Dispose();
+        lock (CatalogCaptureGate)
+        {
+            _capturedCatalogDictionary = null;
+            _catalogDictionary = null;
+        }
         CancelArrival();
         ClearSceneMedia();
         RestoreEnvironment();
@@ -442,7 +471,9 @@ internal sealed partial class BepInExContentRuntime : IDisposable
         // Unity asset bundles live for the process lifetime unless explicitly unloaded.
     }
 
-    private bool TryInjectItemCatalog()
+    private bool TryInjectItemCatalog() => PrepareItemCatalog(null);
+
+    private bool PrepareItemCatalog(object? incoming)
     {
         var items = _host.Content.Items;
         if (items.Count == 0)
@@ -450,10 +481,11 @@ internal sealed partial class BepInExContentRuntime : IDisposable
             return false;
         }
 
+        _preparingCatalog = true;
         try
         {
             var catalogType = FindType(ItemCatalogTypeName);
-            var dictionary = TryGetCatalogDictionary();
+            var dictionary = incoming ?? TryGetCatalogDictionary();
             if (catalogType is null || dictionary is null)
             {
                 if (!_catalogUnavailableLogged)
@@ -501,63 +533,52 @@ internal sealed partial class BepInExContentRuntime : IDisposable
                 _log.LogWarning(
                     $"Ignoring mod-declared numericId={item.NumericId} for '{item.Id}'; OFCM assigns IDs centrally.");
             }
-            var pending = new Dictionary<string, object>(StringComparer.Ordinal);
-            var bindings = new Dictionary<string, int>(StringComparer.Ordinal);
-
-            foreach (var item in ItemTemplateOrder.Build(items))
-            {
-                if (CatalogContains(dictionary, item.SystemId))
-                {
-                    var existing = GetExistingItemNumericId(dictionary, item.SystemId);
-                    if (existing.HasValue)
-                    {
-                        bindings[item.SystemId] = existing.Value;
-                    }
-
-                    continue;
-                }
-
-                var numericId = allocation.BySystemId[item.SystemId];
-                if (numericId <= 0 || numericId > int.MaxValue)
-                {
-                    throw new InvalidOperationException(
-                        $"OFCM numericId must be a positive Int32: {item.SystemId}={numericId}");
-                }
-                if (usedIds.Contains(numericId))
-                {
-                    throw new InvalidOperationException(
-                        $"OFCM numericId collision: {item.SystemId}={numericId}");
-                }
-
-                object? template = null;
-                if (item.TemplateSystemId is { } parent && !pending.TryGetValue(parent, out template))
-                    template = GetCatalogItemConfig(dictionary, parent);
-                pending.Add(item.SystemId, CreateItemConfig(item, numericId, template));
-                usedIds.Add(numericId);
-                bindings[item.SystemId] = numericId;
-            }
-
-            // A missing template or invalid configuration must not leave a partial catalog on retry.
-            foreach (var (systemId, config) in pending)
-            {
-                CatalogAdd(dictionary, systemId, config);
-                _log.LogInfo($"Injected item config systemId={systemId}, numericId={bindings[systemId]}.");
-            }
-
+            var bindings = allocation.BySystemId;
+            var pending = PrepareConfigs(items, bindings, dictionary);
             if (pending.Count == 0 && ReferenceEquals(_catalogDictionary, dictionary))
-            {
-                ItemNumericIdAllocator.Commit(_host.ModsDirectory, allocation.State);
                 return true;
+
+            foreach (var key in pending.Keys)
+            {
+                if (bindings[key] <= 0 || !usedIds.Add(bindings[key]))
+                    throw new InvalidOperationException($"Invalid or occupied ID for {key}: {bindings[key]}.");
             }
 
-            rebuild.Invoke(null, new object[] { dictionary });
-            _catalogDictionary = dictionary;
-            ItemNumericIdAllocator.Commit(_host.ModsDirectory, allocation.State);
-            _log.LogInfo($"Item catalog rebuilt with {pending.Count} OFCM item definition(s).");
-            if (bindings.Count > 0)
+            var inserted = new List<string>(pending.Count);
+            var remove = dictionary.GetType().GetMethod("Remove", new[] { typeof(string) });
+            if (dictionary is not IDictionary && remove is null)
+                throw new InvalidOperationException("The catalog cannot roll back an insertion.");
+            try
             {
-                ItemBindingsReady?.Invoke(bindings);
+                foreach (var (key, config) in pending)
+                {
+                    CatalogAdd(dictionary, key, config);
+                    inserted.Add(key);
+                    _log.LogInfo($"Injected item config {key}, numericId={bindings[key]}.");
+                }
+                if (incoming is null)
+                    rebuild.Invoke(null, new[] { dictionary });
+                ItemNumericIdAllocator.Commit(_host.ModsDirectory, allocation.State);
             }
+            catch
+            {
+                foreach (var key in inserted)
+                {
+                    if (dictionary is IDictionary managed)
+                        managed.Remove(key);
+                    else
+                        remove!.Invoke(dictionary, new object[] { key });
+                }
+                if (incoming is null && inserted.Count != 0)
+                    rebuild.Invoke(null, new[] { dictionary });
+                throw;
+            }
+
+            _catalogDictionary = dictionary;
+            _log.LogInfo($"OFCM catalog {(incoming is null ? "recovered" : "prepared before indexing")}: " +
+                         $"added={inserted.Count}, bound={bindings.Count}.");
+            if (bindings.Count > 0)
+                ItemBindingsReady?.Invoke(bindings);
 
             return true;
         }
@@ -566,9 +587,21 @@ internal sealed partial class BepInExContentRuntime : IDisposable
             _log.LogWarning($"OFCM item catalog injection failed: {exception}");
             return false;
         }
+        finally
+        {
+            _preparingCatalog = false;
+        }
     }
 
-    private object CreateItemConfig(ItemContentDefinition item, int numericId, object? template)
+    private object CreateItemConfig(ItemContentDefinition item, int numericId, object dictionary)
+    {
+        var template = item.TemplateSystemId is null
+            ? null
+            : GetCatalogItemConfig(dictionary, item.TemplateSystemId);
+        return CreateFromTemplate(item, numericId, template);
+    }
+
+    private object CreateFromTemplate(ItemContentDefinition item, int numericId, object? template)
     {
         if (item.TemplateSystemId is not null && template is null)
         {
@@ -643,46 +676,31 @@ internal sealed partial class BepInExContentRuntime : IDisposable
         }
 
         SetMember(config, "chfafilgifj", item.SystemId);
-        SetMember(config, "hbeoppcmhgg", item.ItemFamilyKey ?? item.SystemId);
+        if (item.ItemFamilyKey is not null || template is null)
+            SetMember(config, "hbeoppcmhgg", item.ItemFamilyKey ?? item.SystemId);
         SetMember(config, "nhjofmmmngl", item.DisplayNameKey ?? item.DisplayName);
-        SetMember(config, "icjbboidfga", item.DescriptionKey ?? string.Empty);
-        SetMember(config, "lleaklpfafc", item.BrandKey ?? string.Empty);
+        // This client resolves the model from icjbboidfga (falling back to
+        // the display key). A translated name must never become an asset ID.
+        var assetKey = item.Properties.TryGetValue("assetKey", out var key) && !string.IsNullOrWhiteSpace(key)
+            ? key.Trim()
+            : template is not null && (item.AssetIds.Count == 0 || _assetService?.HasGearModel(item.SystemId) == true ||
+                View?.Find(item.SystemId) != null ||
+                item.Properties.ContainsKey("previewModel") || item.Properties.ContainsKey("previewEffect") ||
+                item.Properties.ContainsKey("shopIcon") || item.Properties.ContainsKey("inventoryIcon"))
+                ? GetMember(template, "mnaoppceedb") as string ?? item.TemplateSystemId
+                : item.DescriptionKey;
+        SetMember(config, "icjbboidfga", assetKey ?? string.Empty);
+        if (item.BrandKey is not null || template is null)
+            SetMember(config, "lleaklpfafc", item.BrandKey ?? string.Empty);
         SetMember(config, "iofbjlaadfg", numericId);
         SetMember(config, "mgkfaekpnoj", Enum.ToObject(GetMemberType(config, "mgkfaekpnoj") ?? typeof(int), item.CategoryId));
 
-        foreach (var pair in item.ConfigFields)
+        ApplyFields(config, item);
+
+        if (View?.Find(item.SystemId) is { } view)
         {
-            var memberType = GetMemberType(config, pair.Key);
-            if (memberType is not null && IsComplexArrayType(memberType))
-            {
-                // Templates already contain the correct IL2CPP array/reference
-                // values. A scalar JSON field cannot be assigned to these
-                // wrappers, so keep the template value instead of failing the
-                // entire item catalog.
-                if (string.IsNullOrWhiteSpace(pair.Value))
-                {
-                    _log.LogDebug(
-                        $"OFCM item field kept from template: {item.SystemId}.{pair.Key} " +
-                        $"({memberType.FullName}).");
-                    continue;
-                }
-
-                _log.LogWarning(
-                    $"OFCM item field skipped (complex type): {item.SystemId}.{pair.Key} " +
-                    $"({memberType.FullName}).");
-                continue;
-            }
-
-            try
-            {
-                SetMember(config, pair.Key, pair.Value);
-            }
-            catch (Exception exception)
-            {
-                _log.LogWarning(
-                    $"OFCM item field skipped: {item.SystemId}.{pair.Key}: " +
-                    exception.GetBaseException().Message);
-            }
+            SetMember(config, "nhjofmmmngl", view.Id);
+            SetMember(config, "lleaklpfafc", view.Manufacturer);
         }
 
         return config;
@@ -824,6 +842,17 @@ internal sealed partial class BepInExContentRuntime : IDisposable
         }
 
         return candidate;
+    }
+
+    private string DescribeShops()
+    {
+        var entries = _host.Content.All.Where(d => d.Kind == "shop").Select(d =>
+        {
+            var text = d.Properties.TryGetValue("command", out var cmd) && !string.IsNullOrWhiteSpace(cmd)
+                ? "!" + cmd.TrimStart('!') : d.Id;
+            return $"{d.DisplayName} · {text}";
+        }).ToArray();
+        return entries.Length == 0 ? "还没有注册社区商店。" : "社区商店：" + string.Join("；", entries);
     }
 
     private string DescribeItems()
@@ -1071,10 +1100,6 @@ internal sealed partial class BepInExContentRuntime : IDisposable
         }
     }
 
-    private static bool IsComplexArrayType(Type type) =>
-        type.IsArray ||
-        type.FullName?.Contains("Il2CppReferenceArray", StringComparison.Ordinal) == true;
-
     private static Type? GetMemberType(object instance, string name) =>
         FindField(instance.GetType(), name)?.FieldType ??
         FindProperty(instance.GetType(), name)?.PropertyType;
@@ -1106,7 +1131,7 @@ internal sealed partial class BepInExContentRuntime : IDisposable
                 : bool.Parse(Convert.ToString(value) ?? "false");
         }
 
-        return Convert.ChangeType(value, underlying);
+        return Convert.ChangeType(value, underlying, System.Globalization.CultureInfo.InvariantCulture);
     }
 
     private static FieldInfo? FindField(Type type, string name)

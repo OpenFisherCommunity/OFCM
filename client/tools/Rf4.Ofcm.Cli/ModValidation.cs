@@ -3,8 +3,8 @@ using Rf4.Ofcm.Core;
 
 internal sealed record ModValidation(int Manifests, int Disabled, IReadOnlyList<ModManifest> Ordered,
     IReadOnlyList<OfcmIssue> Issues, IReadOnlyList<PlannedItem> Items, IReadOnlyList<PlannedFish> Fish,
-    IReadOnlyList<PlannedBundle> Bundles, IReadOnlyList<GearModelRoute> GearModels, IReadOnlyList<PlannedMap> Maps,
-    ContentIndex DeclaredContent)
+    IReadOnlyList<PlannedBundle> Bundles, IReadOnlyList<GearModelRoute> GearModels, IReadOnlyList<PlannedMap> Maps, IReadOnlyList<PlannedWater> Waters,
+    ContentIndex DeclaredContent, IReadOnlyDictionary<string, OfcmRuntimeRequirements> Runtime)
 {
     public static ModValidation Inspect(string modsDirectory, string gameVersion)
     {
@@ -15,7 +15,7 @@ internal sealed record ModValidation(int Manifests, int Disabled, IReadOnlyList<
             new DependencyResolver().Resolve(manifests, gameVersion, OfcmApi.ParsedVersion));
         return new(discovery.Manifests.Count, disabled.Count, resolution.Ordered,
             discovery.Issues.Concat(resolution.Issues).ToList(), resolution.Items, resolution.Fish, resolution.Bundles,
-            resolution.GearModels, resolution.Maps, resolution.DeclaredContent);
+            resolution.GearModels, resolution.Maps, resolution.Waters, resolution.DeclaredContent, resolution.Runtime);
     }
 
     private static object DescribeEnvironment(MapEnvironment env) => new {
@@ -32,6 +32,17 @@ internal sealed record ModValidation(int Manifests, int Disabled, IReadOnlyList<
             {
                 schema = 1, ok = Issues.Count == 0, manifests = Manifests, disabled = Disabled,
                 order = Ordered.Select(mod => mod.Id),
+                runtime = new
+                {
+                    apiVersion = OfcmApi.CurrentVersion,
+                    client = RuntimeFeatures.Client,
+                    server = RuntimeFeatures.Server,
+                    requirements = Ordered.Select(mod => new
+                    {
+                        modId = mod.Id, apiVersion = mod.ApiVersion,
+                        client = Runtime[mod.Id].Client, server = Runtime[mod.Id].Server
+                    })
+                },
                 contentProviders = Ordered.Where(mod => mod.Client?.ContentProvider != null)
                     .Select(mod => new { modId = mod.Id, providerModId = mod.Client!.ContentProvider }),
                 declaredContent = DeclaredContent.All.Select(row =>
@@ -49,10 +60,11 @@ internal sealed record ModValidation(int Manifests, int Disabled, IReadOnlyList<
                     .GroupBy(b => b.GameBundle!).OrderBy(g => g.Key, StringComparer.Ordinal)
                     .Select(g => new { name = g.Key, path = GameBaseline.BundlePath(g.Key),
                         mods = g.Select(b => b.ModId).Distinct().OrderBy(id => id, StringComparer.Ordinal) }),
+                waters = Waters,
                 maps = Maps.Select(row => new { modId = row.ModId, contentId = row.Map.Id,
                     mapKey = row.Map.MapKey, sceneName = row.Map.SceneName, sceneAssetPath = row.Map.SceneAssetPath,
                     assetBundleFile = row.Map.AssetBundleFile, serverLocationKey = row.Map.ServerLocationKey,
-                    serverTravel = MapRoutes.UsesServerTravel(row.Map),
+                    serverTravel = MapRoutes.UsesServerTravel(row.Map), travelKey = MapRoutes.TravelKey(row.Map),
                     environment = DescribeEnvironment(MapEnvironment.ForMap(row.Map)),
                     mapViews = new { previewAssetId = MapViews.ForMap(row.Map).PreviewAssetId,
                         minimapAssetId = MapViews.ForMap(row.Map).MinimapAssetId, maskAssetId = MapViews.ForMap(row.Map).MaskAssetId },

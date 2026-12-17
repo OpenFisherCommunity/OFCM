@@ -45,6 +45,16 @@ public sealed partial class OfcmOverlayUi : MonoBehaviour
     private bool _previousCursorVisible;
     private CursorLockMode _previousCursorLockMode;
 
+    // Some IL2CPP references report null constants for Unity enum fields.
+    // Use the Unity 2022.3 values to avoid emitting invalid IL.
+    private const CursorLockMode FreeCursor = (CursorLockMode)0;
+    private const RenderMode OverlayMode = (RenderMode)0;
+    private const CanvasScaler.ScaleMode ScaleToScreen = (CanvasScaler.ScaleMode)1;
+    private const TextAnchor TopLeft = (TextAnchor)0;
+    private const TextAnchor Center = (TextAnchor)4;
+    private const HorizontalWrapMode WrapText = (HorizontalWrapMode)0;
+    private const VerticalWrapMode ClipText = (VerticalWrapMode)0;
+
     public void ShowShop(string payloadJson)
     {
         var shop = OfcmUiPresentationParser.ParseShop(payloadJson);
@@ -357,10 +367,10 @@ public sealed partial class OfcmOverlayUi : MonoBehaviour
         _canvasRoot.AddComponent<RectTransform>();
         DontDestroyOnLoad(_canvasRoot);
         var canvas = _canvasRoot.AddComponent<Canvas>();
-        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+        canvas.renderMode = OverlayMode;
         canvas.sortingOrder = 32000;
         var scaler = _canvasRoot.AddComponent<CanvasScaler>();
-        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+        scaler.uiScaleMode = ScaleToScreen;
         scaler.referenceResolution = new Vector2(1920f, 1080f);
         _canvasRoot.AddComponent<GraphicRaycaster>();
 
@@ -404,11 +414,10 @@ public sealed partial class OfcmOverlayUi : MonoBehaviour
         out Text text)
     {
         var root = new GameObject(name);
-        root.AddComponent<RectTransform>();
+        var rect = root.AddComponent<RectTransform>();
         root.AddComponent<CanvasRenderer>();
         var image = root.AddComponent<Image>();
         root.transform.SetParent(parent, false);
-        var rect = (RectTransform)root.transform;
         rect.anchorMin = anchorMin;
         rect.anchorMax = anchorMax;
         rect.pivot = anchorMax;
@@ -420,11 +429,10 @@ public sealed partial class OfcmOverlayUi : MonoBehaviour
         image.raycastTarget = true;
 
         var textObject = new GameObject("Text");
-        textObject.AddComponent<RectTransform>();
+        var textRect = textObject.AddComponent<RectTransform>();
         textObject.AddComponent<CanvasRenderer>();
         text = textObject.AddComponent<Text>();
         textObject.transform.SetParent(root.transform, false);
-        var textRect = (RectTransform)textObject.transform;
         textRect.anchorMin = Vector2.zero;
         textRect.anchorMax = Vector2.one;
         textRect.offsetMin = new Vector2(20f, 16f);
@@ -433,9 +441,9 @@ public sealed partial class OfcmOverlayUi : MonoBehaviour
         text.font = LoadFont();
         text.fontSize = 20;
         text.color = Color.white;
-        text.alignment = TextAnchor.UpperLeft;
-        text.horizontalOverflow = HorizontalWrapMode.Wrap;
-        text.verticalOverflow = VerticalWrapMode.Truncate;
+        text.alignment = TopLeft;
+        text.horizontalOverflow = WrapText;
+        text.verticalOverflow = ClipText;
         text.raycastTarget = false;
         if (withCloseButton)
         {
@@ -447,7 +455,7 @@ public sealed partial class OfcmOverlayUi : MonoBehaviour
     private void CreateCloseButton(GameObject panel, Font? font)
     {
         var buttonObject = new GameObject("Close");
-        buttonObject.AddComponent<RectTransform>();
+        var rect = buttonObject.AddComponent<RectTransform>();
         buttonObject.AddComponent<CanvasRenderer>();
         var image = buttonObject.AddComponent<Image>();
         image.color = new Color(0.18f, 0.32f, 0.46f, 0.96f);
@@ -455,7 +463,6 @@ public sealed partial class OfcmOverlayUi : MonoBehaviour
         button.targetGraphic = image;
         button.onClick.AddListener(Il2CppInterop.Runtime.DelegateSupport.ConvertDelegate<UnityEngine.Events.UnityAction>(new Action(ClosePanel)));
         buttonObject.transform.SetParent(panel.transform, false);
-        var rect = (RectTransform)buttonObject.transform;
         rect.anchorMin = new Vector2(1f, 0f);
         rect.anchorMax = new Vector2(1f, 0f);
         rect.pivot = new Vector2(1f, 0f);
@@ -463,11 +470,10 @@ public sealed partial class OfcmOverlayUi : MonoBehaviour
         rect.sizeDelta = new Vector2(110f, 34f);
 
         var textObject = new GameObject("Label");
-        textObject.AddComponent<RectTransform>();
+        var labelRect = textObject.AddComponent<RectTransform>();
         textObject.AddComponent<CanvasRenderer>();
         var label = textObject.AddComponent<Text>();
         textObject.transform.SetParent(buttonObject.transform, false);
-        var labelRect = (RectTransform)textObject.transform;
         labelRect.anchorMin = Vector2.zero;
         labelRect.anchorMax = Vector2.one;
         labelRect.offsetMin = Vector2.zero;
@@ -475,7 +481,7 @@ public sealed partial class OfcmOverlayUi : MonoBehaviour
         label.font = font;
         label.fontSize = 16;
         label.color = Color.white;
-        label.alignment = TextAnchor.MiddleCenter;
+        label.alignment = Center;
         label.text = "Close";
         label.raycastTarget = false;
     }
@@ -554,7 +560,7 @@ public sealed partial class OfcmOverlayUi : MonoBehaviour
         UnityEngine.Object? icon = null)
     {
         var buttonObject = new GameObject("Action");
-        buttonObject.AddComponent<RectTransform>();
+        var rect = buttonObject.AddComponent<RectTransform>();
         buttonObject.AddComponent<CanvasRenderer>();
         var image = buttonObject.AddComponent<Image>();
         image.color = new Color(0.10f, 0.48f, 0.34f, 0.96f);
@@ -563,7 +569,6 @@ public sealed partial class OfcmOverlayUi : MonoBehaviour
         button.onClick.AddListener(
             Il2CppInterop.Runtime.DelegateSupport.ConvertDelegate<UnityEngine.Events.UnityAction>(action));
         buttonObject.transform.SetParent(panel.transform, false);
-        var rect = (RectTransform)buttonObject.transform;
         rect.anchorMin = new Vector2(0f, 0f);
         rect.anchorMax = new Vector2(0f, 0f);
         rect.pivot = new Vector2(0f, 0f);
@@ -571,11 +576,10 @@ public sealed partial class OfcmOverlayUi : MonoBehaviour
         rect.sizeDelta = size;
 
         var textObject = new GameObject("Label");
-        textObject.AddComponent<RectTransform>();
+        var labelRect = textObject.AddComponent<RectTransform>();
         textObject.AddComponent<CanvasRenderer>();
         var label = textObject.AddComponent<Text>();
         textObject.transform.SetParent(buttonObject.transform, false);
-        var labelRect = (RectTransform)textObject.transform;
         labelRect.anchorMin = Vector2.zero;
         labelRect.anchorMax = Vector2.one;
         labelRect.offsetMin = Vector2.zero;
@@ -615,7 +619,7 @@ public sealed partial class OfcmOverlayUi : MonoBehaviour
         label.font = LoadFont();
         label.fontSize = 15;
         label.color = Color.white;
-        label.alignment = TextAnchor.MiddleCenter;
+        label.alignment = Center;
         label.supportRichText = false;
         label.text = labelText;
         label.raycastTarget = false;
@@ -662,9 +666,9 @@ public sealed partial class OfcmOverlayUi : MonoBehaviour
         // RF4 4.0.25034 interop exposes Cursor.visible as setter-only.
         // A free cursor is the closest observable approximation of visibility.
         _previousCursorLockMode = Cursor.lockState;
-        _previousCursorVisible = _previousCursorLockMode == CursorLockMode.None;
+        _previousCursorVisible = _previousCursorLockMode == FreeCursor;
         Cursor.visible = true;
-        Cursor.lockState = CursorLockMode.None;
+        Cursor.lockState = FreeCursor;
         _cursorOwned = true;
     }
 

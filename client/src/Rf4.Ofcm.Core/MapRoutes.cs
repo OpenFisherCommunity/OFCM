@@ -50,7 +50,13 @@ public static class MapRoutes
     public static string LocationKey(MapContentDefinition map) =>
         string.IsNullOrWhiteSpace(map.ServerLocationKey) ? map.MapKey : map.ServerLocationKey;
 
-    private sealed record Travel(IReadOnlyDictionary<uint, MapSpawn> Spawns);
+    private sealed record Travel(IReadOnlyDictionary<uint, MapSpawn> Spawns, bool Independent = false);
+
+    public static bool IsIndependent(MapContentDefinition map) =>
+        TravelByMap.GetValue(map, ParseTravel).Independent;
+
+    public static string TravelKey(MapContentDefinition map) =>
+        IsIndependent(map) ? map.MapKey : LocationKey(map);
     private static readonly ConditionalWeakTable<MapContentDefinition, Travel> TravelByMap = new();
     private static readonly Travel Local = new(new System.Collections.ObjectModel.ReadOnlyDictionary<uint, MapSpawn>(
         new Dictionary<uint, MapSpawn>()));
@@ -69,11 +75,28 @@ public static class MapRoutes
         var root = doc.RootElement;
         if (!root.TryGetProperty("travel", out var travel))
         {
+            if (map.Properties.GetValueOrDefault("travelMode") == "independent")
+                throw new InvalidDataException($"Map '{map.Id}' requires data.travel.mode=independent; migrate the legacy travelMode declaration.");
             if (root.TryGetProperty("spotSpawns", out _))
                 throw new InvalidDataException($"Map '{map.Id}' requires data.travel for data.spotSpawns.");
             return Local;
         }
-        if (travel.ValueKind != JsonValueKind.Object ||
+        var primary = travel.ValueKind == JsonValueKind.Object && travel.TryGetProperty("mode", out var mode) &&
+            mode.ValueKind == JsonValueKind.String && mode.GetString() == "independent";
+        var legacy = map.Properties.GetValueOrDefault("travelMode");
+        if (primary)
+        {
+            if (travel.EnumerateObject().Any(p => p.Name is not ("mode" or "defaultSpot")) ||
+                legacy is not (null or "independent") || !string.IsNullOrEmpty(map.Properties.GetValueOrDefault("hostLevel")) ||
+                map.Properties.GetValueOrDefault("fareSilver") is not (null or "" or "0") ||
+                !ValidKey(map.ServerLocationKey ?? "") || map.SceneName != map.MapKey ||
+                !Regex.IsMatch(map.MapKey, @"\Alevel_[a-zA-Z0-9_-]{1,90}\z") ||
+                !root.TryGetProperty("waterRuntime", out var runtime) || runtime.ValueKind != JsonValueKind.Object ||
+                (travel.TryGetProperty("defaultSpot", out var index) &&
+                    (index.ValueKind != JsonValueKind.Number || !index.TryGetUInt32(out _))))
+                throw new InvalidDataException($"Invalid independent travel for map '{map.Id}': expected a free destination with mapKey=sceneName, serverLocationKey, waterRuntime, and no template or host.");
+        }
+        else if (legacy == "independent" || travel.ValueKind != JsonValueKind.Object ||
             !travel.TryGetProperty("templateLevelKey", out var template) ||
             template.ValueKind != JsonValueKind.String || !ValidKey(template.GetString()!) ||
             !ValidKey(LocationKey(map)) || !ValidKey(map.SceneName) ||
@@ -86,7 +109,7 @@ public static class MapRoutes
         var defaultSpot = travel.TryGetProperty("defaultSpot", out var number) ? number.GetUInt32() : 0;
         if (bindings.Count > 0 && !bindings.ContainsKey(defaultSpot))
             throw new InvalidDataException($"Map '{map.Id}' data.spotSpawns is missing defaultSpot {defaultSpot}.");
-        return new Travel(bindings);
+        return new Travel(bindings, primary);
 
         static bool ValidKey(string key) => Regex.IsMatch(key, @"\A[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}\z");
     }
@@ -111,7 +134,7 @@ public static class MapRoutes
             }
             if (result.ValueKind != JsonValueKind.Object ||
                 !result.TryGetProperty("level", out var level) || level.ValueKind != JsonValueKind.String ||
-                !string.Equals(level.GetString(), LocationKey(map), StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(level.GetString(), TravelKey(map), StringComparison.OrdinalIgnoreCase) ||
                 !result.TryGetProperty("scene", out var scene) || scene.ValueKind != JsonValueKind.String ||
                 !string.Equals(scene.GetString(), map.SceneName, StringComparison.OrdinalIgnoreCase)) return false;
 

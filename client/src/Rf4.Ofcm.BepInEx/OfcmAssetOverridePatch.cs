@@ -85,13 +85,16 @@ internal static class OfcmAssetOverridePatch
         object __1,
         ref GameEnumerator __result)
     {
+        if (__1 is null) return true;
+        var parameterType = GetDelegateParameterType(__1);
+        if (Service?.ResolveGearRequest(__0, parameterType) is { } gear)
+            return TrySetImmediateResult(gear.SystemId, __1, parameterType, new[] { gear.Bundle }, ref __result);
         var assetId = GetMetaAssetId(__0);
-        if (string.IsNullOrWhiteSpace(assetId) || __1 is null)
+        if (string.IsNullOrWhiteSpace(assetId))
         {
             return true;
         }
 
-        var parameterType = GetDelegateParameterType(__1);
         var bundleName = Service?.ResolveBundleNameForType(parameterType);
         return TrySetImmediateResult(
             assetId!,
@@ -161,6 +164,8 @@ internal static class OfcmAssetOverridePatch
         result = new ImmediateAssetEnumerator(() => InvokeCallback(() => callback.Invoke(typed))).WrapToIl2Cpp();
         return false;
     }
+    internal static GameEnumerator Deliver(Action send) =>
+        new ImmediateAssetEnumerator(() => InvokeCallback(send)).WrapToIl2Cpp();
 
     private static bool TrySetImmediateResult(
         string assetId,
@@ -174,8 +179,7 @@ internal static class OfcmAssetOverridePatch
             !componentType.IsInstanceOfType(loaded))
             return true;
 
-        result = new ImmediateAssetEnumerator(() => InvokeCallback(() =>
-            invoke.Invoke(callback, new[] { loaded }))).WrapToIl2Cpp();
+        result = Deliver(() => invoke.Invoke(callback, new[] { loaded }));
         return false;
     }
 

@@ -12,6 +12,7 @@
     <ProjectReference Include="..\..\src\Rf4.Ofcm.Core\Rf4.Ofcm.Core.csproj" />
     <!-- Exercise the host decisions without loading BepInEx or game assemblies. -->
     <Compile Include="..\..\src\Rf4.Ofcm.BepInEx\BepInExNativePanelService.cs" Link="BepInExNativePanelService.cs" />
+    <Compile Include="..\..\src\Rf4.Ofcm.BepInEx\CommunityShelf.cs" Link="CommunityShelf.cs" />
     <Compile Include="..\..\src\Rf4.Ofcm.BepInEx\AssetLoaderPlan.cs" Link="AssetLoaderPlan.cs" />
     <Compile Include="..\..\src\Rf4.Ofcm.BepInEx\OverlayAction.cs" Link="OverlayAction.cs" />
     <Compile Include="..\..\src\Rf4.Ofcm.BepInEx\BepInExOfcmUiAdapter.cs" Link="BepInExOfcmUiAdapter.cs" />

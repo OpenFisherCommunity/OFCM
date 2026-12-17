@@ -151,9 +151,22 @@ func packageDirectories(root string) ([]string, error) {
 	return dirs, nil
 }
 
+// A single configured version remains an exact pin. A host upgrading a
+// world can explicitly keep the previous contract available to old mods.
+func acceptsAPI(allowed, requested string) bool {
+	if allowed == "" || requested == "" || requested == "*" {
+		return true
+	}
+	for version := range strings.SplitSeq(allowed, ",") {
+		if strings.TrimSpace(version) == requested {
+			return true
+		}
+	}
+	return false
+}
+
 func validatePackage(manifest *Manifest, options ScanOptions) error {
-	if options.OfcmAPIVersion != "" && manifest.APIVersion != "" && manifest.APIVersion != "*" &&
-		manifest.APIVersion != options.OfcmAPIVersion {
+	if !acceptsAPI(options.OfcmAPIVersion, manifest.APIVersion) {
 		return fmt.Errorf("apiVersion %s is not supported by OFCM %s", manifest.APIVersion, options.OfcmAPIVersion)
 	}
 	if options.GameVersion != "" && manifest.GameVersion != "" && manifest.GameVersion != "*" &&
