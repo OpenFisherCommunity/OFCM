@@ -210,7 +210,7 @@ func TestOfcmItemOriginSurvivesBindingChange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := RecordOfcmItemOriginTx(ctx, tx, "0123456789abcdef0123456789abcdef", "origin-a", "ofcm_origin_item"); err != nil {
+	if err := OfcmItemOrigin("origin-a").Record(ctx, tx, "0123456789abcdef0123456789abcdef", "ofcm_origin_item"); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -220,7 +220,7 @@ func TestOfcmItemOriginSurvivesBindingChange(t *testing.T) {
 	check := func(owner, want int64) {
 		t.Helper()
 		def, err := db.GetItemDefForItem(WithItemOwner(ctx, owner), it)
-		if err != nil || def == nil || def.Category != 28 || def.ContentHash != "origin-a" || def.NumericID != want {
+		if err != nil || def == nil || def.Category != 28 || def.OfcmHash() != "origin-a" || def.NumericID != want {
 			t.Fatalf("owner %d: want original definition with id %d, got %+v err=%v", owner, want, def, err)
 		}
 	}

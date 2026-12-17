@@ -38,7 +38,7 @@ func expandFactoryItems(items []ofcmcontent.ItemDefinition, content []ofcmconten
 		item := byID[id]
 		if item == nil {
 			d, e := lookup(id)
-			if e != nil || d == nil || d.ContentHash != "" {
+			if e != nil || d == nil || d.Origin != nil {
 				return nil, fmt.Errorf("missing factory part %s", id)
 			}
 			return d, nil
@@ -51,7 +51,7 @@ func expandFactoryItems(items []ofcmcontent.ItemDefinition, content []ofcmconten
 			// An extension may itself be a template. Expand its installed
 			// parts first, so descendants inherit the completed definition.
 			base, err := resolve(item.TemplateSystemID, depth)
-			if err != nil || base == nil || base.ContentHash != "" || base.Category != item.CategoryID {
+			if err != nil || base == nil || base.Origin != nil || base.Category != item.CategoryID {
 				return nil, fmt.Errorf("invalid template %s for %s", item.TemplateSystemID, id)
 			}
 			if brand == "" {

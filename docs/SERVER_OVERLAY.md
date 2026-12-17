@@ -9,19 +9,33 @@ OFCM 不包含、不打包，也不修改维护 `rf4_server_simulator` 本体。
 ```json
 {
   "repository": "https://github.com/OpenFisherCommunity/rf4_server_simulator",
-  "ref": "main",
-  "commit": "97d95121be2724dc0bca185eca5158e42c9a9227",
+  "ref": "feat/mod-extension-points",
+  "commit": "16bb187a356b045a65122fc9c56de301a802f411",
   "stableRelease": "v0.1.13",
   "gameClientVersion": "4.0.25034",
   "goVersion": "1.27.3"
 }
 ```
 
-锁定的是**通过完整测试的提交**，不是“当前 main 的别称”。
+请按 `commit` 检出上游。`ref` 记录该提交的来源，`stableRelease` 仅作正式版参考。此版本需要基于 `d569238e` 增加的物品目录和来源接口，单独检出 `d569238e` 或正式版不包含这些接口。
 
-从 `5cdae93e` 升级时，请为 `97d95121` 准备干净的 checkout，应用本版补丁后重新构建
-`cmd/ofcm-gateway` 和 `cmd/ofcm-gameserver`。新基线保留上游工坊在线计时和登录表单处理。
-旧版 Overlay 仍需配套旧提交。
+从 `97d95121` 升级时，请准备干净的上游检出，应用同版 Overlay，重新构建并同时更新 `cmd/ofcm-gateway` 和 `cmd/ofcm-gameserver`。不要向已叠加旧版补丁的工作区重复应用。已有来源记录可继续使用，本次不增加迁移。
+
+## 物品扩展接口
+
+`gameserver.NewServer` 在启动时注入 [OfcmItemCatalog](../server/overlay/files/internal/store/ofcm_item_catalog.go)。接口只在本地 Go 进程内调用，Mod 包不能注册回调或取得数据库连接。原版服务端不注入目录，无需 OFCM 配置或运行表。
+
+| 操作 | RF4SS 负责 | OFCM 负责 |
+| --- | --- | --- |
+| 按编号或系统 ID 查询 | 先查静态定义，只有查无记录才调用 `ItemCatalog.ByNumericID` 或 `ByItemID` | 查询当前玩家已接受且未过期的内容绑定 |
+| 批量品类与同类列表 | `Categories` 每批最多传入 500 个缺项，`ListByCategory` 在静态列表后追加定义 | 仅返回当前绑定中的扩展物品，安装和绑定时排除与静态定义的冲突 |
+| 读取已有实例 | `ForItem` 提供实例及所有者，跨玩家时将活动目录所有者设为 0 | 按 GUID 读取创建时的内容哈希，只在品类和配置类型兼容时换算显示编号 |
+| 发放、拆分与自动补饵 | 保存物品行后在同一事务调用 `ItemOrigin.Record`，拆出的子件继承来源 | 将新 GUID 关联到原内容哈希，写入失败时将错误交还上游回滚 |
+| 发放合堆与拆件退回 | 校验玩家、容器、原料和数量，按原顺序选择候选 | `ItemOrigin.CanMerge` 比较候选定义，缺失来源或定义不兼容时拒绝合并 |
+
+事务内的查询复用传入的 `ItemQuery`。适配器不再开连接或自行提交。自动补饵对扩展饵料记录稳定的系统 ID，避免重绑后误用分配到旧编号的另一种饵。原版和旧补充记录仍按数字编号查找。
+
+登录协商、背包可见性、商店投放、地图和鱼群规则仍由 Overlay 管理。这些规则依赖内容包、会话或授权状态，不能由通用物品目录替代。配置校验、内部隧道消息和 OFCM 运行表清单分别维护在 `files/internal/config`、`files/internal/tunnel` 和 `files/internal/store`。
 
 ## 表归属检查
 
@@ -31,7 +45,7 @@ OFCM 不包含、不打包，也不修改维护 `rf4_server_simulator` 本体。
 
 ```powershell
 git clone https://github.com/OpenFisherCommunity/rf4_server_simulator.git D:\Code\rf4_server_simulator
-git -C D:\Code\rf4_server_simulator checkout 97d95121be2724dc0bca185eca5158e42c9a9227
+git -C D:\Code\rf4_server_simulator checkout 16bb187a356b045a65122fc9c56de301a802f411
 .\server\overlay\apply.ps1 -Target D:\Code\rf4_server_simulator
 ```
 

@@ -1,7 +1,7 @@
 {
   "repository": "https://github.com/OpenFisherCommunity/rf4_server_simulator",
-  "ref": "main",
-  "commit": "97d95121be2724dc0bca185eca5158e42c9a9227",
+  "ref": "feat/mod-extension-points",
+  "commit": "16bb187a356b045a65122fc9c56de301a802f411",
   "observedAt": "2026-12-17",
   "stableRelease": "v0.1.13",
   "gameClientVersion": "4.0.25034",
