@@ -148,6 +148,8 @@ internal static class RuntimeDoctor
             Check("playerTools.missing", "tools/ofcm/scene/python.exe");
             Check("playerTools.missing", "tools/ofcm/scene/ofcm_native_scene.py");
             Check("playerTools.missing", "tools/ofcm/scene/ofcm_rebase.py");
+            Check("playerTools.missing", "tools/ofcm/scene/ofcm_water_scene.py");
+            Check("playerTools.missing", "tools/ofcm/scene/requirements-win-x64.txt");
         }
 
         OfcmSafetyDecision policy;

@@ -3,7 +3,7 @@ param(
     [switch]$IncludeSampleMod,
     [switch]$IncludeMetadata,
     [switch]$SkipInterop,
-    [string]$ArtifactName = 'OFCM-BepInEx-win-x64-0.8.0',
+    [string]$ArtifactName = 'OFCM-BepInEx-win-x64-0.9.0',
     [string]$UnityInteropRoot = '',
     [string]$MetadataSource = '',
     [string]$Python = 'python'

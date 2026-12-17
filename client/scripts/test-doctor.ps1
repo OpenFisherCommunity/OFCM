@@ -70,6 +70,11 @@ try {
     Set-Fixture 'tools/ofcm/scene/python.exe' 'placeholder'
     Set-Fixture 'tools/ofcm/scene/ofcm_native_scene.py' 'placeholder'
     Set-Fixture 'tools/ofcm/scene/ofcm_rebase.py' 'placeholder'
+    if ((Read-Report 1).issues.path -notcontains 'tools/ofcm/scene/ofcm_water_scene.py') {
+        throw 'Independent map tools were not diagnosed'
+    }
+    Set-Fixture 'tools/ofcm/scene/ofcm_water_scene.py' 'placeholder'
+    Set-Fixture 'tools/ofcm/scene/requirements-win-x64.txt' 'placeholder'
     $mod = 'Mods/OFCM/example.test/mod.json'
     Set-Fixture $mod '{'
     if ((Read-Report 1).issues.code -notcontains 'mods.manifest') { throw 'Invalid manifest accepted' }

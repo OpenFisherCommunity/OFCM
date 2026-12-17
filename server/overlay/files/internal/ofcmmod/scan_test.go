@@ -133,3 +133,18 @@ func TestScanAllowsServerOnlySplitPackage(t *testing.T) {
 		t.Fatalf("result=%+v", result)
 	}
 }
+
+func TestScanMixedAPIWorld(t *testing.T) {
+	root := t.TempDir()
+	writePackage(t, root, "demo.fish", `{"id":"demo.fish","version":"1.0.0","apiVersion":"0.8.0"}`, nil)
+	writePackage(t, root, "demo.lake", `{"id":"demo.lake","version":"1.0.0","apiVersion":"0.9.0","dependencies":["demo.fish"]}`, nil)
+	scan, err := Scan(root, ScanOptions{OfcmAPIVersion: "0.8.0, 0.9.0"})
+	if err != nil || len(scan.Packages) != 2 {
+		t.Fatalf("expected a two-package world, got %+v: %v", scan, err)
+	}
+	for _, pin := range []string{"0.8.0", "0.9.0", "0.8.0,0.9.01"} {
+		if _, err := Scan(root, ScanOptions{OfcmAPIVersion: pin}); err == nil {
+			t.Errorf("accepted both packages with API restriction %q", pin)
+		}
+	}
+}

@@ -144,7 +144,9 @@ OFCM 在真实游戏物品目录中按稳定顺序为所有已启用 Mod 分配�
 带 `spot` 的传送请求
 和地图鱼种名册依次使用 `serverLocationKey`、`mapKey`、`sceneName`。
 
-### 登记独立旅行地点
+### 登记旅行地点
+
+0.9 新建独立水域请使用 [independent 模式](INDEPENDENT_WATERS.md)。它拥有自己的旅行键、场景、钓区和存档位置，可直接前往其他水域。下文的 `templateLevelKey` 属于旧版模板模式。
 
 在客户端和服务端的地图 `data` 里加入相同的 `travel`，重新安装服务端包。
 服务端需要声明 `content.maps` 能力。地点键、场景名和模板键长度为 1 到 128，

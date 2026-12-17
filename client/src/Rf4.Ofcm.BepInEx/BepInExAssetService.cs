@@ -16,7 +16,8 @@ internal sealed partial class BepInExAssetService : IAssetService
         string AssetPath,
         IReadOnlyList<string> Dependencies,
         AssetBundleMetadata Metadata,
-        AssetContentKind Kind = AssetContentKind.Generic);
+        AssetContentKind Kind = AssetContentKind.Generic,
+        MapContentDefinition? Map = null);
 
     private readonly ManualLogSource _log;
     private readonly Dictionary<string, object> _loadedBundles = new(StringComparer.Ordinal);
@@ -32,6 +33,9 @@ internal sealed partial class BepInExAssetService : IAssetService
         _host.Content.Assets.Any(asset => asset.IsAssetOverride &&
             string.Equals(asset.SourceBundle, "maps", StringComparison.OrdinalIgnoreCase)),
         enableLegacyGeneric);
+    private bool _gearMetadataFailed;
+    private readonly Dictionary<string, GearModelRoute> _gearIdentity = new(StringComparer.Ordinal);
+    internal bool HasGearModel(string systemId) => _gearIdentity.ContainsKey(systemId);
     private readonly Dictionary<string, MapContentDefinition> _mapsByScene = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _scenePaths = new(StringComparer.Ordinal);
     private readonly HashSet<string> _loading = new(StringComparer.Ordinal);
@@ -64,11 +68,16 @@ internal sealed partial class BepInExAssetService : IAssetService
         ClearGearVisuals();
         ClearMapViews();
         _singleAssets.Clear();
+        _gearIdentity.Clear();
+        _gearMetadataFailed = false;
         _mapsByScene.Clear();
         _scenePaths.Clear();
         _loadedBundles.Clear();
         _loadedBundlesByHash.Clear();
         _fishModels.Clear();
+#if OFCM_RF4_25034
+        ClearSwimmers();
+#endif
         _fishFamilies.Clear();
         _verifiedBundles.Clear();
         _assetCache.Clear();
@@ -94,6 +103,7 @@ internal sealed partial class BepInExAssetService : IAssetService
         }
         foreach (var gear in GearModelRoutes.Build(host.Content))
         {
+            _gearIdentity.Add(gear.SystemId, gear);
             _gearItems.Add(gear.ItemId, gear);
             foreach (var bundle in gear.RequestBundles)
                 _gearModels.Add(OverrideKey(bundle, gear.SystemId), gear);
@@ -103,6 +113,10 @@ internal sealed partial class BepInExAssetService : IAssetService
         {
             _assetOverrides.Add(OverrideKey("fishes", route.RequestId), route.AssetId);
             if (!route.Family) _fishModels.Add(route.AssetId);
+#if OFCM_RF4_25034
+            if (host.Content.Assets.Any(a => a.Id == route.AssetId && a.Properties.GetValueOrDefault("rig") == "legacy-swim-v1"))
+                _swimmers.Add(route.AssetId, route);
+#endif
         }
         foreach (var map in host.Content.Maps.Where(map => !string.IsNullOrWhiteSpace(map.AssetBundleFile)))
         {
@@ -111,7 +125,8 @@ internal sealed partial class BepInExAssetService : IAssetService
                 map.AssetBundleFile!,
                 map.SceneAssetPath ?? string.Empty,
                 map.Dependencies,
-                map.BundleMetadata);
+                map.BundleMetadata,
+                Map: map);
         }
         foreach (var map in host.Content.Maps)
             foreach (var alias in MapRoutes.Aliases(map))
@@ -127,6 +142,15 @@ internal sealed partial class BepInExAssetService : IAssetService
         {
             return false;
         }
+
+#if OFCM_RF4_25034
+        if (WaterRoutes.IsIndependent(map))
+        {
+            return TryGetBundle(map.Id, out var prepared) && prepared != null &&
+                ReadScenePaths(map, prepared).Contains(map.SceneAssetPath, StringComparer.OrdinalIgnoreCase) &&
+                UnityEngine.Application.CanStreamedLevelBeLoaded(map.SceneName);
+        }
+#endif
 
         if (string.IsNullOrWhiteSpace(map.AssetBundleFile))
         {
@@ -172,6 +196,28 @@ internal sealed partial class BepInExAssetService : IAssetService
         _log.LogWarning($"OFCM async asset callback failed: {exception.GetBaseException().Message}");
     }
 
+    // Metadata callbacks may be typed as GameAsset even for a typed model.
+    // Read the registered item identity rather than a localised display/asset alias.
+    internal GearModelRoute? ResolveGearRequest(object? meta, Type callback)
+    {
+        if (_gearIdentity.Count == 0 || meta == null || callback == typeof(object)) return null;
+        try
+        {
+            if (meta.GetType().GetProperty("chfafilgifj")?.GetValue(meta) is string id &&
+                _gearIdentity.TryGetValue(id, out var gear) &&
+                FindType("RF4.Client.Assets." + gear.Component) is { } component &&
+                callback.IsAssignableFrom(component))
+                return gear;
+        }
+        catch (Exception e)
+        {
+            if (!_gearMetadataFailed)
+                _log.LogWarning($"OFCM gear metadata unavailable, using native lookup: {e.GetBaseException().Message}");
+            _gearMetadataFailed = true;
+        }
+        return null;
+    }
+
     public object? TryLoadOverrideAsset(string sourceBundle, string sourceAssetId, Type componentType)
     {
         if (componentType is null ||
@@ -196,6 +242,13 @@ internal sealed partial class BepInExAssetService : IAssetService
 
         try
         {
+#if OFCM_RF4_25034
+            if (_swimmers.TryGetValue(contentId, out var swimmer))
+            {
+                var fish = RigFish(swimmer);
+                return componentType.IsInstanceOfType(fish) ? fish : null;
+            }
+#endif
             var loaded = gear == null ? LoadAsset(contentId) : PrepareGearModel(gear);
             if (loaded is null)
             {
@@ -250,14 +303,14 @@ internal sealed partial class BepInExAssetService : IAssetService
 
     public bool TryLoadMapScene(MapContentDefinition map)
     {
-        if (map is null || string.IsNullOrWhiteSpace(map.AssetBundleFile))
+        if (map is null || WaterRoutes.IsTrip(map) || string.IsNullOrWhiteSpace(map.AssetBundleFile))
         {
             return false;
         }
         if (!TryResolveMapScene(map, out var path)) return false;
         try
         {
-            if (SceneManager.LoadSceneAsync(path, LoadSceneMode.Single) != null)
+            if (SceneManager.LoadSceneAsync(path, (LoadSceneMode)0 /* Single */) != null)
             {
                 _log.LogInfo($"Loading OFCM scene from bundle: {map.Id} -> {path}");
                 return true;
@@ -411,6 +464,7 @@ internal sealed partial class BepInExAssetService : IAssetService
         }
 
         var scenes = _mapsByScene.Values
+            .Where(map => !WaterRoutes.IsTrip(map))
             .Select(map => map.SceneName)
             .Where(scene => !string.IsNullOrWhiteSpace(scene))
             .Cast<string>()
@@ -889,6 +943,11 @@ internal sealed partial class BepInExAssetService : IAssetService
             return false;
         }
         var bundleKey = spec.Metadata.Sha256 ?? contentId;
+#if OFCM_RF4_25034
+        var map = spec.Map;
+        var primary = map != null && WaterRoutes.IsIndependent(map);
+        if (primary) bundleKey = "scene:" + contentId;
+#endif
         if (!_loading.Add(contentId))
         {
             _log.LogWarning($"OFCM bundle dependency cycle detected at {contentId}.");
@@ -935,6 +994,9 @@ internal sealed partial class BepInExAssetService : IAssetService
                 return true;
             }
 
+#if OFCM_RF4_25034
+            if (primary) path = StreamedWaterScene.Prepare(map!, path, line => _log.LogInfo(line));
+#endif
             var bundleType = FindType("UnityEngine.AssetBundle");
             var loadFromFile = bundleType?.GetMethod(
                 "LoadFromFile",
@@ -1048,6 +1110,7 @@ internal sealed partial class BepInExAssetService : IAssetService
             {
                 return cached;
             }
+            // Installed packs work offline, even before the first login token.
             _downloader?.EnsureQueued(spec.Metadata.Sha256);
         }
         _log.LogWarning($"OFCM asset file not found locally or in cache: {relativePath}");

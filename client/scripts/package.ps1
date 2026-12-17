@@ -65,7 +65,9 @@ function Install-SceneRuntime([string]$Destination) {
     Invoke-BuildStep $Python @('-m','pip','install','--disable-pip-version-check','--no-compile','--no-deps',
         '--target', "$Destination\packages", '-r', "$client\tools\native\requirements-win-x64.txt")
     Add-Content "$Destination\python311._pth" -Value "`npackages" -Encoding ascii
-    Copy-Item "$client\tools\native\ofcm_native_scene.py" $Destination
+    Copy-Item "$client\tools\native\ofcm_native_scene.py","$client\tools\native\ofcm_water_scene.py" $Destination
+    Copy-Item "$client\tools\native\requirements-win-x64.txt" $Destination
+    Invoke-BuildStep "$Destination\python.exe" @('-I', '-B', "$Destination\ofcm_water_scene.py", '--check-runtime')
     Copy-Item "$client\tools\bundle\ofcm_rebase.py" $Destination
     Invoke-BuildStep "$Destination\python.exe" @('-I', '-B', "$Destination\ofcm_rebase.py", '--help')
     Invoke-BuildStep "$Destination\python.exe" @('-B', "$Destination\ofcm_native_scene.py", '--help')
@@ -95,9 +97,16 @@ function Build-Sdk {
     }
     $bundle = New-PackageDirectory "$dist\tools\bundle"
     Copy-Item "$client\tools\bundle\ofcm_bundle.py","$client\tools\bundle\ofcm_rebase.py","$client\tools\bundle\requirements.txt" $bundle
+    $helpers = New-PackageDirectory "$dist\unity\Shared"
+    Copy-Item "$repo\sdk\unity\Shared\WaterFixtures.cs","$repo\sdk\unity\Shared\WaterLanding.cs" $helpers
+    $editor = New-PackageDirectory "$dist\unity\Editor"
+    Copy-Item "$repo\sdk\unity\Editor\WaterSurvey.cs","$repo\sdk\unity\Editor\WaterTextures.cs" $editor
+    $checks = New-PackageDirectory "$dist\unity\Checks\Editor"
+    Copy-Item "$repo\sdk\unity\Checks\Editor\WaterSurveyChecks.cs" $checks
+    Copy-Item "$repo\sdk\unity\README.md" "$dist\unity"
     $docs = New-PackageDirectory "$dist\docs"
     foreach ($name in 'SDK','MOD_AUTHORING','MOD_MANIFEST','INTEGRATION_PATTERNS','CONTENT_API',
-        'CONTENT_NEGOTIATION','ASSET_RESOURCE_SPEC','NATIVE_MOD_ABI','SIGNING','SECURITY') {
+        'CONTENT_NEGOTIATION','INDEPENDENT_WATERS','PLACEMENTS','ASSET_RESOURCE_SPEC','NATIVE_MOD_ABI','SIGNING','SECURITY') {
         Copy-Item "$repo\docs\$name.md" $docs
     }
     (Get-Content "$repo\docs\SDK.md" -Raw).Replace('(SIGNING.md)', '(docs/SIGNING.md)') |
@@ -133,12 +142,15 @@ function Build-Client {
     [IO.Compression.ZipFile]::ExtractToDirectory($archive, $dist)
     if ($CompileContracts) {
         $UnityInteropRoot = New-PackageDirectory "$repo\artifacts\build\$ArtifactName\refs-$([guid]::NewGuid())"
-        foreach ($name in 'Il2Cppmscorlib','UnityEngine.CoreModule','UnityEngine.TextRenderingModule',
-            'UnityEngine.AudioModule','UnityEngine.UIModule','UnityEngine.UI') {
+        foreach ($name in 'Il2Cppmscorlib','UnityEngine.CoreModule','UnityEngine.UIModule',
+            'UnityEngine.AudioModule','UnityEngine.TextRenderingModule','UnityEngine.UI',
+            'UnityEngine.AnimationModule','UnityEngine.PhysicsModule','UnityEngine.TerrainModule',
+            'Unity.InputSystem','Crest','CrestOldRF4','Assembly-CSharp') {
             Invoke-BuildStep $dotnet @('build', "$client\compile-contracts\Contracts.csproj", '-c', 'Release',
                 "-p:Contract=$name", "-p:BepInExRoot=$dist", "-p:EngineRefs=$UnityInteropRoot",
                 "-p:BaseIntermediateOutputPath=obj/$name/", '-o', $UnityInteropRoot)
         }
+        & "$client\compile-contracts\bind-names.ps1" -ReferenceRoot $UnityInteropRoot -LoaderRoot $dist
     }
     Invoke-BuildStep $dotnet @('build', "$client\src\Rf4.Ofcm.BepInEx", '-c', $Configuration,
         "-p:UnityInteropRoot=$UnityInteropRoot", "-p:BepInExRoot=$dist", '-p:DebugType=None')
@@ -213,7 +225,12 @@ $files = foreach ($file in Get-ChildItem $dist -File -Recurse -Force | Sort-Obje
 }
 $manifest = [ordered]@{ schema=1; target=$Target; apiVersion=$api; nativeAbi=1; gameVersion=$game; platform='win-x64' }
 if ($Target -ne 'Sdk') {
+    # Query only our freshly built CLI. Installers can plan offline without executing the archive.
+    $report = & "$dist\tools\ofcm\ofcm.exe" validate "$dist\Mods\OFCM" --json | ConvertFrom-Json
+    if ($LASTEXITCODE -or !$report.ok -or $report.runtime.apiVersion -cne $api -or
+        !$report.runtime.client.Count) { throw 'Invalid packaged runtime contract' }
     $manifest.framework = [ordered]@{
+        features = @($report.runtime.client)
         schema=1; bepInExVersion=$loaderVersion; unityVersion='2022.3.62f3'
         requiredInterop=$requirements.requiredInterop
         interop=if ($files.component -contains 'interop') { 'bundled' } else { 'local' }

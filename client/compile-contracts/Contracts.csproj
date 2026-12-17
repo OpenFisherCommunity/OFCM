@@ -7,6 +7,8 @@
     <AssemblyVersion>0.0.0.0</AssemblyVersion>
     <AssemblyVersion Condition="'$(Contract)' == 'Il2Cppmscorlib'">4.0.0.0</AssemblyVersion>
     <AssemblyVersion Condition="'$(Contract)' == 'UnityEngine.UI'">1.0.0.0</AssemblyVersion>
+    <AssemblyVersion Condition="'$(Contract)' == 'Assembly-CSharp'">1.0.0.0</AssemblyVersion>
+    <AssemblyVersion Condition="'$(Contract)' == 'Unity.InputSystem'">1.14.2.0</AssemblyVersion>
     <ProduceReferenceAssembly>false</ProduceReferenceAssembly>
     <ProduceOnlyReferenceAssembly>true</ProduceOnlyReferenceAssembly>
     <DebugType>none</DebugType>

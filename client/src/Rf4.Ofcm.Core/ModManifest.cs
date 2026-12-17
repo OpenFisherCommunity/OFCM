@@ -29,6 +29,7 @@ public sealed class ModManifest
     public string Name { get; init; } = string.Empty;
     public string Version { get; init; } = string.Empty;
     public string ApiVersion { get; init; } = string.Empty;
+    public Rf4.Ofcm.Api.OfcmRuntimeRequirements RequiresRuntime { get; init; } = Rf4.Ofcm.Api.OfcmRuntimeRequirements.None;
     public string GameVersion { get; init; } = "*";
     public string Scope { get; init; } = ModScopes.Player;
     public string Runtime { get; init; } = ModRuntimeKinds.None;
@@ -60,6 +61,7 @@ public sealed class ModManifest
         Name = Name,
         Version = Version,
         ApiVersion = ApiVersion,
+        RequiresRuntime = RequiresRuntime,
         GameVersion = GameVersion,
         Scope = Scope,
         Runtime = Runtime,
