@@ -1,160 +1,79 @@
-# OFCM
+# OFCM · OpenFisherCommunityMods
 
-**OpenFisherCommunityMods（OFCM）** 是面向 **RF4 单机模拟器 / rf4mock / 离线研究环境** 的 Mod 宿主、治理层和双端内容扩展平台。
+OFCM 是 RF4 本地模拟器的 Mod 框架。你可以做一张有独立钓区和港口商店的地图，也可以只发布一种鱼、一根钓竿或一个客户端工具。不同作者的内容可以在同一个世界里组合，由服主决定投放位置。
 
-OFCM 不把 RF4 的混淆内部结构伪装成一套永久稳定的游戏 API。它提供的是可重复的接入与治理手段：Mod 可以走托管代码、Native Hook、声明式内容或服务端 sidecar，OFCM 负责发现、排序、启停、失败隔离、内容哈希、签名、玩家级隔离、RPC/SSE 和服务端准入。
+**[下载预览包](https://github.com/OpenFisherCommunity/OFCM/releases)** · [社区 Mod 名录](community-mods/README.md) · [安装指南](docs/INSTALL.md) · [SDK 快速开始](docs/SDK.md) · [文档索引](docs/README.md) · [Discord 与 QQ 群](https://github.com/OpenFisherCommunity/.github/blob/main/profile/README.md#交流与贡献)
 
-> OFCM 只能用于单机模拟器或离线环境。项目不连接官方服务器，不修改或分发 `GameAssembly.dll`，也不承诺 Mod 代码是安全的沙箱。
+> 仅用于自备的 RF4 **4.0.25034** 离线副本、本地模拟器或 `rf4mock`。请勿连接官方服务器。OFCM 不分发游戏文件，不修改或分发 `GameAssembly.dll`。代码型 Mod 可以执行任意代码，安装前请核实来源。[安全说明](docs/SECURITY.md)
 
-## 能力
+## 怎么开始
 
-- 四种运行方式：`managed`、`native`、`declarative`、`sidecar`。
-- `mod.json` 清单、依赖排序、循环检测、作用域日志、内容回滚和生命周期。
-- 玩家级内容隔离：`contentHash + contentId` 寻址，numeric ID 按玩家绑定。
-- 物品、钓具、地图、鱼种/地图名册、POI、商店、AssetBundle、原生客户端场景补丁、聊天命令和 RPC 扩展。
-- 客户端与服务端的 HTTPS 握手、内容哈希、能力校验和 realtime 会话准入。
-- 带 Bearer 鉴权、超时和限速的 RPC，以及 SSE 服务端事件。仅使用声明式内容包时也可调用内置的商店购买和地图传送 RPC。
-- 服务端 Web Manager：流式安装单个 [MOD ZIP](docs/MOD_MANAGER.md)（最大 1 GiB）、启停、隔离卸载、恢复、永久删除、Trust Store 和 Hook 状态。
-- 原生客户端补丁 CLI：`plan` / `apply` / `verify` / `restore`，带基础哈希、事务备份和跨 Mod 目标冲突检测。
-- Ed25519 包签名、密钥 ID、信任库和撤销。
-- 服务端以 Overlay 形式叠加到用户自己的 `rf4_server_simulator` 上，不复制上游本体。
+**想直接玩社区 Mod？** 在 Windows 上可用 [RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB/releases/latest) 新建环境、选择 Mod、检查前置和冲突，再按预览安装。客户端增强需要匹配的本机 `BepInEx/interop` 文件。[Hub 增强组件指南](https://github.com/OpenFisherCommunity/RF4_HUB/blob/main/docs/guide.md#首次准备增强组件)
 
-## 仓库结构
+手动安装或开发时，在同一次 [Release](https://github.com/OpenFisherCommunity/OFCM/releases) 的 Assets 中按需选择，用 `SHA256SUMS.txt` 核对下载。标有 **Pre-release** 的构建供离线测试。
 
-```text
-client/                 C# API、Core、BepInEx 适配器、CLI、测试和打包脚本
-server/overlay/         固定上游提交的补丁、独立 Go 模块和应用工具
-sdk/native/             Native ABI 头文件
-samples/                Native 示例；client/samples/ 内含托管示例（远程商店、地图传送）
-community-mods/         社区 Mod 名录：已收录 Mod 列表与提交指引
-docs/                   最终态架构、构建、作者和安全文档
-scripts/                仓库级验证脚本
+| 用途 | 下载文件 | 下一步 |
+| --- | --- | --- |
+| 给离线客户端加载 Mod | `OFCM-Client-win-x64.zip` | [安装 Client](docs/INSTALL.md#客户端)，让 `Mods/OFCM/<id>/` 直接包含 `mod.json`，启动前依次运行 `doctor` 和 `prepare`。 |
+| 制作和检查 Mod | `OFCM-Sdk-win-x64.zip` | [创建项目](docs/SDK.md)。纯内容包无需编译器，托管 C# 项目需要 .NET 10 SDK。 |
+| 给服务端增加 Mod 支持 | `OFCM-ServerOverlay.zip` | 按[锁定的上游版本](server/overlay/upstream.lock.json)准备 [rf4_server_simulator](https://github.com/OpenFisherCommunity/rf4_server_simulator) 源码，应用[补丁](docs/SERVER_OVERLAY.md)后构建。Overlay 不能直接当作服务端启动。 |
+
+## 独立水域与跨包投放
+
+[社区名录](community-mods/README.md)已收录「威海 · 青屿湾」这样的独立海钓地图，也有远程商店、地图传送和跳过开场等工具。名录只提供索引，收录不代表安全审查。
+
+- **地图作者**可定义场景、出生点、地图预览、陆地和岛屿、钓区水深、鱼种权重及服务点。独立水域要求客户端、网关和游戏服务端都支持 OFCM **0.9.0**。[独立水域规范](docs/INDEPENDENT_WATERS.md) · [资源规范](docs/ASSET_RESOURCE_SPEC.md)
+- **鱼种与物品作者**可以单独发布内容。地图和商店可以引用其他包提供的对象，请在[清单](docs/MOD_MANIFEST.md)中声明依赖和所需能力。[内容 API](docs/CONTENT_API.md)
+- **服主**在 [Web Manager](docs/MOD_MANAGER.md) 安装并启用相关包，按提示重启后进入[投放管理中心](docs/PLACEMENTS.md)。例如，把一种鱼投放到指定钓区并设定相对权重，或只在港口渔具店上架一根新竿并定价。规则随当前世界保存，可暂停或撤回。
+
+仅安装额外内容包不会让每片水域都出现新鱼，也不会让所有商店自动上架新装备。跨包投放需要明确选择目标。
+
+## 做第一个内容包
+
+解压 SDK，在 PowerShell 7 中将 `$dev` 改成实际路径，在空工作目录中执行以下命令。
+
+```powershell
+$dev = 'D:\Tools\OFCM-SDK\bin\ofcm-dev.exe'
+& $dev new community.example.catalog .\Catalog --template declarative
+if ($LASTEXITCODE) { throw '创建失败' }
+& $dev check .\Catalog --json
+if ($LASTEXITCODE) { throw '请先修正检查报告中的错误' }
+& $dev pack .\Catalog .\Catalog.zip
 ```
 
-## 兼容基线
+生成的 `Catalog.zip` 用于验证双端内容注册和哈希。编辑 `Catalog/shared/content.json` 后重新检查，用新的文件名打包。模板本身不会生成可购买的商品。
 
-| 项目 | 版本 |
-|---|---|
-| RF4 客户端 | `4.0.25034` |
-| BepInEx | `6.0.0-be.793+dbc82f0` |
-| Unity | `2022.3.62f3` |
-| OFCM API | `0.9.0`，兼容 0.8 清单 |
-| rf4_server_simulator | `main@97d95121be2724dc0bca185eca5158e42c9a9227` |
-| 钓组装配 | 换客户端后按物品原定义识别竿型和鱼饵，见[钓组与拆分](docs/SERVER_OVERLAY.md#钓组与拆分) |
-| 双端内容包 | 握手支持顶层 `contentFiles` 和 `client.contentFiles`，见[版本检查](docs/SERVER_OVERLAY.md#双端内容包的版本检查) |
-| 背包物品 | 更换客户端后，已购物品按玩家当前目录显示，见[物品编号](docs/SERVER_OVERLAY.md#背包物品编号)；[同类物品合并](docs/SERVER_OVERLAY.md#可堆叠物品)保留原来源 |
-| 独立地图与跨包投放 | [独立水域](docs/INDEPENDENT_WATERS.md)支持 0.9.0 运行能力协商，按世界、钓区和柜台管理[对象投放](docs/PLACEMENTS.md) |
-| 存档兼容 | 支持首次初始化与已完成 OFCM 迁移的数据库，见[表归属检查](docs/SERVER_OVERLAY.md#表归属检查) |
-| 稳定发布基线 | `v0.1.13` |
-| Go | `1.27.3` |
+| 要扩展的内容 | 开发入口 |
+| --- | --- |
+| 地图、鱼种、商品等数据（`declarative`） | [声明式内容与清单](docs/MOD_MANIFEST.md) · [Mod 开发指南](docs/MOD_AUTHORING.md) |
+| C# 交互和工具（`managed`） | [托管示例](client/samples/README.md) · [集成方式](docs/INTEGRATION_PATTERNS.md) |
+| 原生插件（`native`） | [Native ABI](docs/NATIVE_MOD_ABI.md) · [最小示例](samples/native-basic/) |
+| 服务端独立进程（`sidecar`）与双端通信 | [架构](docs/ARCHITECTURE.md) · [内容协商、RPC 与 SSE](docs/CONTENT_NEGOTIATION.md) |
 
-上游移动后，必须重新生成 Overlay patch 并经干净 checkout 全量测试，不能只改锁文件版本号。
+发布前请检查依赖、游戏版本和双端要求。可使用 [Ed25519 签名](docs/SIGNING.md)，再按[收录说明](community-mods/README.md#如何提交你的-mod)提交作品。
 
-## 按角色开始
+## 兼容性与运行方式
 
-从 [GitHub Releases](https://github.com/OpenFisherCommunity/OFCM/releases) 下载已构建的文件。玩家选 `OFCM-Client-win-x64.zip`，作者选 `OFCM-Sdk-win-x64.zip`，服主选 `OFCM-ServerOverlay.zip`。标记为 Pre-release 的版本用于离线测试，仅保留最近一版。下载后可用同页的 `SHA256SUMS.txt` 校验。GitHub 自动生成的 Source code 为源码快照。
+| 组件 | 当前基线 |
+| --- | --- |
+| RF4 / Unity / BepInEx | `4.0.25034` / `2022.3.62f3` / `6.0.0-be.793+dbc82f0` |
+| OFCM API | `0.9.0`，兼容满足能力要求的 0.8 清单。独立水域需 0.9 双端支持。 |
+| 服务端 Overlay | [锁文件](server/overlay/upstream.lock.json)指定的 rf4_server_simulator [`97d95121`](https://github.com/OpenFisherCommunity/rf4_server_simulator/commit/97d95121be2724dc0bca185eca5158e42c9a9227) · Go `1.27.3` |
+| 工具链 | .NET 10 SDK x64 · PowerShell 7.2+。BepInEx 适配器目标为 `net6.0`。 |
 
-| 我想做什么 | 当前入口 | 日常操作范围 |
-|---|---|---|
-| 在客户端加载 Mod | [安装与运行](docs/INSTALL.md) | 将成品解压到 `Mods/OFCM/<id>/`，确保该目录直接包含 `mod.json`。按需应用启动前补丁，查看 `BepInEx/LogOutput.log` |
-| 制作 Mod | [SDK 快速开始](docs/SDK.md) · [Mod 开发](docs/MOD_AUTHORING.md) · [清单](docs/MOD_MANIFEST.md) · [示例](client/samples/README.md) | 解压 Sdk，使用 `bin/ofcm-dev.exe new` 创建项目。托管项目用 `build` 生成 ZIP，纯内容目录用 `check` 和 `pack` |
-| 管理模拟器上的 Mod | [服务端部署](docs/INSTALL.md#服务端) · [Web Manager](docs/MOD_MANAGER.md) | 使用已集成 OFCM 的服务端、`gateway.ofcm` 和本机管理页 |
-| 构建或维护 OFCM | [构建](docs/BUILD.md) · [服务端 Overlay](docs/SERVER_OVERLAY.md) | 宿主、工具、上游集成和发布脚本 |
+宿主根据 `mod.json` 解析依赖并确定加载顺序。某个 Mod 加载失败时，宿主会隔离故障并记录日志。包可以只在一端运行，也可以在两端共享契约。双端连接时会核对内容哈希和能力，物品按玩家和内容来源匹配，库存、价格、鱼获及结算由模拟器确认。切换内容组合前请备份存档，详见[版本检查](docs/SERVER_OVERLAY.md#双端内容包的版本检查)与[背包物品编号](docs/SERVER_OVERLAY.md#背包物品编号)。
 
-分发时选择 **Client**（玩家）或 **Sdk**（作者），**Staging** 仅供本机联调。客户端包不含游戏文件及本地 interop。构建与验收见[打包](docs/BUILD.md#打包)，组件归属与后续工作见[分层规划](plans/RUNTIME_TOOLCHAIN.md)。
+Web Manager 支持安装单个最大 1 GiB 的 Mod ZIP、启停、隔离卸载、恢复和管理信任库。原生补丁支持计划、应用、校验和还原，升级前请按[安装指南](docs/INSTALL.md)恢复旧补丁。
 
-## 从源码构建与测试
+## 参与框架开发
 
-### 客户端测试
-
-需要 .NET 10 SDK。API 和 Core 多目标 `net6.0;net10.0`；BepInEx 插件保持 `net6.0` 以匹配宿主运行时；测试和 CLI 统一为 `net10.0`。
+下列客户端测试可在仓库根目录运行，无需游戏文件。
 
 ```powershell
 dotnet build .\client\tests\Rf4.Ofcm.Tests\Rf4.Ofcm.Tests.csproj -c Debug
 dotnet run --project .\client\tests\Rf4.Ofcm.Tests\Rf4.Ofcm.Tests.csproj -c Debug --no-build
 ```
 
-完整 BepInEx 构建还需要 BepInEx 和从自有客户端生成的 interop：
+用 `.\server\overlay\verify.ps1` 在独立副本中验证锁定的上游和补丁。切换上游版本时需要重新生成并验证补丁。完整插件编译、interop 前提和发行包制作见[构建说明](docs/BUILD.md)。
 
-```powershell
-.\client\scripts\fetch-bepinex.ps1
-$env:UnityInteropRoot = 'D:\path\to\interop-rf4-4.0.25034'
-dotnet build .\client\OFCM.sln -c Debug
-```
-
-### 服务端 Overlay
-
-OFCM 不包含上游源码。先准备自己的 checkout，再应用锁定补丁：
-
-```powershell
-git clone https://github.com/OpenFisherCommunity/rf4_server_simulator.git D:\Code\rf4_server_simulator
-git -C D:\Code\rf4_server_simulator checkout 97d95121be2724dc0bca185eca5158e42c9a9227
-.\server\overlay\apply.ps1 -Target D:\Code\rf4_server_simulator
-```
-
-独立验证：
-
-```powershell
-.\server\overlay\verify.ps1
-```
-
-### 构建发行包（PowerShell 7.2+）
-
-```powershell
-.\client\scripts\package.ps1 -Target Client -Python C:\Python311\python.exe
-.\client\scripts\package.ps1 -Target Sdk
-```
-
-产物写入仓库根目录的 `artifacts/`，不会进入 Git。
-
-## Mod 包模型
-
-一个包可以同时有客户端、服务端和共享契约：
-
-```text
-community.example.lake/
-  mod.json
-  client/
-  server/
-  shared/
-```
-
-- `client-only`：只有客户端表现或本地内容。
-- `server-only`：只注册服务端规则或后台任务。
-- `both`：最高优先级；两端 contract 必须匹配。
-
-客户端不是权威数据源。库存、鱼获、价格、结算和奖励必须由模拟器确认；客户端 Mod 提交请求，服务端 Mod 返回动作意图，由 OFCM host 校验并执行。
-
-## 示例与社区 Mod
-
-**示例 Mod**（可直接安装、可当模板 fork）：
-
-- [`client/samples/`](client/samples/README.md) — 托管示例：综合入门
-  （SampleMod）、远程商店（RemoteShopSample）、地图传送（MapTeleportSample）
-- [`samples/native-basic/`](samples/native-basic) — Native Mod 示例
-
-每个示例都附带独立的 README，说明功能、安装步骤与用到的 OFCM 能力。
-
-**社区 Mod 名录**：[`community-mods/`](community-mods/README.md) 收录社区发布的
-Mod 列表与仓库地址。欢迎 Mod 作者提交 PR 收录你的作品——收录要求与条目格式见
-名录 README。名录只做展示与索引，不代表维护者对安全性的背书。
-
-## 文档
-
-- [文档索引](docs/README.md)
-- [架构](docs/ARCHITECTURE.md)
-- [构建](docs/BUILD.md)
-- [安装与运行](docs/INSTALL.md)
-- [Mod 开发](docs/MOD_AUTHORING.md)
-- [清单规范](docs/MOD_MANIFEST.md)
-- [内容与聊天 API](docs/CONTENT_API.md)
-- [Native ABI](docs/NATIVE_MOD_ABI.md)
-- [客户端/服务端协议](docs/CONTENT_NEGOTIATION.md)
-- [服务端 Overlay](docs/SERVER_OVERLAY.md)
-- [Mod Manager](docs/MOD_MANAGER.md)
-- [签名](docs/SIGNING.md)
-- [安全边界](docs/SECURITY.md)
-
-## 许可证
-
-MIT。见 [LICENSE](LICENSE)。
+[贡献指南](CONTRIBUTING.md) · [报告问题](https://github.com/OpenFisherCommunity/OFCM/issues) · [安全问题](SECURITY.md) · [MIT 许可证](LICENSE)
