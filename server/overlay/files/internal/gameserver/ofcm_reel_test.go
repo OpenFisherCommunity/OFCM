@@ -109,7 +109,7 @@ func TestOfcmFactoryPartPreservesIdentityWhenCatalogChanges(t *testing.T) {
 		if tree.Fields[fieldIdxByCS(tree.Class, csNumericID)].U32() != 50102 || part.Fields[fieldIdxByCS(part.Class, csNumericID)].U32() != 50101 || part.Fields[fieldIdxByCS(part.Class, csGUID)].Hex != uuidLike(saved.GUID, slot) {
 			t.Fatal("outgoing IDs must match this client's catalog without replacing the slot")
 		}
-		if original := s.nestedItemDef(ctx, child); original == nil || original.ItemID != "test.spool" || original.ContentHash != "first" {
+		if original := s.nestedItemDef(ctx, child); original == nil || original.ItemID != "test.spool" || original.OfcmHash() != "first" {
 			t.Errorf("physics used another item after rebinding %s", hash)
 		}
 	}

@@ -166,8 +166,8 @@ func TestOfcmStackKeepsItsOriginalDefinition(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if row.Qty != want || def.ContentHash != origin {
-					t.Errorf("want %s x%d; got %s x%d", origin, want, def.ContentHash, row.Qty)
+				if row.Qty != want || def.OfcmHash() != origin {
+					t.Errorf("want %s x%d; got %s x%d", origin, want, def.OfcmHash(), row.Qty)
 				}
 			}
 			activate("first", `{"quality":1}`, 16434)

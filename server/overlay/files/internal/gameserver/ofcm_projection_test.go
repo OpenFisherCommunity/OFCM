@@ -49,6 +49,13 @@ func TestOfcmConsumableUsesNativeRulesAndKeepsIdentity(t *testing.T) {
 		t.Fatal(tea)
 	}
 	check(s.DB.BindOfcmItemNumericIDs(ctx, 1000001, "tea-v1", []store.OfcmItemBinding{{SystemID: def.ItemID, NumericID: 50130}}))
+	assertPlayerFull(t, drinkUseTestCtx(t, s, 80, tea.GUID, 0), hItemUse)
+	before, err := s.DB.GetItemByGUID(ctx, tea.GUID)
+	check(err)
+	if before.Qty != 2 {
+		t.Fatal("full player consumed tea")
+	}
+	setSatiety(t, s, 0.5)
 	for i := 0; i < 2; i++ {
 		body, handled := s.useAlcoholDrink(drinkUseTestCtx(t, s, 81, tea.GUID, 0))
 		if !handled || len(body) == 0 {
@@ -57,7 +64,7 @@ func TestOfcmConsumableUsesNativeRulesAndKeepsIdentity(t *testing.T) {
 	}
 	row, err := s.DB.EnsurePlayerCondition(ctx, 1000001)
 	check(err)
-	if math.Abs(row.Comfort-0.4) > 1e-8 || row.Primary != 1 || row.Secondary != 1 {
+	if math.Abs(row.Comfort-0.4) > 1e-8 || row.Primary != 1 || row.Secondary != 0.5 {
 		t.Fatal(row)
 	}
 	saved, err := s.DB.GetItemByGUID(ctx, tea.GUID)

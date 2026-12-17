@@ -37,7 +37,7 @@ func (s *Server) ofcmGearDef(ctx context.Context, itemID, guid string) *store.It
 		return nil
 	}
 	def, _ := s.DB.GetItemDefByItemID(ctx, itemID)
-	if guid == "" || (def != nil && def.ContentHash == "") {
+	if guid == "" || (def != nil && def.Origin == nil) {
 		return def
 	}
 	row, err := s.DB.GetItemByGUID(ctx, guid)
@@ -146,7 +146,7 @@ func (s *Server) ofcmRodCanMount(c context.Context, uid int64, rodID, partID str
 	}
 	// A non-OFCM host keeps its upstream stock assembly behavior. Extension
 	// items always require validation, including when loading an older save.
-	if !s.ofcmEquipmentRules && partDef.ContentHash == "" && rodDef.ContentHash == "" {
+	if !s.ofcmEquipmentRules && partDef.Origin == nil && rodDef.Origin == nil {
 		return true
 	}
 	return ofcmReelFits(rodDef, partDef)

@@ -135,7 +135,7 @@ func TestOfcmEquipmentUsesTemplateMechanics(t *testing.T) {
 	}
 	gear := func(prefix string) rigGearIDs {
 		rod, line, leader, lc, conn := create(prefix+models[0]), create(prefix+models[1]), create(prefix+models[2]), create(prefix+models[3]), create(prefix+models[4])
-		if s.defaultRigForInstance(context.Background(), rod) != 55 {
+		if s.defaultRigForInstance(context.Background(), db.SQL, rod) != 55 {
 			t.Fatalf("%s: wrong default rig", rod.ItemID)
 		}
 		return rigGearIDs{Rod: rod.ItemID, RodGUID: rod.GUID, RodHandleDurability: 1, Line: line.ItemID, LineGUID: line.GUID, LineDurability: 0.7, Leader: leader.ItemID, LeaderGUID: leader.GUID, LeaderDurability: 0.8, Leadcore: lc.ItemID, LeadcoreGUID: lc.GUID, LeadcoreDurability: 0.9, Connector: conn.ItemID, ConnectorGUID: conn.GUID, ConnectorDurability: 0.6}
@@ -160,7 +160,7 @@ func TestOfcmEquipmentUsesTemplateMechanics(t *testing.T) {
 	must(err)
 	defs[len(defs)-1].AttrsJSON = "{}"
 	activate("gear-v2")
-	if _, installed, _, found := s.selectedReelPart(ctx, parts, reelPartCatMotor); !found || installed.ContentHash != "gear-v1" || itemDefF32(installed, electricMotorPowerAttr) <= 0 {
+	if _, installed, _, found := s.selectedReelPart(ctx, parts, reelPartCatMotor); !found || installed.OfcmHash() != "gear-v1" || itemDefF32(installed, electricMotorPowerAttr) <= 0 {
 		t.Fatalf("old reel must retain the purchased motor: %+v", installed)
 	}
 	if _, _, _, found := s.selectedReelPart(store.WithItemOwner(ctx, uid+1), parts, reelPartCatMotor); found {
@@ -168,7 +168,7 @@ func TestOfcmEquipmentUsesTemplateMechanics(t *testing.T) {
 	}
 	_, err = db.SQL.ExecContext(ctx, "UPDATE gw_ofcm_binding SET expires_at=0 WHERE userid=?", uid)
 	must(err)
-	if _, installed, _, found := s.selectedReelPart(ctx, parts, reelPartCatMotor); !found || installed.ContentHash != "gear-v1" {
+	if _, installed, _, found := s.selectedReelPart(ctx, parts, reelPartCatMotor); !found || installed.OfcmHash() != "gear-v1" {
 		t.Fatalf("offline motor: %+v", installed)
 	}
 	if got := s.loadGearSpec(ctx, ext); got != want {

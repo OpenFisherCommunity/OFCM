@@ -16,13 +16,13 @@ func (s *Server) ruleBaitForOwner(ctx context.Context, uid int64, id string) (ru
 		return base, ok
 	}
 	def, err := s.DB.GetItemDefByItemID(store.WithItemOwner(ctx, uid), id)
-	if err != nil || def == nil || def.ContentHash == "" || (def.Category != 17 && def.Category != 27) {
+	if err != nil || def == nil || def.Origin == nil || (def.Category != 17 && def.Category != 27) {
 		return ruleBait{}, false
 	}
 	var model string
 	if err = s.DB.SQL.QueryRowContext(ctx, `SELECT base.item_id FROM ofcm_item_definition d
         JOIN item_def base ON base.item_id=json_extract(d.config_json,'$.templateSystemId')
-        WHERE d.content_hash=? AND d.item_id=? AND d.category=base.category`, def.ContentHash, def.ItemID).Scan(&model); err != nil {
+        WHERE d.content_hash=? AND d.item_id=? AND d.category=base.category`, def.OfcmHash(), def.ItemID).Scan(&model); err != nil {
 		return ruleBait{}, false
 	}
 	b, ok := s.loadRuleBait(ctx, model)

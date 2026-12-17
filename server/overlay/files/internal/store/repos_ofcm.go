@@ -45,28 +45,6 @@ type OfcmItemDef struct {
 	TemplateSystemID string `json:"-"` // Input only; resolved before the pack is written.
 }
 
-type itemOwnerContextKey struct{}
-
-// WithItemOwner 将当前玩家写入 DB 上下文。OFCM 覆盖层只在这个玩家的
-// 活跃内容绑定内解析物品，避免未安装 Mod 的玩家看到其他人的定义。
-func WithItemOwner(ctx context.Context, userID int64) context.Context {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if userID <= 0 {
-		return ctx
-	}
-	return context.WithValue(ctx, itemOwnerContextKey{}, userID)
-}
-
-func ItemOwnerFromContext(ctx context.Context) int64 {
-	if ctx == nil {
-		return 0
-	}
-	userID, _ := ctx.Value(itemOwnerContextKey{}).(int64)
-	return userID
-}
-
 // SaveOfcmContentPack 持久化一个内容哈希对应的物品定义。定义不再拥有全局
 // numericId；同一件物品在不同玩家客户端上可以拿到不同数字 ID。
 func (d *DB) SaveOfcmContentPack(ctx context.Context, pack OfcmContentPack, items []OfcmItemDef) error {
@@ -228,82 +206,12 @@ func (d *DB) BindOfcmLoginItems(ctx context.Context, userID int64, contentHash s
 	return tx.Commit()
 }
 
-func (d *DB) getOfcmItemDefByNumericID(ctx context.Context, userID, numericID int64) (*ItemDef, error) {
-	if userID <= 0 {
-		return nil, sql.ErrNoRows
-	}
-	row := d.SQL.QueryRowContext(ctx, `
-		SELECT n.numeric_id, d.item_id, d.category, d.kind, d.brand, d.attrs_json, d.content_hash
-		  FROM ofcm_player_item_numeric n
-		  JOIN gw_ofcm_binding b ON b.userid=n.userid AND b.content_hash=n.content_hash
-		  JOIN ofcm_item_definition d ON d.content_hash=n.content_hash AND d.item_id=n.item_id
-		 WHERE n.userid=? AND n.numeric_id=? AND b.accepted=1 AND b.expires_at>=?
-		 ORDER BY b.updated_at DESC LIMIT 1`, userID, numericID, float64(time.Now().Unix()))
-	return scanOfcmItemDefRow(row)
-}
-
-func (d *DB) getOfcmItemDefByItemID(ctx context.Context, userID int64, itemID string) (*ItemDef, error) {
-	if userID <= 0 || strings.TrimSpace(itemID) == "" {
-		return nil, sql.ErrNoRows
-	}
-	row := d.SQL.QueryRowContext(ctx, `
-		SELECT n.numeric_id, d.item_id, d.category, d.kind, d.brand, d.attrs_json, d.content_hash
-		  FROM ofcm_player_item_numeric n
-		  JOIN gw_ofcm_binding b ON b.userid=n.userid AND b.content_hash=n.content_hash
-		  JOIN ofcm_item_definition d ON d.content_hash=n.content_hash AND d.item_id=n.item_id
-		 WHERE n.userid=? AND n.item_id=? AND b.accepted=1 AND b.expires_at>=?
-		 ORDER BY b.updated_at DESC LIMIT 1`, userID, strings.TrimSpace(itemID), float64(time.Now().Unix()))
-	return scanOfcmItemDefRow(row)
-}
-
-// GetItemDefForItem 先按物品 GUID 的原始内容来源解析，再回退当前玩家绑定。
-// 这样 Mod 升级或卸载后，已经存在于玩家背包里的物品仍能按创建时的定义解码。
-func (d *DB) GetItemDefForItem(ctx context.Context, it *Item) (*ItemDef, error) {
-	if d == nil || d.SQL == nil || it == nil {
-		return nil, sql.ErrNoRows
-	}
-	// Static definitions always win and never depend on OFCM state.
-	static := &ItemDef{}
-	if err := d.SQL.QueryRowContext(ctx, `
-		SELECT numeric_id, COALESCE(item_id,''), COALESCE(category,0), COALESCE(kind,''),
-		       COALESCE(brand,''), COALESCE(attrs_json,'')
-		  FROM item_def WHERE numeric_id=?`, it.NumericID).Scan(
-		&static.NumericID, &static.ItemID, &static.Category, &static.Kind,
-		&static.Brand, &static.AttrsJSON); err == nil {
-		return static, nil
-	} else if err != sql.ErrNoRows {
-		return nil, err
-	}
-	// Keep the creation-time attributes. Only the client catalog number follows
-	// the owner's active binding, and only for a compatible definition.
-	owner := ItemOwnerFromContext(ctx)
-	if owner != it.UID {
-		owner = 0
-	}
-	row := d.SQL.QueryRowContext(ctx, `
-		SELECT CASE WHEN live.category=d.category AND live.config_type=d.config_type
-		            THEN n.numeric_id ELSE ? END,
-		       d.item_id, d.category, d.kind, d.brand, d.attrs_json, d.content_hash
-		  FROM ofcm_item_origin o
-		  JOIN ofcm_item_definition d ON d.content_hash=o.content_hash AND d.item_id=o.item_id
-		  LEFT JOIN gw_ofcm_binding b ON b.userid=? AND b.accepted=1 AND b.expires_at>=?
-		  LEFT JOIN ofcm_player_item_numeric n
-		    ON n.userid=b.userid AND n.content_hash=b.content_hash AND n.item_id=o.item_id
-		  LEFT JOIN ofcm_item_definition live ON live.content_hash=n.content_hash AND live.item_id=n.item_id
-		 WHERE o.guid=?`, it.NumericID, owner, float64(time.Now().Unix()), strings.TrimSpace(it.GUID))
-	def, err := scanOfcmItemDefRow(row)
-	if err == nil || (!isMissingOfcmTable(err) && err != sql.ErrNoRows) {
-		return def, err
-	}
-	return d.getOfcmItemDefByItemID(ctx, ItemOwnerFromContext(ctx), it.ItemID)
-}
-
 // GetItemPartDef resolves nested factory parts that have no item row of
 // their own. Their numeric IDs belong to the owner's catalog at purchase,
 // even after a new revision is activated or a session ends.
 func (d *DB) GetItemPartDef(ctx context.Context, parentGUID string, numericID int64, factorySlot func() string) (*ItemDef, error) {
 	active, err := d.GetItemDef(ctx, numericID)
-	if (active != nil && active.ContentHash == "") || parentGUID == "" || (err != nil && err != sql.ErrNoRows) {
+	if (active != nil && active.Origin == nil) || parentGUID == "" || (err != nil && err != sql.ErrNoRows) {
 		return active, err
 	}
 	owner := ItemOwnerFromContext(ctx)
@@ -338,7 +246,7 @@ func (d *DB) GetItemPartDef(ctx context.Context, parentGUID string, numericID in
 			   AND part.item_id=json_extract(host.attrs_json,?)
 			 WHERE o.guid=? AND o.content_hash=?`, numericID, "$."+key+".nhjofmmmngl", parentGUID, hash))
 	}
-	if active != nil && active.ContentHash == hash {
+	if active != nil && active.OfcmHash() == hash {
 		return active, nil
 	}
 	return scanOfcmItemDefRow(d.SQL.QueryRowContext(ctx, `
@@ -346,33 +254,6 @@ func (d *DB) GetItemPartDef(ctx context.Context, parentGUID string, numericID in
 		  FROM ofcm_player_item_numeric n
 		  JOIN ofcm_item_definition d ON d.content_hash=n.content_hash AND d.item_id=n.item_id
 		 WHERE n.content_hash=? AND n.userid=? AND n.numeric_id=?`, hash, uid, numericID))
-}
-
-func scanOfcmItemDefRow(row *sql.Row) (*ItemDef, error) {
-	def := &ItemDef{}
-	if err := row.Scan(&def.NumericID, &def.ItemID, &def.Category, &def.Kind, &def.Brand,
-		&def.AttrsJSON, &def.ContentHash); err != nil {
-		if isMissingOfcmTable(err) {
-			return nil, sql.ErrNoRows
-		}
-		return nil, err
-	}
-	return def, nil
-}
-
-// RecordOfcmItemOriginTx 在创建 OFCM 物品的同一事务内记录定义来源。
-func RecordOfcmItemOriginTx(ctx context.Context, tx *sql.Tx, guid, contentHash, itemID string) error {
-	if tx == nil || strings.TrimSpace(guid) == "" || strings.TrimSpace(contentHash) == "" || strings.TrimSpace(itemID) == "" {
-		return nil
-	}
-	_, err := tx.ExecContext(ctx, `
-		INSERT INTO ofcm_item_origin(guid,content_hash,item_id,created_at) VALUES(?,?,?,?)
-		ON CONFLICT(guid) DO UPDATE SET content_hash=excluded.content_hash,item_id=excluded.item_id`,
-		guid, contentHash, itemID, float64(time.Now().Unix()))
-	if isMissingOfcmTable(err) {
-		return nil
-	}
-	return err
 }
 
 // ListOfcmItemDefs 返回服务端已接收的 OFCM 物品定义（管理端/诊断用）。

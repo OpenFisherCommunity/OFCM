@@ -16,7 +16,7 @@ import (
 // no inventory adapter. That is not a usable purchase. Exercise the actual
 // inventory projection before taking money or persisting any extension item.
 func (s *Server) preflightOfcmItem(ctx context.Context, def *store.ItemDef, row *store.Item) error {
-	if def.ContentHash == "" {
+	if def.Origin == nil {
 		return nil
 	}
 	cls, ok := resolveWireClass(def)
@@ -43,18 +43,23 @@ func (s *Server) preflightOfcmItem(ctx context.Context, def *store.ItemDef, row 
 	return fmt.Errorf("ofcm_item_projection_failed: %s: %v", def.ItemID, err)
 }
 
-type ofcmQuery interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
-}
-
 // Only the rule lookup is delegated. Ownership, quantity, cooldowns, caps,
 // request receipts and the consumed GUID remain native and refer to the new
 // item. An existing stack cannot change effects via an updated template.
-func ofcmConsumableRuleID(ctx context.Context, q ofcmQuery, uid int64, row *store.Item, def *store.ItemDef) (string, error) {
-	if def.ContentHash == "" || def.Category != 26 {
+func ofcmConsumableRuleID(ctx context.Context, q store.ItemQuery, uid int64, row *store.Item, def *store.ItemDef) (string, error) {
+	if def.Origin == nil || def.Category != 26 {
 		return def.ItemID, nil
 	}
-	base, err := ofcmUseTemplate(ctx, q, uid, row, def, "consumable.v1")
+	// A stored definition identifies the item. Only a matching, active
+	// template may confer an effect on the current player.
+	active, err := store.LookupItemDefByItemID(ctx, q, row.ItemID)
+	if err != nil {
+		return "", err
+	}
+	if active.Origin == nil || active.Category != def.Category {
+		return "", fmt.Errorf("ofcm_inactive_consumable: %s", row.ItemID)
+	}
+	base, err := ofcmUseTemplate(ctx, q, uid, row, active, "consumable.v1")
 	if err != nil {
 		return "", err
 	}
@@ -71,7 +76,7 @@ func ofcmConsumableRuleID(ctx context.Context, q ofcmQuery, uid int64, row *stor
 // Resolve only a rule, never an inventory identity. Both the installed
 // definition and, for an existing instance, its original definition must
 // declare the same operation and the same stock item of the same category.
-func ofcmUseTemplate(ctx context.Context, q ofcmQuery, uid int64, row *store.Item, def *store.ItemDef, use string) (string, error) {
+func ofcmUseTemplate(ctx context.Context, q store.ItemQuery, uid int64, row *store.Item, def *store.ItemDef, use string) (string, error) {
 	var meta struct {
 		Use string `json:"ofcmUse"`
 	}
@@ -95,7 +100,7 @@ func ofcmUseTemplate(ctx context.Context, q ofcmQuery, uid int64, row *store.Ite
            AND json_extract(d.attrs_json,'$.ofcmUse')=?
            AND ((o.guid IS NULL AND ?=?) OR (o.item_id=d.item_id AND first.category=d.category AND
                json_extract(first.config_json,'$.templateSystemId')=b.item_id AND
-               json_extract(first.attrs_json,'$.ofcmUse')=?))`, row.GUID, def.ContentHash, def.ItemID, def.Category, use, row.NumericID, def.NumericID, use).Scan(&base)
+               json_extract(first.attrs_json,'$.ofcmUse')=?))`, row.GUID, def.OfcmHash(), def.ItemID, def.Category, use, row.NumericID, def.NumericID, use).Scan(&base)
 	if err != nil {
 		return "", fmt.Errorf("ofcm_missing_use_template: %s: %w", def.ItemID, err)
 	}
@@ -103,6 +108,22 @@ func ofcmUseTemplate(ctx context.Context, q ofcmQuery, uid int64, row *store.Ite
 }
 
 const craftPartRule = "craft.part.v1"
+
+func ofcmCraftDemandMatches(demand craftDemand, id, alias string) bool {
+	for _, name := range demandAccepts(demand) {
+		if name == alias || name == id {
+			return true
+		}
+	}
+	if demand.ItemID == "" && len(demand.Alternatives) == 0 {
+		for _, category := range demand.Categories {
+			if category == 42 {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 // A recipe may call for a named ingredient rather than merely a category.
 // Look up each candidate at most once, in the same transaction as the debit.
@@ -117,7 +138,7 @@ func ofcmCraftNames(ctx context.Context, tx *sql.Tx, uid int64) func(*store.Item
 		}
 		names[row.GUID] = ""
 		def, err := itemDefByItemIDTx(store.WithItemOwner(ctx, uid), tx, row.ItemID)
-		if err == nil && def != nil && def.ContentHash != "" && def.Category == 42 {
+		if err == nil && def != nil && def.Origin != nil && def.Category == 42 {
 			if name, err := ofcmUseTemplate(ctx, tx, uid, row, def, craftPartRule); err == nil {
 				names[row.GUID] = name
 			}
@@ -130,7 +151,7 @@ func ofcmCraftNames(ctx context.Context, tx *sql.Tx, uid int64) func(*store.Item
 // identify a completely unrelated item. Only translate confirmed factory
 // slots on the outgoing tree; workshop replacements keep their identity.
 func (s *Server) projectOfcmFactoryParts(ctx context.Context, it *store.Item, def *store.ItemDef, obj *proto.Value) {
-	if def == nil || def.ContentHash == "" {
+	if def == nil || def.Origin == nil {
 		return
 	}
 	var keys []string
@@ -164,7 +185,7 @@ func (s *Server) projectOfcmFactoryParts(ctx context.Context, it *store.Item, de
 			continue
 		}
 		d, err := s.DB.GetItemDefByItemID(ctx, name)
-		if err != nil || d.ContentHash == "" || d.NumericID <= 0 || categoryWireClass[d.Category].Class != child.Class {
+		if err != nil || d.Origin == nil || d.NumericID <= 0 || categoryWireClass[d.Category].Class != child.Class {
 			continue
 		}
 		child.Fields[num].Num = ptrU64(uint64(d.NumericID))

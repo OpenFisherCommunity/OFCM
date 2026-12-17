@@ -15,7 +15,7 @@ func (s *Server) ofcmWorkshopKey(ctx context.Context, row *store.Item) string {
 	if err != nil || def == nil {
 		return ""
 	}
-	if def.ContentHash == "" || def.Category != gearCatReel {
+	if def.Origin == nil || def.Category != gearCatReel {
 		return row.ItemID
 	}
 	model := s.ofcmReelModel(ctx, def)
@@ -34,7 +34,7 @@ func (s *Server) ofcmReelModel(ctx context.Context, def *store.ItemDef) string {
 	if def == nil || def.Category != gearCatReel {
 		return ""
 	}
-	if def.ContentHash == "" {
+	if def.Origin == nil {
 		return def.ItemID
 	}
 	var model string
@@ -42,7 +42,7 @@ func (s *Server) ofcmReelModel(ctx context.Context, def *store.ItemDef) string {
         FROM ofcm_item_definition d
         JOIN item_def base ON base.item_id=json_extract(d.config_json,'$.templateSystemId')
         WHERE d.content_hash=? AND d.item_id=? AND base.category=d.category`,
-		def.ContentHash, def.ItemID).Scan(&model)
+		def.OfcmHash(), def.ItemID).Scan(&model)
 	if err != nil {
 		return ""
 	}
@@ -57,7 +57,7 @@ func (s *Server) ofcmRootSpec(ctx context.Context, row *store.Item) (float64, bo
 		return 0, false
 	}
 	def, err := s.DB.GetItemDefForItem(ctx, row)
-	if err != nil || def == nil || def.ContentHash == "" {
+	if err != nil || def == nil || def.Origin == nil {
 		return 0, false
 	}
 	return reelRootSpec(s.ofcmReelModel(ctx, def))
@@ -66,7 +66,7 @@ func (s *Server) ofcmRootSpec(ctx context.Context, row *store.Item) (float64, bo
 // Replacement is separate from same-model repair. Only the stock parts
 // offered for this exact reel may replace a nested factory component.
 func (s *Server) ofcmReplacementAllowed(ctx context.Context, row *store.Item, slot int64, next *store.ItemDef) bool {
-	if next == nil || next.Category != slot || next.ContentHash != "" || slot == 5 || slot == 36 {
+	if next == nil || next.Category != slot || next.Origin != nil || slot == 5 || slot == 36 {
 		return false
 	}
 	key := s.ofcmWorkshopKey(ctx, row)

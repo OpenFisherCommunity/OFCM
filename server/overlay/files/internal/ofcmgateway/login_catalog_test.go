@@ -41,7 +41,7 @@ func TestLoginCatalogScopesOldInventory(t *testing.T) {
 	}
 	save("a", "set.rod", "set.alt")
 	save("b", "other.rod")
-	row := &store.Item{UID: uid, GUID: "0123456789abcdef0123456789abcdef", NumericID: 16434, ItemID: "set.rod", Container: "backpack", Qty: 1, FieldsJSON: "[]", OfcmContentHash: "a"}
+	row := &store.Item{UID: uid, GUID: "0123456789abcdef0123456789abcdef", NumericID: 16434, ItemID: "set.rod", Container: "backpack", Qty: 1, FieldsJSON: "[]", Origin: store.OfcmItemOrigin("a")}
 	check := func(epoch int64, pending, visible bool) {
 		t.Helper()
 		c := store.WithLoginCatalog(ctx, epoch)
