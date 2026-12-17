@@ -75,9 +75,9 @@ node --test scripts/publish-release.test.cjs
 
 ```powershell
 .\client\scripts\package.ps1 -Target Client -Python C:\Python311\python.exe
-.\client\scripts\test-package.ps1 .\artifacts\OFCM-Client-win-x64-0.8.0.zip
+.\client\scripts\test-package.ps1 .\artifacts\OFCM-Client-win-x64-0.9.0.zip
 .\client\scripts\package.ps1 -Target Sdk
-.\client\scripts\test-package.ps1 .\artifacts\OFCM-Sdk-win-x64-0.8.0.zip
+.\client\scripts\test-package.ps1 .\artifacts\OFCM-Sdk-win-x64-0.9.0.zip
 .\client\scripts\package.ps1 -Target Staging -IncludeSampleMod -Python C:\Python311\python.exe
 ```
 
@@ -91,6 +91,7 @@ Client 和 Staging 使用 `-UnityInteropRoot` 指定本机目录，默认读取 
 
 - `Sdk` 仅供开发者使用，所有文件的 `component` 均为 `sdk`，没有 `framework` 对象。
 - `Client` 和 `Staging` 提供 `framework` 对象。`schema` 为 1，`bepInExVersion` 和 `unityVersion` 标明目标环境。`interop: "local"` 表示必须另备与本机游戏对应的互操作组件，适用于 Client 和跳过 interop 的 Staging。`interop: "bundled"` 仅用于包含这些组件的本地 Staging。
+- `framework.features` 自 0.9 起列出当前客户端提供的功能版本，直接取自打包时的 `validate --json`。安装器可离线读取；服务端能力仍要按配套版本核对。提供 `map.primary@1` 时需要连同 `tools/ofcm/scene/` 目录一起部署，并核对其中每个文件的清单摘要。
 - `framework.requiredInterop` 列出 `BepInEx/interop/` 下必需的 DLL 文件名。打包脚本与玩家 `doctor` 共用 `client/tools/Rf4.Ofcm.Cli/runtime-requirements.json`。读取旧包时该字段可缺省。消费者应保留自身最低要求，仅接受单个 DLL 文件名。
 - `files[]` 覆盖清单以外的每个文件。`path` 是以正斜线分隔的相对路径，`bytes` 是未压缩字节数，`sha256` 是文件内容的小写十六进制摘要。`component` 的含义见下表。
 

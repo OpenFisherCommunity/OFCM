@@ -109,6 +109,8 @@ public sealed class OfcmContentNegotiationClient : IDisposable
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
+        // Old servers reject unknown fields, including explicit nulls.
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase
     };
 
@@ -150,7 +152,8 @@ public sealed class OfcmContentNegotiationClient : IDisposable
                 version = mod.Version,
                 contentHash = mod.ContentHash,
                 contractHash = mod.ContractHash,
-                sides = mod.Sides
+                sides = mod.Sides,
+                requiresRuntime = mod.RequiresRuntime.Server.Count == 0 ? null : mod.RequiresRuntime
             }),
             capabilities = manifest.Capabilities,
             content = manifest.Content.Select(content => new

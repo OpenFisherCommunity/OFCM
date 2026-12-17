@@ -1,9 +1,12 @@
-namespace UnityEngine;
+// Compile-time signatures only. Never included in OFCM packages.
 
-public enum RenderMode { ScreenSpaceOverlay = 0 }
-public class CanvasRenderer : Component { }
-public class Canvas : Behaviour
+namespace UnityEngine
 {
-    public RenderMode renderMode { get; set; }
-    public int sortingOrder { get; set; }
+    public class Canvas : UnityEngine.Behaviour
+    {
+        public UnityEngine.RenderMode renderMode { get => throw null; set => throw null; }
+        public int sortingOrder { get => throw null; set => throw null; }
+    }
+    public class CanvasRenderer : UnityEngine.Component { }
+    public enum RenderMode { }
 }

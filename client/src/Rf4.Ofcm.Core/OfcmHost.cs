@@ -85,6 +85,7 @@ public sealed class OfcmHost : IDisposable
     public IOfcmUiService Ui => _ui;
     public IChatCommandRegistry Chat => _chatRegistry;
     public string ModsDirectory => _options.ModsDirectory;
+    public string GameVersion => _options.GameVersion;
     public IReadOnlyDictionary<string, string> ModDirectories =>
         _loaded.ToDictionary(
             loaded => loaded.Manifest.Id,
@@ -173,6 +174,7 @@ public sealed class OfcmHost : IDisposable
                     _contentRegistry.ValidateOwnerReferences(manifest.Id);
                     _contentRegistry.ValidateFishProviders(manifest);
                 }
+                _ = RuntimeFeatures.Resolve(manifest, _contentRegistry.All);
                 _loaded.Add(new LoadedMod(manifest, instance, context));
                 _logger.Info($"[{manifest.Id}] loaded {manifest.Version}.");
             }

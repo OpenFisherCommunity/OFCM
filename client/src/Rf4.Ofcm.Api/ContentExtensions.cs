@@ -516,6 +516,12 @@ public sealed class OfcmItemSummary
     public string? TemplateSystemId { get; }
 }
 
+/// <summary>Versioned built-ins needed on each side, independent of package permissions.</summary>
+public sealed record OfcmRuntimeRequirements(IReadOnlyList<string> Client, IReadOnlyList<string> Server)
+{
+    public static OfcmRuntimeRequirements None { get; } = new(Array.Empty<string>(), Array.Empty<string>());
+}
+
 public sealed class OfcmModSummary
 {
     public OfcmModSummary(
@@ -537,6 +543,7 @@ public sealed class OfcmModSummary
     public string ContentHash { get; }
     public string ContractHash { get; }
     public IReadOnlyList<string> Sides { get; }
+    public OfcmRuntimeRequirements RequiresRuntime { get; init; } = OfcmRuntimeRequirements.None;
 }
 
 public sealed class OfcmContentManifest

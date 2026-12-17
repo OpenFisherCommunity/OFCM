@@ -82,6 +82,7 @@ public static class ManifestLoader
                 Name = OptionalString(root, "name") ?? RequiredString(root, "id"),
                 Version = RequiredString(root, "version"),
                 ApiVersion = OptionalString(root, "apiVersion") ?? "0.1.0",
+                RequiresRuntime = ReadRequirements(root),
                 GameVersion = OptionalString(root, "gameVersion") ?? "*",
                 Scope = (OptionalString(root, "scope") ?? ModScopes.Player).ToLowerInvariant(),
                 Runtime = runtime,
@@ -846,6 +847,17 @@ public static class ManifestLoader
         }
 
         return value.GetBoolean();
+    }
+
+    private static Rf4.Ofcm.Api.OfcmRuntimeRequirements ReadRequirements(JsonElement root)
+    {
+        if (!root.TryGetProperty("requiresRuntime", out var value)) return Rf4.Ofcm.Api.OfcmRuntimeRequirements.None;
+        if (value.ValueKind != JsonValueKind.Object ||
+            value.EnumerateObject().Any(field => field.Name is not ("client" or "server") ||
+                field.Value.ValueKind != JsonValueKind.Array || field.Value.GetArrayLength() > 32 ||
+                field.Value.EnumerateArray().Any(i => i.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(i.GetString()))))
+            throw new ManifestException("requiresRuntime expects client/server arrays of up to 32 feature names.");
+        return new(StringArray(value, "client"), StringArray(value, "server"));
     }
 
     private static IReadOnlyList<string> StringArray(JsonElement root, string name)

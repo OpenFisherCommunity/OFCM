@@ -11,8 +11,11 @@ public sealed class ContentPreflight
     public IReadOnlyList<OfcmIssue> Issues { get; }
     public IReadOnlyList<PlannedItem> Items { get; }
     public IReadOnlyList<PlannedFish> Fish { get; }
+    public IReadOnlyDictionary<string, OfcmRuntimeRequirements> Runtime { get; private init; } =
+        new Dictionary<string, OfcmRuntimeRequirements>();
     public ContentIndex DeclaredContent { get; private init; } = ContentIndex.Empty;
 
+    public IReadOnlyList<PlannedWater> Waters { get; private init; } = Array.Empty<PlannedWater>();
     public IReadOnlyList<PlannedMap> Maps { get; private init; } = Array.Empty<PlannedMap>();
     public IReadOnlyList<GearModelRoute> GearModels { get; private init; } = Array.Empty<GearModelRoute>();
     public IReadOnlyList<PlannedBundle> Bundles { get; private init; } = Array.Empty<PlannedBundle>();
@@ -39,6 +42,7 @@ public sealed class ContentPreflight
     public static ContentPreflight Inspect(DependencyResolution resolved)
     {
         var issues = resolved.Issues.ToList();
+        var runtime = new Dictionary<string, OfcmRuntimeRequirements>(StringComparer.Ordinal);
         var blocked = new HashSet<string>(StringComparer.Ordinal);
         var claims = new List<Claim>();
         var items = new List<PlannedItem>();
@@ -53,6 +57,7 @@ public sealed class ContentPreflight
             {
                 // Per-owner scratch registries ensure a malformed file cannot leave partial claims.
                 ContentFileLoader.Load(registry, mod);
+                runtime[mod.Id] = RuntimeFeatures.Resolve(mod, registry.All);
                 var assets = registry.Assets;
                 var routes = GearModelRoutes.Build(registry);
                 foreach (var route in FishModelRoutes.Build(registry.Fish, assets))
@@ -223,6 +228,8 @@ public sealed class ContentPreflight
         return new ContentPreflight(ordered, issues, items, species)
         {
             DeclaredContent = new ContentIndex(ordered.SelectMany(mod => registries[mod.Id].All)),
+            Runtime = ordered.ToDictionary(m => m.Id, m => runtime[m.Id], StringComparer.Ordinal),
+            Waters = ordered.SelectMany(mod => PlannedWater.Read(mod.Id, registries[mod.Id])).OrderBy(w => w.ContentId, StringComparer.Ordinal).ToArray(),
             Maps = ordered.SelectMany(mod => registries[mod.Id].Maps.Select(map => new PlannedMap(mod.Id, map)))
                 .OrderBy(row => row.Map.Id, StringComparer.Ordinal).ToArray(),
             GearModels = gearModels.Where(g => !blocked.Contains(g.ModId))

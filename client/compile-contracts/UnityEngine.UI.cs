@@ -1,49 +1,60 @@
+// Compile-time signatures only. Never included in OFCM packages.
+
 namespace UnityEngine.EventSystems
 {
-    public class EventSystem : MonoBehaviour
+    public class BaseInputModule : UnityEngine.EventSystems.UIBehaviour { }
+    public class BaseRaycaster : UnityEngine.EventSystems.UIBehaviour { }
+    public class EventSystem : UnityEngine.EventSystems.UIBehaviour
     {
-        public static EventSystem current => throw null;
+        public static UnityEngine.EventSystems.EventSystem current { get => throw null; set => throw null; }
     }
-    public class StandaloneInputModule : MonoBehaviour { }
+    public class PointerInputModule : UnityEngine.EventSystems.BaseInputModule { }
+    public class StandaloneInputModule : UnityEngine.EventSystems.PointerInputModule { }
+    public class UIBehaviour : UnityEngine.MonoBehaviour { }
 }
 
 namespace UnityEngine.UI
 {
-    public class CanvasScaler : MonoBehaviour
+    public class Button : UnityEngine.UI.Selectable
     {
-        public enum ScaleMode { ScaleWithScreenSize = 1 }
-        public ScaleMode uiScaleMode { get; set; }
-        public Vector2 referenceResolution { get; set; }
+        public UnityEngine.UI.Button.ButtonClickedEvent onClick { get => throw null; set => throw null; }
+        public class ButtonClickedEvent : UnityEngine.Events.UnityEvent { }
     }
-
-    public class GraphicRaycaster : MonoBehaviour { }
-    public class Graphic : MonoBehaviour
+    public class CanvasScaler : UnityEngine.EventSystems.UIBehaviour
     {
-        public RectTransform rectTransform => throw null;
-        public Color color { get; set; }
-        public bool raycastTarget { get; set; }
+        public UnityEngine.Vector2 referenceResolution { get => throw null; set => throw null; }
+        public UnityEngine.UI.CanvasScaler.ScaleMode uiScaleMode { get => throw null; set => throw null; }
+        public enum ScaleMode { }
     }
-    public class Image : Graphic
+    public class Graphic : UnityEngine.EventSystems.UIBehaviour
     {
-        public Sprite sprite { get; set; }
-        public bool preserveAspect { get; set; }
+        public UnityEngine.Color color { get => throw null; set => throw null; }
+        public bool raycastTarget { get => throw null; set => throw null; }
+        public UnityEngine.RectTransform rectTransform { get => throw null; }
     }
-    public class RawImage : Graphic { public Texture texture { get; set; } }
-    public class Text : Graphic
+    public class GraphicRaycaster : UnityEngine.EventSystems.BaseRaycaster { }
+    public class Image : UnityEngine.UI.MaskableGraphic
     {
-        public TextAnchor alignment { get; set; }
-        public Font font { get; set; }
-        public int fontSize { get; set; }
-        public bool supportRichText { get; set; }
-        public string text { get; set; }
-        public HorizontalWrapMode horizontalOverflow { get; set; }
-        public VerticalWrapMode verticalOverflow { get; set; }
+        public bool preserveAspect { get => throw null; set => throw null; }
+        public UnityEngine.Sprite sprite { get => throw null; set => throw null; }
     }
-
-    public class Selectable : MonoBehaviour { public Graphic targetGraphic { get; set; } }
-    public class Button : Selectable
+    public class MaskableGraphic : UnityEngine.UI.Graphic { }
+    public class RawImage : UnityEngine.UI.MaskableGraphic
     {
-        public class ButtonClickedEvent : Events.UnityEvent { }
-        public ButtonClickedEvent onClick => throw null;
+        public UnityEngine.Texture texture { get => throw null; set => throw null; }
+    }
+    public class Selectable : UnityEngine.EventSystems.UIBehaviour
+    {
+        public UnityEngine.UI.Graphic targetGraphic { get => throw null; set => throw null; }
+    }
+    public class Text : UnityEngine.UI.MaskableGraphic
+    {
+        public UnityEngine.TextAnchor alignment { get => throw null; set => throw null; }
+        public UnityEngine.Font font { get => throw null; set => throw null; }
+        public int fontSize { get => throw null; set => throw null; }
+        public UnityEngine.HorizontalWrapMode horizontalOverflow { get => throw null; set => throw null; }
+        public bool supportRichText { get => throw null; set => throw null; }
+        public string text { get => throw null; set => throw null; }
+        public UnityEngine.VerticalWrapMode verticalOverflow { get => throw null; set => throw null; }
     }
 }

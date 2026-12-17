@@ -7,7 +7,26 @@
     <AssemblyName>Rf4.Ofcm.BepInEx</AssemblyName>
     <BepInExRoot Condition="'$(BepInExRoot)' == ''">$(MSBuildProjectDirectory)\..\..\.deps\bepinex-be793\extracted</BepInExRoot>
     <UnityInteropRoot Condition="'$(UnityInteropRoot)' == ''">$(MSBuildProjectDirectory)\..\..\.deps\interop-rf4-4.0.25034</UnityInteropRoot>
+    <EnableNative25034 Condition="'$(EnableNative25034)' == '' and Exists('$(UnityInteropRoot)\Assembly-CSharp.dll')">true</EnableNative25034>
+    <DefineConstants Condition="'$(EnableNative25034)' == 'true'">$(DefineConstants);OFCM_RF4_25034</DefineConstants>
   </PropertyGroup>
+  <ItemGroup Condition="'$(EnableNative25034)' == 'true'">
+    <Compile Include="../../../sdk/unity/Shared/WaterLanding.cs" Link="Native25034/WaterLanding.cs" />
+    <Compile Include="../../../sdk/unity/Shared/WaterFixtures.cs" Link="Native25034/WaterFixtures.cs" />
+    <Reference Include="CrestOldRF4" HintPath="$(UnityInteropRoot)/CrestOldRF4.dll" Private="false" />
+    <Reference Include="Crest" HintPath="$(UnityInteropRoot)/Crest.dll" Private="false" />
+    <Reference Include="Unity.InputSystem" HintPath="$(UnityInteropRoot)/Unity.InputSystem.dll" Private="false" />
+    <Reference Include="UnityEngine.AnimationModule" HintPath="$(UnityInteropRoot)/UnityEngine.AnimationModule.dll" Private="false" />
+    <Reference Include="UnityEngine.TerrainModule" HintPath="$(UnityInteropRoot)/UnityEngine.TerrainModule.dll" Private="false" />
+    <Reference Include="UnityEngine.PhysicsModule" HintPath="$(UnityInteropRoot)/UnityEngine.PhysicsModule.dll" Private="false" />
+    <Reference Include="Assembly-CSharp">
+      <HintPath>$(UnityInteropRoot)\Assembly-CSharp.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+  <ItemGroup Condition="'$(EnableNative25034)' != 'true'">
+    <Compile Remove="Native25034/**/*.cs" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Rf4.Ofcm.Api\Rf4.Ofcm.Api.csproj" />
     <ProjectReference Include="..\Rf4.Ofcm.Core\Rf4.Ofcm.Core.csproj" />
@@ -69,5 +88,3 @@
            Text="Unity interop reference not found. Run BepInEx once to generate $(UnityInteropRoot), or set UnityInteropRoot." />
   </Target>
 </Project>
-
-

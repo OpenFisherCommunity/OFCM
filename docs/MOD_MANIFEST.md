@@ -1,6 +1,6 @@
 # Mod 清单规范
 
-清单文件固定为包根目录下的 `mod.json`。OFCM 0.8 使用 `apiVersion: 0.8.0`。
+清单文件固定为包根目录下的 `mod.json`。新包使用 `apiVersion: 0.9.0`，旧包可以保留 0.8.0。
 
 ## 顶层字段
 
@@ -11,6 +11,7 @@
 | `version` | 是 | Mod 版本 |
 | `apiVersion` | 是 | OFCM API 版本 |
 | `gameVersion` | 建议 | 目标 RF4 版本或 `*` |
+| `requiresRuntime` | 否 | 0.9 起按运行端声明需要的内置能力，见[独立水域](INDEPENDENT_WATERS.md) |
 | `scope` | 是 | `player` 或 `global` |
 | `enabled` | 否 | 默认 `true` |
 | `dependencies` | 否 | 必须存在的 Mod ID |
@@ -49,7 +50,7 @@ SDK 打包和复验时检查文件是否齐全。玩家端的 `doctor`、`valida
 {
   "id": "example.lake",
   "version": "1.0.0",
-  "apiVersion": "0.8.0",
+  "apiVersion": "0.9.0",
   "dependencies": ["example.factory"],
   "client": {
     "runtime": "declarative",
