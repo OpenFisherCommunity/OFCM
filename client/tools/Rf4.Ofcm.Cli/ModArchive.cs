@@ -7,15 +7,15 @@ using System.Security.Cryptography;
 internal static class ModArchive
 {
     internal const int MaxEntries = 8192;
-    internal const long MaxZipBytes = 256L << 20;
-    internal const long MaxUnpackedBytes = 512L << 20;
+    internal const long MaxZipBytes = 1L << 30;
+    internal const long MaxUnpackedBytes = 2L << 30;
     private static readonly char[] InvalidNameChars = Path.GetInvalidFileNameChars();
 
     internal static (long Bytes, string Sha256) Extract(string path, string root, string? expected)
     {
         using var file = File.OpenRead(path);
         if (file.Length > MaxZipBytes)
-            throw new InvalidDataException("ZIP exceeds 256 MiB. Check the staged directory instead.");
+            throw new InvalidDataException("ZIP exceeds 1 GiB. Check the staged directory instead.");
         var hash = Convert.ToHexStringLower(SHA256.HashData(file));
         if (expected != null && !hash.Equals(expected, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException($"ZIP SHA-256 mismatch. Actual: {hash}");
@@ -39,7 +39,7 @@ internal static class ModArchive
             if (directory && (entry.Length != 0 || entry.Crc32 != 0))
                 throw new InvalidDataException($"Unexpected directory data: {name}");
             if (entry.Length > MaxUnpackedBytes - total)
-                throw new InvalidDataException("Unpacked ZIP exceeds 512 MiB. Check the staged directory instead.");
+                throw new InvalidDataException("Unpacked ZIP exceeds 2 GiB. Check the staged directory instead.");
             total += entry.Length;
             targets.Add((entry, Path.Combine(root, name), directory));
         }

@@ -18,8 +18,8 @@ import (
 )
 
 const (
-	maxOfcmPackageBytes        = 256 << 20
-	maxOfcmPackageUncompressed = 512 << 20
+	maxOfcmPackageBytes        = 1 << 30
+	maxOfcmPackageUncompressed = 2 << 30
 	maxOfcmPackageEntries      = 8192
 )
 
@@ -52,22 +52,7 @@ func (h *Handler) handleAdminModInstall(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	r.Body = http.MaxBytesReader(w, r.Body, maxOfcmPackageBytes)
-	if err := r.ParseMultipartForm(maxOfcmPackageBytes); err != nil {
-		writeOfcmJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_package_upload", "detail": err.Error()})
-		return
-	}
-	if r.MultipartForm != nil {
-		defer r.MultipartForm.RemoveAll()
-	}
-	file, _, err := r.FormFile("package")
-	if err != nil {
-		writeOfcmJSON(w, http.StatusBadRequest, map[string]any{"error": "package_file_required"})
-		return
-	}
-	defer file.Close()
-	overwrite := strings.EqualFold(strings.TrimSpace(r.FormValue("overwrite")), "true") || r.FormValue("overwrite") == "1"
-
+	r.Body = http.MaxBytesReader(w, r.Body, maxOfcmPackageBytes+(1<<20))
 	stageDir, err := os.MkdirTemp(absoluteModsDir, ".ofcm-install-*")
 	if err != nil {
 		writeOfcmJSON(w, http.StatusInternalServerError, map[string]any{"error": "install_stage_failed"})
@@ -75,13 +60,13 @@ func (h *Handler) handleAdminModInstall(w http.ResponseWriter, r *http.Request) 
 	}
 	defer os.RemoveAll(stageDir)
 	zipPath := filepath.Join(stageDir, "package.zip")
-	if err := copyUploadedPackage(file, zipPath); err != nil {
-		writeOfcmJSON(w, http.StatusBadRequest, map[string]any{"error": "package_save_failed", "detail": err.Error()})
+	hash, overwrite, err := receivePackage(r, zipPath, maxOfcmPackageBytes)
+	if err != nil {
+		writeOfcmJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_package_upload", "detail": err.Error()})
 		return
 	}
-	hash, err := fileSHA256(zipPath)
-	if err != nil {
-		writeOfcmJSON(w, http.StatusInternalServerError, map[string]any{"error": "package_hash_failed"})
+	if hash == "" {
+		writeOfcmJSON(w, http.StatusBadRequest, map[string]any{"error": "package_file_required"})
 		return
 	}
 	extractDir := filepath.Join(stageDir, "extract")
@@ -148,33 +133,61 @@ func (h *Handler) handleAdminModInstall(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
-func copyUploadedPackage(source io.Reader, destination string) error {
-	target, err := os.OpenFile(destination, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+// Stream the file directly into the private install stage. The HTTP envelope
+// has its own budget so a ZIP exactly at the published limit still fits.
+func receivePackage(r *http.Request, dest string, limit int64) (string, bool, error) {
+	form, err := r.MultipartReader()
 	if err != nil {
-		return err
+		return "", false, err
 	}
-	defer target.Close()
-	written, err := io.Copy(target, io.LimitReader(source, maxOfcmPackageBytes+1))
-	if err != nil {
-		return err
+	var digest string
+	overwrite := r.URL.Query().Get("overwrite")
+	seenOverwrite := false
+	for {
+		part, err := form.NextPart()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return "", false, err
+		}
+		switch part.FormName() {
+		case "package":
+			if digest != "" || part.FileName() == "" {
+				return "", false, fmt.Errorf("expected exactly one package file")
+			}
+			file, err := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+			if err != nil {
+				return "", false, err
+			}
+			sum := sha256.New()
+			n, copyErr := io.Copy(io.MultiWriter(file, sum), io.LimitReader(part, limit+1))
+			closeErr := file.Close()
+			if copyErr != nil {
+				return "", false, copyErr
+			}
+			if closeErr != nil {
+				return "", false, closeErr
+			}
+			if n > limit {
+				return "", false, fmt.Errorf("package exceeds %d bytes", limit)
+			}
+			digest = hex.EncodeToString(sum.Sum(nil))
+		case "overwrite":
+			if seenOverwrite || part.FileName() != "" {
+				return "", false, fmt.Errorf("invalid overwrite field")
+			}
+			field, err := io.ReadAll(io.LimitReader(part, 33))
+			if err != nil || len(field) > 32 {
+				return "", false, fmt.Errorf("invalid overwrite field")
+			}
+			seenOverwrite = true
+			overwrite = strings.TrimSpace(string(field))
+		default:
+			return "", false, fmt.Errorf("unexpected form field")
+		}
 	}
-	if written > maxOfcmPackageBytes {
-		return fmt.Errorf("package exceeds %d bytes", maxOfcmPackageBytes)
-	}
-	return target.Close()
-}
-
-func fileSHA256(filename string) (string, error) {
-	file, err := os.Open(filename)
-	if err != nil {
-		return "", err
-	}
-	defer file.Close()
-	hash := sha256.New()
-	if _, err := io.Copy(hash, file); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(hash.Sum(nil)), nil
+	return digest, strings.EqualFold(overwrite, "true") || overwrite == "1", nil
 }
 
 func extractOfcmPackage(zipPath, destination string) error {
