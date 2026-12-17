@@ -1,0 +1,362 @@
+using RF4.Client.FishingScene;
+using Rf4.Ofcm.Core;
+using Rf4.Ofcm.Api;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using Object=UnityEngine.Object;
+using System.Text.Json;
+
+namespace Rf4.Ofcm.BepInEx;
+
+// One local driver, any number of independently authored parking places.
+// A parked skiff is a solid fishing deck; mounts never change home or save
+// an official vehicle id. Only completed RPCs are consumed on Unity's thread.
+internal sealed class WaterFleet : IDisposable
+{
+    internal const float ExitSpeed = .78f;
+    private static WaterFleet? _instance;
+    private readonly Action<string> _say, _log;
+    private readonly Func<string,string,CancellationToken,Task<ModRpcResult>> _send;
+    private readonly MapContentDefinition _map;
+    private readonly WaterChart _chart;
+    private readonly List<Object> _owned=new();
+    private readonly List<WaterRig> _rigs=new();
+    private readonly Vector3 _landing;
+    private WaterHelm? _input;
+    private GameObject? _crest, _simple, _current;
+    private RF4.Client.Water.WaterbodyController? _surface;
+    private WaterRig? _moving,_requested;
+    private readonly NativeBoardingPrompt _boarding;
+    private IWaterRider? _rider;
+    private float _brakeTime;
+    private Vector2 _axes;
+    private Vector3 _outward;
+    private bool _atEdge;
+    private bool _brake,_visible,_disposed;
+    private long _renew,_valid,_nextScan;
+    private Task<ModRpcResult>? _request;
+    private CancellationTokenSource? _deadline;
+    private string _action="";
+    internal bool Occupied => _moving!=null || (_requested!=null && _action=="drive");
+
+    internal WaterFleet(MapContentDefinition map,WaterChart chart,GameObject root,Vector3 landing,
+        IModRpcTransport rpc,string owner,Action<string> say, Action<string> log)
+    {
+        _send=(action,vehicle,ct)=>rpc.CallAsync(owner,"ofcm.map.teleport",
+            JsonSerializer.Serialize(new {mapId=map.Id,spot=0,visit=action,vehicle}),ct);
+        _chart=chart;
+        _map=map;
+        _say=say;
+        _boarding=new NativeBoardingPrompt(log);
+        _log=log;
+        _landing=landing;
+        try
+        {
+            foreach(var item in WaterTransport.Read(map,chart))
+            {
+                var node=root.transform.Find(item.Node);
+                if(!node) throw new InvalidDataException("缺少载具节点："+item.Node);
+                if(item.IsBoat) _input??=new WaterHelm();
+                _rigs.Add(new WaterRig(node.gameObject,item,_owned));
+            }
+            if(_rigs.Count>0)
+            {
+                _instance=this;
+                _log($"Water vehicles: {map.Id} stations={_rigs.Count}.");
+            }
+        }
+        catch {Dispose();throw;}
+    }
+
+    internal void WatchSurface(NativeWaterShell water)
+    {
+        if (_input == null) return;
+        _crest = water.Crest?.gameObject;
+        _simple = water.Simple?.gameObject;
+        _surface = water.Controller;
+        _current = ActiveSurface();
+    }
+
+    private GameObject? ActiveSurface()
+    {
+        if (!_crest) return _simple && _simple!.activeInHierarchy ? _simple : null;
+        if (!_simple) return _crest!.activeInHierarchy ? _crest : null;
+        // 25034 WaterbodyController.iacjdibjnab can switch renderers and
+        // triggers without disabling p_water2. Both roots remain active then.
+        if (_crest!.activeInHierarchy != _simple!.activeInHierarchy)
+            return _crest.activeInHierarchy ? _crest : _simple;
+        if (!_crest.activeInHierarchy || !_surface) return null;
+        var chosen = _surface!.ejmefkcbijj?.TryCast<Component>()?.gameObject;
+        return chosen == _crest || chosen == _simple ? chosen : null;
+    }
+
+    // A quality change disables the previous water system before the next
+    // physics trigger. BodyEnvironment retains that sampler even when parked.
+    private void RefreshSurface()
+    {
+        var current = ActiveSurface();
+        if (current == null || _current == current) return;
+        var water = current.GetComponent<RF4.Client.Water.Water5_Interface>()?.Cast<hfkdhnphnka>()
+            ?? current.GetComponent<RF4.Client.Water.Water5_Interface49>()?.Cast<hfkdhnphnka>()
+            ?? current.GetComponent<RF4.Client.Water.Water4_Interface>()?.Cast<hfkdhnphnka>()
+            ?? current.GetComponent<RF4.Client.Water.Water2>().Cast<hfkdhnphnka>();
+        foreach (var rig in _rigs)
+        {
+            if (!rig.Spec.IsBoat || !rig.Root) continue;
+            foreach (var sample in rig.Root.GetComponentsInChildren<RF4.Client.BodyPhysics.BodyEnvironment>(true))
+                sample.OnWaterTriggerEnter(water);
+        }
+        _current = current;
+        _log("Boat surface: " + current.name);
+    }
+
+    private void Send(string action,WaterRig rig)
+    {
+        _deadline?.Dispose();
+        _deadline=new CancellationTokenSource(TimeSpan.FromSeconds(6));
+        _requested=rig;
+        _action=action;
+        _request=_send(action,rig.Spec.Node,_deadline.Token);
+    }
+
+    private bool Within(WaterRig r)
+    {
+        if(_rider==null || !_rider.Present || !r.Ready) return false;
+        return global::Ofcm.Water.WaterLanding.InReach(r.Pose, r.Spec.IsBoat, _rider.Position);
+    }
+
+    private void Acknowledge(Task<ModRpcResult> task)
+    {
+        var rig=_requested!;
+        _request=null;
+        _requested=null;
+        var result=task.GetAwaiter().GetResult();
+        if (_action=="park")
+        {
+            if(!result.Ok) _log("Water parking: "+result.Error);
+            return;
+        }
+        if (!result.Ok)
+        {
+            if(_moving!=null) Stop(true);
+            _say((result.Error??"").Contains("retrieve_rig_first")
+                ?"请先收起钓组，处理完渔获后再驾驶。":"驾驶位暂时不可用。");
+            return;
+        }
+        using var doc=JsonDocument.Parse(result.ResultJson);
+        var a=doc.RootElement;
+        if(!a.GetProperty("active").GetBoolean() ||
+            a.GetProperty("mapId").GetString()!=_map.Id ||
+            a.GetProperty("level").GetString()!=WaterRoutes.Location(_map) ||
+            a.GetProperty("vehicle").GetString()!=rig.Spec.Node)
+            throw new InvalidDataException("驾驶回执不匹配");
+        _valid=Environment.TickCount64+9500;
+        _renew=Environment.TickCount64+4000;
+        if(_moving!=null) return;
+        if(!_visible || !Within(rig) || !_rider!.Available)
+        {
+            Send("park",rig);
+            return;
+        }
+        _moving=rig;
+        _atEdge=false;
+        _boarding.Hide();
+        _brakeTime=0;
+        _axes=Vector2.zero;
+        rig.Start(_rider);
+    }
+
+    internal void Tick(bool ready)
+    {
+        if (_disposed || _rigs.Count==0) return;
+        try
+        {
+            var now=Environment.TickCount64;
+            if(_moving==null && (_rider==null || !_rider.Present) && now>=_nextScan)
+            {
+                _nextScan=now+600;
+                var player=Object.FindObjectOfType<Fisher>();
+                if(player) _rider=new WaterRider(player);
+            }
+            var keyboard=Keyboard.current;
+            var focus=ready && Application.isFocused && keyboard!=null &&
+                (!Cursor.visible || (int)Cursor.lockState==1);
+            var axes=Vector2.zero;
+            bool brake=false,interact=false;
+            if(focus)
+            {
+                axes=new Vector2((keyboard!.dKey.isPressed?1:0)-(keyboard.aKey.isPressed?1:0),
+                    (keyboard.wKey.isPressed?1:0)-(keyboard.sKey.isPressed?1:0));
+                brake=keyboard.spaceKey.isPressed;
+                interact=keyboard.eKey.wasPressedThisFrame;
+            }
+            if (_moving!=null && brake && keyboard!.rKey.isPressed)
+            {
+                _brakeTime+=Time.unscaledDeltaTime;
+                if(_brakeTime>=2.5f) {Rescue(_moving);return;}
+            }
+            else _brakeTime=0;
+            Drive(focus,interact,axes,brake);
+        }
+        catch(Exception e) {Fail(e);}
+    }
+
+    private void Drive(bool focus,bool interact,Vector2 axes,bool brake)
+    {
+        _visible=focus;
+        var now=Environment.TickCount64;
+        if(_request?.IsCompleted==true)
+        {
+            // A renewal keeps the same driver. Do not swallow a dismount
+            // pressed during that tick. New or rejected seats still consume E.
+            var driver = _moving;
+            Acknowledge(_request);
+            if (driver == null || driver != _moving) interact=false;
+        }
+        if(_moving is not { } rig)
+        {
+            if(!focus || _requested!=null || _rider?.Present!=true) { _boarding.Hide(); return; }
+            var near=_rigs.Where(Within).OrderBy(r=>(r.Pose.position-_rider.Position).sqrMagnitude).FirstOrDefault();
+            if(near==null) { _boarding.Hide(); return; }
+            if(!_boarding.Show(near.Spec.Name,near.Spec.IsBoat)) return;
+            if (interact)
+            {
+                if(!_rider.Available) _say("先收起手中的钓具，再按 E 驾驶。");
+                else { _boarding.Hide(); Send("drive",near); }
+            }
+            return;
+        }
+        if (_rider?.Present!=true || !rig.Ready || now>=_valid)
+        {
+            Stop(true);
+            _say("驾驶已中断，已返回码头。");
+            return;
+        }
+        _axes=focus?Vector2.MoveTowards(_axes,axes,Time.unscaledDeltaTime*4.5f):Vector2.zero;
+        _brake=brake || !focus;
+        if(focus) _boarding.Drive(rig,_axes.y); else _boarding.Hide();
+        if(interact)
+        {
+            if(rig.Speed>ExitSpeed) _say("请先按空格减速，停稳后按 E 离开。");
+            else Stop(false);
+        }
+        if(_moving!=null && _request==null && now>=_renew) Send("drive",rig);
+    }
+
+    internal static void Step()
+    {
+        if(_instance is not { } f) return;
+        try
+        {
+            f.RefreshSurface();
+            foreach(var r in f._rigs)
+            {
+                if(r!=f._moving)
+                {
+                    r.Step(false,Vector2.zero,true);
+                    continue;
+                }
+                if (r.Unsafe(f._chart))
+                {
+                    f.Rescue(r);
+                    break;
+                }
+                var p=r.Pose.position;
+                var v=r.Body.velocity;
+                var intent=r.Pose.forward*f._axes.y;
+                bool risk=WaterTransport.NeedsBrake(f._chart,p.x,p.z,v.x,v.z,intent.x,intent.z);
+                if (risk && !f._atEdge)
+                {
+                    f._atEdge=true;
+                    f._outward=(v.sqrMagnitude>1f?v:intent).normalized;
+                    f._say("接近水域边界，已减速。请向内行驶。");
+                }
+                // Do not alternate throttle and brake every time the predicted
+                // stopping distance shrinks. Let go or reverse after slowing.
+                if (f._atEdge && !risk && r.Speed<.85f && Vector3.Dot(intent,f._outward)<.05f)
+                    f._atEdge=false;
+                r.Step(true,f._axes,f._brake || f._atEdge);
+            }
+        }
+        catch(Exception e){f.Fail(e);}
+    }
+    internal static void Seat()
+    {
+        if(_instance is not { } f) return;
+        try
+        {
+            f.RefreshSurface();
+            if(f._moving is { } rig && f._rider?.Present==true)
+            {
+                rig.Instruments();
+                f._rider.Follow(rig);
+            }
+        }
+        catch(Exception e){f.Fail(e);}
+    }
+
+    private void Rescue(WaterRig rig)
+    {
+        Stop(true);
+        rig.Reset();
+        _say("载具已回到停放点，角色已返回码头。");
+    }
+
+    private void Stop(bool forced)
+    {
+        if (_moving is not { } rig) return;
+        var exit=_landing;
+        if(!forced && !rig.FindExit(out exit))
+        {
+            if(!rig.Spec.IsBoat)
+            {
+                _say("两侧空间不足，请移到空地，或按住空格和 R 回收载具。");
+                return;
+            }
+            exit=rig.Deck;
+        }
+        _boarding.Hide();
+        _moving=null;
+        _axes=Vector2.zero;
+        _request=null;
+        _deadline?.Cancel();
+        _requested=null;
+        try {rig.Park();}
+        finally
+        {
+            try { _rider?.Leave(exit,forced?Vector3.zero:new Vector3(0,rig.Pose.eulerAngles.y,0)); }
+            finally { Send("park",rig); }
+        }
+    }
+
+    private void Fail(Exception ex)
+    {
+        _log("Water transport: "+ex);
+        Dispose();
+        _say("本次行程的载具已停用，步行和垂钓仍可使用。");
+    }
+
+    public void Dispose()
+    {
+        if(_disposed) return;
+        _disposed=true;
+        _boarding.Dispose();
+        if(_instance==this) _instance=null;
+        try
+        {
+            if(_moving!=null) Stop(true);
+            else if(_requested!=null && _action=="drive")
+            {
+                _deadline?.Cancel();
+                Send("park",_requested);
+            }
+        }
+        catch(Exception ex){_log("Water seat: "+ex.Message);}
+        _deadline?.Dispose();
+        foreach(var rig in _rigs)
+            if(rig.Root) rig.Root.SetActive(false);
+        _input?.Dispose();
+        foreach(var resource in _owned)
+            if(resource) Object.Destroy(resource);
+    }
+}

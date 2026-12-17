@@ -135,16 +135,36 @@ internal sealed class ContentRegistry : IContentCatalog
         {
             var data = System.Text.Json.Nodes.JsonNode.Parse(map.DataJson)!;
             var roster = data["fishRoster"]!.AsArray();
+            var aliases = new Dictionary<string, string?>(StringComparer.Ordinal);
+            string Bind(string provider, string key)
+            {
+                var resolved = ResolveSystemId(provider, key);
+                if (key.StartsWith('@'))
+                    aliases[key] = aliases.TryGetValue(key, out var prior) && prior != resolved ? null : resolved;
+                return resolved;
+            }
             for (var i = 0; i < roster.Count; i++)
             {
                 if (roster[i] is System.Text.Json.Nodes.JsonObject row)
                 {
                     if (row["fishKey"] is System.Text.Json.Nodes.JsonValue value && value.TryGetValue<string>(out var id))
-                        row["fishKey"] = ResolveSystemId(row["providerModId"]?.GetValue<string>().Trim() ?? owner, id);
+                        row["fishKey"] = Bind(row["providerModId"]?.GetValue<string>().Trim() ?? owner, id);
                 }
                 else if (roster[i] is System.Text.Json.Nodes.JsonValue value && value.TryGetValue<string>(out var id))
-                    roster[i] = ResolveSystemId(owner, id);
+                    roster[i] = Bind(owner, id);
             }
+            if (WaterRoutes.IsIndependent(map) && data["waterRuntime"]?["zones"] is System.Text.Json.Nodes.JsonArray zones)
+                foreach (var zone in zones)
+                {
+                    if (zone?["weights"] is not System.Text.Json.Nodes.JsonObject weights) continue;
+                    foreach (var pair in weights.Where(p => p.Key.StartsWith('@')).ToArray())
+                    {
+                        if (!aliases.TryGetValue(pair.Key, out var id) || id == null || weights.ContainsKey(id))
+                            throw new InvalidDataException($"Map '{map.Id}': unknown, ambiguous or repeated zone fish '{pair.Key}'.");
+                        weights.Remove(pair.Key);
+                        weights[id] = pair.Value;
+                    }
+                }
             map = new MapContentDefinition(map.Id, map.MapKey, map.DisplayName, map.SceneName, map.AssetBundleFile,
                 map.SceneAssetPath, map.ThumbnailAssetId, map.ServerLocationKey, map.Properties, map.Dependencies, data.ToJsonString());
         }
@@ -326,6 +346,24 @@ internal sealed class ContentRegistry : IContentCatalog
             foreach (var entry in _maps.Values.Where(e => e.OwnerModId == ownerModId))
             {
                 var map = entry.Definition;
+                if (WaterRoutes.IsIndependent(map))
+                {
+                    var chart = WaterRoutes.Describe(map);
+                    _ = WaterDepthGrid.Read(map, chart);
+                    _ = WaterTransport.Read(map, chart);
+                    _ = WaterClimate.Read(map);
+                    WaterHabitats.Validate(map, ownerModId, _fishKeyOwners);
+                    Require(map.Id, "chartAssetId", chart.AssetId);
+                    if (!_assets.TryGetValue(chart.AssetId, out var asset) || asset.OwnerModId != ownerModId)
+                        throw new InvalidDataException("An independent chart must belong to its map package.");
+                    if (map.Properties.TryGetValue("minimapAssetId", out var inset))
+                    {
+                        Require(map.Id, "minimapAssetId", inset);
+                        if (!_assets.TryGetValue(inset, out var hud) || hud.OwnerModId != ownerModId ||
+                            hud.Definition.Kind != AssetContentKind.MapThumbnail)
+                            throw new InvalidDataException("A minimap must be a map texture from its own package.");
+                    }
+                }
                 if (!string.IsNullOrWhiteSpace(map.ThumbnailAssetId))
                 {
                     var thumbnail = MapAsset("thumbnailAssetId", map.ThumbnailAssetId);
@@ -375,6 +413,10 @@ internal sealed class ContentRegistry : IContentCatalog
                         throw new InvalidDataException($"Map '{map.Id}' object '{obj.Id}' requires a prefab at '{obj.AssetId}'.");
                 }
             }
+            WaterServiceBindings.Validate(ownerModId,
+                _maps.Values.Where(e => e.OwnerModId == ownerModId).Select(e => e.Definition),
+                _entries.Values.Where(e => e.OwnerModId == ownerModId).Select(e => e.Definition),
+                _items.Values.Where(e => e.OwnerModId == ownerModId).Select(e => e.Definition));
             var ownedAssets = _assets.Values
                 .Where(entry => string.Equals(entry.OwnerModId, ownerModId, StringComparison.Ordinal))
                 .Select(entry => entry.Definition)

@@ -7,6 +7,10 @@ using Rf4.Ofcm.Core;
 var tests = new (string Name, Action Run)[]
 {
     ("manifest parses", ManifestParses),
+    ("runtime contract derives owned requirements and rejects unsupported combinations", RuntimeContract),
+    ("water layout permits shared edges but detects gaps and overlaps", WaterPartitions),
+    ("independent travel separates scene and location without a host", IndependentTravel),
+    ("shopless providers require a matching counter, owner and item", PlacedShelf),
     ("asset loaders skip unused and shared generic targets by default", AssetLoaderTargets),
     ("original dependencies allow shared readers but exclude patch writers", OriginalModelDependencies),
     ("boat hulls, engines and skin textures are scoped and validated", BoatBindings),
@@ -168,6 +172,132 @@ static void AssetLoaderTargets()
     AssertEqual(new AssetLoaderPlan(true, true, false, false), AssetLoaderPlan.Create(true, true, true));
     AssertEqual(new AssetLoaderPlan(true, false, true, false), AssetLoaderPlan.Create(true, false, false, true));
     AssertEqual(new AssetLoaderPlan(true, true, true, true), AssetLoaderPlan.Create(true, true, true, true));
+}
+
+static void RuntimeContract()
+{
+    WithTempRoot(root =>
+    {
+        ModManifest Mod(string api = "0.9.0", bool enabled = true, string feature = "content.registry@1")
+        {
+            WriteManifest(root, JsonSerializer.Serialize(new
+            {
+                id = "demo.port", version = "1.0.0", apiVersion = api,
+                requiresRuntime = new { client = new[] { feature } },
+                server = new { enabled, runtime = "none", contentFiles = new[] { "data.json" } }
+            }));
+            return ManifestLoader.LoadFromDirectory(root);
+        }
+        File.WriteAllText(Path.Combine(root, "data.json"), """{"content":[]}""");
+        ContentDefinition[] entries =
+        {
+            new("demo.port", "demo.port.main", "map", "Port",
+                dataJson: """{"travel":{"mode":"independent"},"waterRuntime":{"services":{},"transport":{}}}"""),
+            new("maker.other", "maker.other.rod", "item", "Rod",
+                new Dictionary<string, string> { ["exportItem"] = "true" })
+        };
+        var features = RuntimeFeatures.Resolve(Mod(), entries);
+        AssertEqual("content.registry@1,map.primary@1,vehicle.seat@1,water.services@1", string.Join(",", features.Client));
+        AssertEqual("map.primary@1,vehicle.seat@1,water.habitat@1,water.services@1", string.Join(",", features.Server));
+        foreach (var (mod, reason) in new[]
+        {
+            (Mod("0.8.0"), "apiVersion"), (Mod(enabled: false), "server"),
+            (Mod(feature: "made.up@1"), "made.up@1")
+        })
+        {
+            try { RuntimeFeatures.Resolve(mod, entries); }
+            catch (InvalidDataException e) when (e.Message.Contains(mod.Id) && e.Message.Contains(reason)) { continue; }
+            throw new Exception($"Expected rejection: {reason}");
+        }
+    });
+}
+
+static void IndependentTravel()
+{
+    MapContentDefinition Map(string travel, string scene = "level_coast") =>
+        new("maps.coast", "level_coast", "Coast", scene, serverLocationKey: "port",
+            dataJson: """{"waterRuntime":{},"travel":""" + travel + "}");
+    var coast = Map("""{"mode":"independent","defaultSpot":0}""");
+    AssertTrue(MapRoutes.IsIndependent(coast) && MapRoutes.UsesServerTravel(coast));
+    AssertEqual("level_coast", MapRoutes.TravelKey(coast));
+    AssertEqual("port", MapRoutes.LocationKey(coast));
+    foreach (var bad in new[]
+    {
+        Map("""{"mode":"independent","templateLevelKey":"lake"}"""),
+        Map("""{"mode":"independent","defaultSpot":"0"}"""),
+        Map("""{"mode":"independent"}""", "level_other")
+    })
+    {
+        try { MapRoutes.UsesServerTravel(bad); }
+        catch (InvalidDataException e) when (e.Message.Contains("maps.coast")) { continue; }
+        throw new Exception("Expected invalid independent destination");
+    }
+}
+
+static void WaterPartitions()
+{
+    WaterChart Chart(double east = 10, double width = 20, string eastId = "east", double radius = 2)
+    {
+        object Zone(string id, double x, double sx) => new { id, x, z = 0, sx, sz = 20, depthM = 3,
+            weights = new { perch = 1 } };
+        var json = JsonSerializer.Serialize(new
+        {
+            travel = new { mode = "independent" }, spawn = new { position = new[] { 0, 1, 2 } },
+            waterRects = new[] { new { x = 0, z = 0, sx = 40, sz = 20 } },
+            waterRuntime = new { version = 1, zones = new[] { Zone("west", -10, 20), Zone(eastId, east, width) },
+                islands = new[] { new { x = 18, z = 0, radius } } }
+        });
+        return WaterRoutes.Describe(new("coast.map", "level_coast", "Coast", "level_coast", "coast.bundle",
+            "Assets/level_coast.unity", serverLocationKey: "coast",
+            properties: new Dictionary<string, string> { ["chartAssetId"] = "coast.chart" }, dataJson: json));
+    }
+
+    AssertTrue(Chart().Contains(20, -10));
+    foreach (var (input, reason) in new (Func<WaterChart>, string)[]
+    {
+        (() => Chart(9), "overlap"), (() => Chart(width: 18), "cover"),
+        (() => Chart(eastId: "west"), "duplicate"), (() => Chart(radius: 2.1), "outside")
+    })
+    {
+        try { input(); }
+        catch (InvalidDataException ex) when (ex.Message.Contains("coast.map") && ex.Message.Contains(reason)) { continue; }
+        throw new Exception("Expected water layout rejection: " + reason);
+    }
+}
+
+static void PlacedShelf()
+{
+    ContentDefinition Rod(string pack, string exported = "true") =>
+        new(pack, pack + ".rod", "item", pack, new Dictionary<string, string>
+        {
+            ["exportItem"] = exported, ["systemId"] = ContentSystemId.Resolve(pack, "@rod")
+        });
+    var a = Rod("maker.a");
+    var b = Rod("maker.b");
+    var hidden = Rod("maker.private", "false");
+    var items = new[] { a, b, hidden };
+    var transport = new FakeStateTransport();
+    object Offer(ContentDefinition item, string? owner = null, string? key = null) =>
+        new { id = item.Id, owner = owner ?? item.OwnerModId, systemId = key ?? item.Properties["systemId"], silver = 3850 };
+    List<CommunityShelf.Page> Read(string store, string replyStore, params object[] grants)
+    {
+        transport.ShelfResult = new ModRpcResult(true,
+            JsonSerializer.Serialize(new { storeId = replyStore, placements = grants, prices = new { } }));
+        return CommunityShelf.FetchAsync(items, store, transport, CancellationToken.None).GetAwaiter().GetResult();
+    }
+    var page = Read("harbour", "harbour", Offer(a), Offer(a), Offer(b, a.OwnerModId),
+        Offer(b, key: a.Properties["systemId"]), Offer(hidden)).Single();
+    var listing = page.Items.Single();
+    AssertEqual(a.OwnerModId, page.Owner);
+    AssertEqual(a.Properties["systemId"], listing.Id);
+    AssertEqual(3850L, listing.Silver);
+    using var req = JsonDocument.Parse(transport.LastShelfPayload);
+    AssertTrue(req.RootElement.GetProperty("includePlacements").GetBoolean());
+    AssertEqual(0, req.RootElement.GetProperty("itemIds").GetArrayLength());
+    AssertEqual(0, Read("village", "village").Count);
+    try { Read("village", "harbour", Offer(a)); }
+    catch (InvalidDataException) { return; }
+    throw new Exception("Reply from another counter should not be shown");
 }
 
 static void ManifestParses()
@@ -3923,6 +4053,8 @@ static void NegotiationClientPostsManifest()
         AssertEqual(HttpStatusCode.OK, attempt.StatusCode);
         AssertTrue(attempt.Response!.Accepted);
         AssertEqual("Bearer " + token.Value, handler.Authorization);
+        AssertEqual("74cc76a61700eceef6edcd4ae59ffab19470702f8b1bae45dfd60cb48429d70b", manifest.Sha256);
+        AssertTrue(!handler.Body.Contains("requiresRuntime", StringComparison.Ordinal));
         AssertTrue(handler.Body.Contains(manifest.Sha256, StringComparison.Ordinal));
         AssertTrue(handler.Body.Contains("\"contentHash\":\"", StringComparison.Ordinal));
         AssertTrue(handler.Body.Contains("\"contractHash\":\"", StringComparison.Ordinal));
@@ -5059,6 +5191,8 @@ internal sealed class FakeStateTransport : IModRpcTransport, IDisposable
     public Task<ModRpcResult>? PendingStateCall { get; set; }
     public Action<ModRpcEvent> SnapshotHandler =>
         _subscriptions.Single(item => item.EventName == "ofcm.state.snapshot").Handler;
+    public string LastShelfPayload { get; private set; } = "";
+    public ModRpcResult? ShelfResult { get; set; }
     public ModRpcResult? TeleportResult { get; set; }
     public string LastTeleportPayload { get; private set; } = string.Empty;
     public string LastStateSetPayload { get; private set; } = string.Empty;
@@ -5072,6 +5206,11 @@ internal sealed class FakeStateTransport : IModRpcTransport, IDisposable
         if (PendingStateCall is not null && method is "ofcm.state.get" or "ofcm.state.set")
         {
             return PendingStateCall;
+        }
+        if (method == "ofcm.shop.shelf" && ShelfResult != null)
+        {
+            LastShelfPayload = payloadJson;
+            return Task.FromResult(ShelfResult);
         }
         if (method == "ofcm.map.teleport" && TeleportResult != null)
         {

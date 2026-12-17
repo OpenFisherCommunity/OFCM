@@ -219,14 +219,23 @@ try {
         if ($info.files.path -match '^(BepInEx|Mods|tools/ofcm)/|^bin/(ofcm|Rf4\.Ofcm\.Cli)\.(exe|dll)$') {
             throw 'Player files in SDK'
         }
+        foreach ($file in 'unity/Shared/WaterLanding.cs','unity/Shared/WaterFixtures.cs',
+            'unity/Editor/WaterSurvey.cs','unity/Editor/WaterTextures.cs',
+            'unity/Checks/Editor/WaterSurveyChecks.cs','unity/README.md',
+            'docs/INDEPENDENT_WATERS.md','docs/PLACEMENTS.md') {
+            if ($inventory[$file] -cne 'sdk') { throw "Missing water authoring file: $file" }
+        }
         $references = @($info.files.path -match '^ref/.*\.dll$')
         if ($references.Count -ne 1 -or $references[0] -cne 'ref/net6.0/Rf4.Ofcm.Api.dll') { throw 'Unexpected SDK references' }
         $props = [xml](Get-Content "$root\build\Ofcm.Mod.props" -Raw)
         if ($props.Project.PropertyGroup.OfcmApiVersion -cne $info.apiVersion) { throw 'SDK API version mismatch' }
     } else {
         $fw = $info.framework
+        $runtime = (Invoke-PackageTest "$root\tools\ofcm\ofcm.exe" @('validate',"$root\Mods\OFCM",'--json') | ConvertFrom-Json).runtime
+        if ($runtime.apiVersion -cne $info.apiVersion -or $fw.features -cnotcontains 'map.primary@1' -or
+            ($fw.features -join ',') -cne ($runtime.client -join ',')) { throw 'Runtime features differ from the packaged CLI' }
         if ($fw.schema -ne 1 -or !$fw.bepInExVersion -or !$fw.unityVersion -or
-            ($fw.requiredInterop -join ',') -cne 'UnityEngine.CoreModule.dll,Assembly-CSharp.dll,Il2Cppmscorlib.dll,UnityEngine.AudioModule.dll,UnityEngine.UI.dll,UnityEngine.UIModule.dll,UnityEngine.TextRenderingModule.dll' -or
+            ($fw.requiredInterop -join ',') -cne 'UnityEngine.CoreModule.dll,Assembly-CSharp.dll,Il2Cppmscorlib.dll,UnityEngine.AudioModule.dll,UnityEngine.UI.dll,UnityEngine.UIModule.dll,UnityEngine.TextRenderingModule.dll,UnityEngine.AnimationModule.dll,UnityEngine.PhysicsModule.dll,UnityEngine.TerrainModule.dll,Unity.InputSystem.dll,Crest.dll,CrestOldRF4.dll' -or
             $fw.interop -cnotin 'local','bundled') { throw 'Invalid framework contract' }
         foreach ($path in 'winhttp.dll','doorstop_config.ini','dotnet/coreclr.dll','BepInEx/core/BepInEx.Unity.IL2CPP.dll',
             'BepInEx/plugins/OFCM/Rf4.Ofcm.Api.dll','BepInEx/plugins/OFCM/Rf4.Ofcm.Core.dll','BepInEx/plugins/OFCM/Rf4.Ofcm.BepInEx.dll') {
@@ -319,6 +328,8 @@ try {
         Invoke-PackageTest "$root\tools\ofcm\Rf4.Ofcm.Cli.exe" @('validate',"$root\Mods\OFCM")
         Invoke-PackageTest "$root\tools\ofcm\scene\python.exe" @('-B',"$root\tools\ofcm\scene\ofcm_native_scene.py",'--help')
         Invoke-PackageTest "$root\tools\ofcm\scene\python.exe" @('-I','-B',"$root\tools\ofcm\scene\ofcm_rebase.py",'--help')
+        Invoke-PackageTest "$root\tools\ofcm\scene\python.exe" @('-I','-B',"$root\tools\ofcm\scene\ofcm_water_scene.py",'--check-runtime')
+        if (!(Test-Path "$root\tools\ofcm\scene\requirements-win-x64.txt" -PathType Leaf)) { throw 'Missing scene requirements' }
         Invoke-PackageTest "$root\tools\ofcm\scene\python.exe" @('-I','-B',"$PSScriptRoot\..\tools\bundle\test_composition.py",$player)
     } elseif ($info.target -ne 'Staging') { throw 'Unknown distribution' }
     Write-Host "Verified $archivePath"

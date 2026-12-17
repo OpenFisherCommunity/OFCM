@@ -1,6 +1,9 @@
-namespace UnityEngine;
+// Compile-time signatures only. Never included in OFCM packages.
 
-public class Font : Object { }
-public enum TextAnchor { UpperLeft = 0, MiddleCenter = 4 }
-public enum HorizontalWrapMode { Wrap = 0 }
-public enum VerticalWrapMode { Truncate = 0 }
+namespace UnityEngine
+{
+    public class Font : UnityEngine.Object { }
+    public enum HorizontalWrapMode { }
+    public enum TextAnchor { }
+    public enum VerticalWrapMode { }
+}

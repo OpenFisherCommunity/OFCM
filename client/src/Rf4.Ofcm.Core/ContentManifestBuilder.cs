@@ -7,6 +7,13 @@ namespace Rf4.Ofcm.Core;
 
 internal static class ContentManifestBuilder
 {
+    // 0.8 server policies can pin both the combined and the per-package digest.
+    // A host upgrade alone must not change that contract for legacy packages.
+    private const string LegacyDigestVersion = "0.8.0";
+
+    private static bool Legacy(LoadedModInfo mod) =>
+        ManifestValidation.TryParseVersion(mod.Manifest.ApiVersion, out var version) && version.Minor < 9;
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = false
@@ -113,7 +120,7 @@ internal static class ContentManifestBuilder
             .ToList();
         var payload = JsonSerializer.Serialize(new
         {
-            apiVersion = OfcmApi.CurrentVersion,
+            apiVersion = loadedMods.All(Legacy) ? LegacyDigestVersion : OfcmApi.CurrentVersion,
             mods,
             capabilities,
             content,
@@ -134,7 +141,10 @@ internal static class ContentManifestBuilder
                     mod.Manifest.Version,
                     ComputeModContentHash(mod, content, items, chatCommands),
                     ContractHasher.ComputeContractHash(mod.Manifest),
-                    ModSides(mod.Manifest)))
+                    ModSides(mod.Manifest))
+                {
+                    RequiresRuntime = RuntimeFeatures.Resolve(mod.Manifest, catalog.All)
+                })
                 .ToList(),
             normalizedCapabilities,
             items);
@@ -185,7 +195,7 @@ internal static class ContentManifestBuilder
 
         var payload = JsonSerializer.Serialize(new
         {
-            apiVersion = OfcmApi.CurrentVersion,
+            apiVersion = Legacy(mod) ? LegacyDigestVersion : OfcmApi.CurrentVersion,
             mods = new[]
             {
                 new

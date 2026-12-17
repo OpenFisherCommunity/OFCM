@@ -9,7 +9,10 @@ public sealed record PlannedFish(string ModId, string ContentId, string FishKey,
     public bool ExportFish { get; init; }
 }
 
-public sealed record FishModelRoute(string FishKey, string RequestId, string AssetId, bool Family);
+public sealed record FishModelRoute(string FishKey, string RequestId, string AssetId, bool Family)
+{
+    public bool DorsalView { get; init; }
+}
 
 /// <summary>Routes independent prefabs without claiming an entire native bundle.</summary>
 public static class FishModelRoutes
@@ -30,6 +33,9 @@ public static class FishModelRoutes
         {
             if (asset.IsAssetOverride && string.Equals(asset.SourceBundle, "fishes", StringComparison.OrdinalIgnoreCase))
                 Claim(asset.SourceAssetId!, asset.Id);
+            if (asset.Properties.TryGetValue("fishView", out var view) &&
+                (view is not ("side" or "dorsal") || !asset.Properties.ContainsKey("fishRole")))
+                throw new InvalidDataException($"'{asset.Id}' requires a fishRole and a side or dorsal fishView.");
             if (asset.Properties.TryGetValue("fishRole", out var role) &&
                 (asset.Kind != AssetContentKind.FishModel || asset.IsAssetOverride || role is not ("family" or "model")))
                 throw new InvalidDataException($"'{asset.Id}' requires an independent FishModel with fishRole family or model.");
@@ -46,7 +52,10 @@ public static class FishModelRoutes
                 var family = role == "family";
                 var request = family ? species.FishKey : species.FishKey + "_m";
                 Claim(request, id);
-                routes.Add(new FishModelRoute(species.FishKey, request, id, family));
+                bool dorsal = asset.Properties.TryGetValue("fishView", out var pose) && pose == "dorsal";
+                if (routes.Count != start && routes[start].DorsalView != dorsal)
+                    throw new InvalidDataException($"Fish '{species.Id}' requires the same fishView on family and model.");
+                routes.Add(new FishModelRoute(species.FishKey, request, id, family) { DorsalView = dorsal });
             }
             if (routes.Count != start && !routes.Skip(start).Any(route => route.Family))
                 throw new InvalidDataException($"Fish '{species.Id}' has a model but no family prefab.");

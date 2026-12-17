@@ -25,6 +25,9 @@ public sealed class OfcmBepInExPlugin : BasePlugin
     private OfcmAssetDownloader? _assetDownloader;
     private BepInExOfcmNegotiationRunner? _negotiationRunner;
     private OfcmRpcClient? _rpcClient;
+#if OFCM_RF4_25034
+    private NativeWaterTravel? _waterTravel;
+#endif
     private HttpClient? _rpcHttpClient;
     private BepInExRpcEventBridge? _rpcEventBridge;
     private OfcmOverlayUi? _ofcmOverlayUi;
@@ -226,6 +229,8 @@ public sealed class OfcmBepInExPlugin : BasePlugin
                 new BepInExOfcmLogger(Log));
 
             var result = _host.Load();
+            var final = _host.RegisteredContent;
+            Log.LogInfo($"QA registry: mods={result.LoadedMods.Count} entries={final.All.Count} maps={final.ByKind("map").Count()} items={final.ByKind("item").Count()} fish={final.ByKind("fish").Count()} shops={final.ByKind("shop").Count()} unresolved={final.All.Count(v => !_host.Content.TryGet(v.Id, out var item) || item?.OwnerModId != v.OwnerModId || item.Kind != v.Kind)}");
             _assetService.Attach(_host);
             _contentRuntime = new BepInExContentRuntime(_host, Log, _assetService);
             _contentRuntime.PurchaseRequested = (shopId, itemId, quantity) =>
@@ -307,6 +312,14 @@ public sealed class OfcmBepInExPlugin : BasePlugin
                         serverCertificateSha256.Value,
                         allowUntrustedServerCertificate.Value);
                     _negotiationRunner.Start();
+                    if (_rpcClient is not null)
+                    {
+                        _contentRuntime.View?.AttachShop(_rpcClient);
+#if OFCM_RF4_25034
+                        _waterTravel = new NativeWaterTravel(_host.Content, _assetService, _rpcClient,
+                            message => _ofcmUiService?.Notify(message), message => Log.LogInfo(message));
+#endif
+                    }
                     _contentRuntime.ItemBindingsReady = bindings =>
                         _negotiationRunner?.SubmitItemBindings(bindings);
                     Log.LogInfo($"OFCM negotiation started: {negotiationUrl.Value}");
@@ -342,6 +355,7 @@ public sealed class OfcmBepInExPlugin : BasePlugin
         catch (Exception exception)
         {
             Log.LogError($"OFCM failed to initialize: {exception}");
+            OfcmCatalogCapturePatch.Runtime = null;
             _host?.Dispose();
             _host = null;
         }
@@ -356,6 +370,7 @@ public sealed class OfcmBepInExPlugin : BasePlugin
         EndCurrentSession();
         _tokenCaptureHarmony?.UnpatchSelf();
         _tokenCaptureHarmony = null;
+        OfcmCatalogCapturePatch.Runtime = null;
         _catalogCaptureHarmony?.UnpatchSelf();
         _catalogCaptureHarmony = null;
         _assetOverrideHarmony?.UnpatchSelf();
@@ -398,6 +413,10 @@ public sealed class OfcmBepInExPlugin : BasePlugin
         }
         _negotiationRunner?.Dispose();
         _negotiationRunner = null;
+#if OFCM_RF4_25034
+        _waterTravel?.Dispose();
+        _waterTravel = null;
+#endif
         _rpcClient?.Dispose();
         _rpcClient = null;
         _assetDownloader?.Dispose();
@@ -409,6 +428,9 @@ public sealed class OfcmBepInExPlugin : BasePlugin
         _contentRuntime?.Dispose();
         _contentRuntime = null;
         _assetService?.ClearGearVisuals();
+#if OFCM_RF4_25034
+        _assetService?.ClearSwimmers();
+#endif
         _assetService?.ClearMapViews();
         _assetService = null;
         _host?.Dispose();
@@ -516,15 +538,17 @@ public sealed class OfcmBepInExPlugin : BasePlugin
             }
 
             _catalogCaptureHarmony = new Harmony("community.ofcm.catalog");
+            OfcmCatalogCapturePatch.Runtime = _contentRuntime;
             var prefix = new HarmonyMethod(
                 typeof(OfcmCatalogCapturePatch).GetMethod(
                     nameof(OfcmCatalogCapturePatch.Prefix),
                     System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!);
             _catalogCaptureHarmony.Patch(method, prefix: prefix);
-            Log.LogInfo("OFCM item catalog capture installed.");
+            Log.LogInfo("OFCM item catalog pre-index registration installed.");
         }
         catch (Exception exception)
         {
+            OfcmCatalogCapturePatch.Runtime = null;
             _catalogCaptureHarmony?.UnpatchSelf();
             _catalogCaptureHarmony = null;
             Log.LogWarning($"OFCM item catalog capture failed: {exception.Message}");
@@ -596,7 +620,10 @@ public sealed class OfcmBepInExPlugin : BasePlugin
                     prefix: true);
             }
 
-            if (patched == 0)
+#if OFCM_RF4_25034
+            if (_assetService!.HasFishModels) _assetService.InstallFishFactory(_assetOverrideHarmony);
+#endif
+            if (patched == 0 && !_assetOverrideHarmony.GetPatchedMethods().Any())
             {
                 throw new InvalidOperationException("no known asset loading methods were found.");
             }
@@ -605,12 +632,7 @@ public sealed class OfcmBepInExPlugin : BasePlugin
         }
         catch (Exception exception)
         {
-            SafeUnpatch(_assetOverrideHarmony, "asset override");
-            _assetOverrideHarmony = null;
-            OfcmAssetOverridePatch.Service = null;
-            Log.LogWarning(
-                $"OFCM asset override unavailable; continuing with game-provided assets: " +
-                exception.GetBaseException().Message);
+            Log.LogWarning("OFCM equipment loader unavailable: " + exception.GetBaseException().Message);
         }
     }
 
@@ -988,8 +1010,13 @@ public sealed class OfcmBepInExPlugin : BasePlugin
     private void TickOfcm()
     {
         _negotiationRunner?.RefreshTokenCache();
+        _contentRuntime?.Tick();
         _rpcEventBridge?.DrainMainThread();
         _contentRuntime?.TickMapTravel();
+        _contentRuntime?.View?.TickShop(_negotiationRunner?.AcceptedToken is not null);
+#if OFCM_RF4_25034
+        _waterTravel?.Tick(_negotiationRunner?.AcceptedToken is not null);
+#endif
         _nativePanelService?.DrainMainThread();
         _ofcmUiService?.DrainMainThread();
         try
@@ -1106,7 +1133,6 @@ public sealed class OfcmBepInExPlugin : BasePlugin
                          scene.Name.StartsWith("level_", StringComparison.OrdinalIgnoreCase);
 
         UpdateSession(scene);
-        _contentRuntime?.Tick();
         if (!_gameplayScene)
         {
             ResetFishingState();
@@ -1238,6 +1264,10 @@ public sealed class OfcmBepInExPlugin : BasePlugin
         }
 
         var session = _activeSession;
+        _contentRuntime?.View?.ClearShop();
+#if OFCM_RF4_25034
+        _waterTravel?.Detach();
+#endif
         _activeSession = null;
         _host?.EndSession();
         Log.LogInfo($"Session ended: player={session.PlayerId}.");
@@ -1296,7 +1326,7 @@ public sealed class OfcmBepInExPlugin : BasePlugin
             "ofcm",
             contentRuntime.ExecuteOfcmCommand,
             "List OFCM content and commands.",
-            usage: "!ofcm [items|maps|places|commands]");
+            usage: "!ofcm [items|maps|places|shops|commands]");
         _host.Chat.Register(
             "map",
             contentRuntime.ExecuteMapCommand,

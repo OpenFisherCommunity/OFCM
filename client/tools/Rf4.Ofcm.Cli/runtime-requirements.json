@@ -7,6 +7,12 @@
     "UnityEngine.AudioModule.dll",
     "UnityEngine.UI.dll",
     "UnityEngine.UIModule.dll",
-    "UnityEngine.TextRenderingModule.dll"
+    "UnityEngine.TextRenderingModule.dll",
+    "UnityEngine.AnimationModule.dll",
+    "UnityEngine.PhysicsModule.dll",
+    "UnityEngine.TerrainModule.dll",
+    "Unity.InputSystem.dll",
+    "Crest.dll",
+    "CrestOldRF4.dll"
   ]
 }

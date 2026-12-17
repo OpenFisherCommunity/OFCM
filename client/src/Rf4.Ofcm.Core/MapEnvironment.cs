@@ -19,7 +19,7 @@ public sealed record MapEnvironment(string? WeatherTemplate, string? OceanRender
             throw Invalid("properties.oceanRenderer");
         using var doc = JsonDocument.Parse(map.DataJson.AsSpan().TrimStart().StartsWith("{") ? map.DataJson : "{}");
         var root = doc.RootElement;
-        var weather = MapRoutes.UsesServerTravel(map) ? root.GetProperty("travel").GetProperty("templateLevelKey").GetString() : null;
+        var weather = MapRoutes.UsesServerTravel(map) && !MapRoutes.IsIndependent(map) ? root.GetProperty("travel").GetProperty("templateLevelKey").GetString() : null;
         var count = 0;
         foreach (var name in new[] { "waterRects", "waterBounds" })
         {
