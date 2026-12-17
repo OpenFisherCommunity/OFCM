@@ -81,7 +81,7 @@ func ofcmUseTemplate(ctx context.Context, q ofcmQuery, uid int64, row *store.Ite
 	if meta.Use == "" {
 		return "", nil
 	}
-	if meta.Use != use || row.UID != uid || row.ItemID != def.ItemID || row.NumericID != def.NumericID {
+	if meta.Use != use || row.UID != uid || row.ItemID != def.ItemID {
 		return "", fmt.Errorf("ofcm_invalid_use_binding: %s", def.ItemID)
 	}
 	var base string
@@ -93,9 +93,9 @@ func ofcmUseTemplate(ctx context.Context, q ofcmQuery, uid int64, row *store.Ite
           LEFT JOIN ofcm_item_definition first ON first.content_hash=o.content_hash AND first.item_id=o.item_id
          WHERE d.content_hash=? AND d.item_id=? AND d.category=?
            AND json_extract(d.attrs_json,'$.ofcmUse')=?
-           AND (o.guid IS NULL OR (o.item_id=d.item_id AND first.category=d.category AND
+           AND ((o.guid IS NULL AND ?=?) OR (o.item_id=d.item_id AND first.category=d.category AND
                json_extract(first.config_json,'$.templateSystemId')=b.item_id AND
-               json_extract(first.attrs_json,'$.ofcmUse')=?))`, row.GUID, def.ContentHash, def.ItemID, def.Category, use, use).Scan(&base)
+               json_extract(first.attrs_json,'$.ofcmUse')=?))`, row.GUID, def.ContentHash, def.ItemID, def.Category, use, row.NumericID, def.NumericID, use).Scan(&base)
 	if err != nil {
 		return "", fmt.Errorf("ofcm_missing_use_template: %s: %w", def.ItemID, err)
 	}
@@ -109,14 +109,14 @@ const craftPartRule = "craft.part.v1"
 func ofcmCraftNames(ctx context.Context, tx *sql.Tx, uid int64) func(*store.Item) string {
 	names := make(map[string]string)
 	return func(row *store.Item) string {
-		if row == nil || row.UID != uid || !strings.Contains(row.ItemID, ".") {
+		if row == nil || row.UID != uid || !(strings.Contains(row.ItemID, ".") || strings.HasPrefix(row.ItemID, "ofcm_")) {
 			return ""
 		}
 		if name, ok := names[row.GUID]; ok {
 			return name
 		}
 		names[row.GUID] = ""
-		def, err := itemDefByNumericIDTx(store.WithItemOwner(ctx, uid), tx, row.NumericID)
+		def, err := itemDefByItemIDTx(store.WithItemOwner(ctx, uid), tx, row.ItemID)
 		if err == nil && def != nil && def.ContentHash != "" && def.Category == 42 {
 			if name, err := ofcmUseTemplate(ctx, tx, uid, row, def, craftPartRule); err == nil {
 				names[row.GUID] = name
@@ -124,4 +124,65 @@ func ofcmCraftNames(ctx context.Context, tx *sql.Tx, uid int64) func(*store.Item
 		}
 		return names[row.GUID]
 	}
+}
+
+// Factory parts do not have separate rows. An old catalog number can now
+// identify a completely unrelated item. Only translate confirmed factory
+// slots on the outgoing tree; workshop replacements keep their identity.
+func (s *Server) projectOfcmFactoryParts(ctx context.Context, it *store.Item, def *store.ItemDef, obj *proto.Value) {
+	if def == nil || def.ContentHash == "" {
+		return
+	}
+	var keys []string
+	switch obj.Class {
+	case "dgjinoebdop":
+		keys = reelPartKeys
+	case "oldfpclaabo":
+		keys = leaderPartKeys
+	case "dbjjakbbbfc":
+		keys = ofcmOutboardSlots
+	default:
+		return
+	}
+	attrs := defAttrs(def)
+	for _, key := range keys {
+		i := fieldIdxByCS(obj.Class, key)
+		if i < 0 || i >= obj.FieldCount() {
+			continue
+		}
+		child := obj.Fields[i].Val
+		if child == nil || child.Kind != proto.KindObj {
+			continue
+		}
+		id, parent, num := fieldIdxByCS(child.Class, csGUID), fieldIdxByCS(child.Class, csParent), fieldIdxByCS(child.Class, csNumericID)
+		if id < 0 || parent < 0 || num < 0 || max(id, parent, num) >= child.FieldCount() || child.Fields[parent].Hex != it.GUID || child.Fields[id].Hex != uuidLike(it.GUID, key) {
+			continue
+		}
+		cfg, _ := attrs[key].(map[string]any)
+		name, _ := cfg["nhjofmmmngl"].(string)
+		if name == "" {
+			continue
+		}
+		d, err := s.DB.GetItemDefByItemID(ctx, name)
+		if err != nil || d.ContentHash == "" || d.NumericID <= 0 || categoryWireClass[d.Category].Class != child.Class {
+			continue
+		}
+		child.Fields[num].Num = ptrU64(uint64(d.NumericID))
+	}
+}
+
+// Deferred until after resolving static items: no GUID work for native gear.
+func ofcmFactorySlot(child *proto.Value, parent string) string {
+	i := fieldIdxByCS(child.Class, csGUID)
+	if i < 0 || i >= child.FieldCount() || child.Fields[i].Hex == "" {
+		return ""
+	}
+	for _, slots := range [][]string{reelPartKeys, leaderPartKeys, ofcmOutboardSlots} {
+		for _, key := range slots {
+			if child.Fields[i].Hex == uuidLike(parent, key) {
+				return key
+			}
+		}
+	}
+	return ""
 }

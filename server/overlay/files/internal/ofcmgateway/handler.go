@@ -326,7 +326,7 @@ func (h *Handler) handleHandshake(w http.ResponseWriter, r *http.Request, policy
 		}
 	}
 	ttl := ofcmHandshakeTTL(h.cfg)
-	if err := h.db.SaveOfcmBinding(r.Context(), binding, ttl); err != nil {
+	if err := h.db.saveLoginBinding(r.Context(), binding, ttl, info.LoginEpoch, len(normalized.Items)); err != nil {
 		h.log.Error("OFCM 握手保存失败", "userid", info.Userid, "err", err)
 		writeOfcmJSON(w, http.StatusInternalServerError, map[string]any{"error": "binding_save_failed"})
 		return
@@ -382,7 +382,7 @@ func (h *Handler) handleItemBindings(w http.ResponseWriter, r *http.Request) {
 		writeOfcmJSON(w, http.StatusConflict, map[string]any{"error": "ofcm_binding_mismatch"})
 		return
 	}
-	if err := h.db.BindOfcmItemNumericIDs(r.Context(), info.Userid, normalized.ContentHash, normalized.Items); err != nil {
+	if err := h.db.bindLoginItems(r.Context(), info.Userid, normalized.ContentHash, normalized.Items, info.LoginEpoch); err != nil {
 		writeOfcmJSON(w, http.StatusConflict, map[string]any{"error": "item_binding_failed", "detail": err.Error()})
 		return
 	}

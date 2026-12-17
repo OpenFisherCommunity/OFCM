@@ -155,6 +155,11 @@ func SaveOfcmContentPackTx(ctx context.Context, tx *sql.Tx, pack OfcmContentPack
 
 // BindOfcmItemNumericIDs 将客户端实际分配的 numericId 绑定到当前玩家和内容包。
 func (d *DB) BindOfcmItemNumericIDs(ctx context.Context, userID int64, contentHash string, bindings []OfcmItemBinding) error {
+	return d.BindOfcmLoginItems(ctx, userID, contentHash, bindings, 0)
+}
+
+// BindOfcmLoginItems publishes the complete catalog and readiness in one transaction.
+func (d *DB) BindOfcmLoginItems(ctx context.Context, userID int64, contentHash string, bindings []OfcmItemBinding, epoch int64) error {
 	contentHash = strings.TrimSpace(contentHash)
 	if userID <= 0 || contentHash == "" || len(bindings) == 0 {
 		return fmt.Errorf("invalid item binding request")
@@ -164,6 +169,19 @@ func (d *DB) BindOfcmItemNumericIDs(ctx context.Context, userID int64, contentHa
 		return err
 	}
 	defer tx.Rollback()
+	if epoch > 0 {
+		result, err := tx.ExecContext(ctx, `UPDATE ofcm_login_catalog SET ready=1
+    WHERE userid=? AND login_epoch=? AND content_hash=? AND item_count=?
+      AND EXISTS(SELECT 1 FROM gw_ofcm_binding b WHERE b.userid=ofcm_login_catalog.userid
+       AND b.content_hash=ofcm_login_catalog.content_hash AND b.accepted=1 AND b.expires_at>=?)`,
+			userID, epoch, contentHash, len(bindings), time.Now().Unix())
+		if err != nil {
+			return err
+		}
+		if n, e := result.RowsAffected(); e != nil || n != 1 {
+			return fmt.Errorf("ofcm_login_catalog_mismatch")
+		}
+	}
 	if _, err := tx.ExecContext(ctx,
 		`DELETE FROM ofcm_player_item_numeric WHERE userid=? AND content_hash=?`, userID, contentHash); err != nil {
 		return err
@@ -283,7 +301,7 @@ func (d *DB) GetItemDefForItem(ctx context.Context, it *Item) (*ItemDef, error) 
 // GetItemPartDef resolves nested factory parts that have no item row of
 // their own. Their numeric IDs belong to the owner's catalog at purchase,
 // even after a new revision is activated or a session ends.
-func (d *DB) GetItemPartDef(ctx context.Context, parentGUID string, numericID int64) (*ItemDef, error) {
+func (d *DB) GetItemPartDef(ctx context.Context, parentGUID string, numericID int64, factorySlot func() string) (*ItemDef, error) {
 	active, err := d.GetItemDef(ctx, numericID)
 	if (active != nil && active.ContentHash == "") || parentGUID == "" || (err != nil && err != sql.ErrNoRows) {
 		return active, err
@@ -307,6 +325,18 @@ func (d *DB) GetItemPartDef(ctx context.Context, parentGUID string, numericID in
 	}
 	if owner != uid {
 		return nil, sql.ErrNoRows
+	}
+	// Rebinding even the same content hash replaces the per-owner numeric
+	// lookup. Recover factory parts from the immutable definition of their
+	// parent. Only the protocol adapter knows how to identify a factory slot.
+	if key := factorySlot(); key != "" {
+		return scanOfcmItemDefRow(d.SQL.QueryRowContext(ctx, `
+			SELECT ?, part.item_id, part.category, part.kind, part.brand, part.attrs_json, part.content_hash
+			  FROM ofcm_item_origin o
+			  JOIN ofcm_item_definition host ON host.content_hash=o.content_hash AND host.item_id=o.item_id
+			  JOIN ofcm_item_definition part ON part.content_hash=o.content_hash
+			   AND part.item_id=json_extract(host.attrs_json,?)
+			 WHERE o.guid=? AND o.content_hash=?`, numericID, "$."+key+".nhjofmmmngl", parentGUID, hash))
 	}
 	if active != nil && active.ContentHash == hash {
 		return active, nil

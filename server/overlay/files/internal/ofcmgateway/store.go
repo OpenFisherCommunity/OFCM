@@ -215,6 +215,10 @@ func (s *Persistence) UserBoundToMod(ctx context.Context, userID int64, modID st
 }
 
 func (s *Persistence) SaveOfcmBinding(ctx context.Context, binding ofcmcontent.Binding, ttl time.Duration) error {
+	return s.saveLoginBinding(ctx, binding, ttl, 0, 0)
+}
+
+func (s *Persistence) saveLoginBinding(ctx context.Context, binding ofcmcontent.Binding, ttl time.Duration, epoch int64, expected int) error {
 	if s == nil || s.db == nil || s.db.SQL == nil {
 		return fmt.Errorf("OFCM store unavailable")
 	}
@@ -227,7 +231,29 @@ func (s *Persistence) SaveOfcmBinding(ctx context.Context, binding ofcmcontent.B
 		return err
 	}
 	now := time.Now()
-	_, err = s.db.SQL.ExecContext(ctx, `
+	tx, err := s.db.SQL.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if epoch > 0 {
+		// A delayed request from an earlier login must not replace a newer catalog.
+		result, e := tx.ExecContext(ctx, `
+    INSERT INTO ofcm_login_catalog(userid,login_epoch,content_hash,item_count,ready)
+    VALUES(?,?,?,?,?)
+    ON CONFLICT(userid) DO UPDATE SET login_epoch=excluded.login_epoch,content_hash=excluded.content_hash,
+    item_count=excluded.item_count,
+    ready=CASE WHEN login_epoch=excluded.login_epoch AND content_hash=excluded.content_hash AND
+          item_count=excluded.item_count AND ready=1 AND ? THEN 1 ELSE excluded.ready END
+    WHERE login_epoch<=excluded.login_epoch`, binding.UserID, epoch, binding.ContentHash, expected, boolInt(binding.Accepted && expected == 0), binding.Accepted)
+		if e != nil {
+			return e
+		}
+		if n, e := result.RowsAffected(); e != nil || n != 1 {
+			return fmt.Errorf("ofcm_stale_login")
+		}
+	}
+	_, err = tx.ExecContext(ctx, `
 		INSERT INTO gw_ofcm_binding(userid,api_version,client_id,content_hash,mods_json,capabilities_json,
 		                            accepted,reason,updated_at,expires_at)
 		VALUES(?,?,?,?,?,?,?,?,?,?)
@@ -238,7 +264,10 @@ func (s *Persistence) SaveOfcmBinding(ctx context.Context, binding ofcmcontent.B
 		  expires_at=excluded.expires_at`,
 		binding.UserID, binding.APIVersion, binding.ClientID, binding.ContentHash, string(mods), string(capabilities),
 		boolInt(binding.Accepted), binding.Reason, float64(now.Unix()), float64(now.Add(ttl).Unix()))
-	return err
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Persistence) LookupOfcmBinding(ctx context.Context, userID int64) (ofcmcontent.Binding, bool, error) {
@@ -280,12 +309,12 @@ func (s *Persistence) LookupOfcmBinding(ctx context.Context, userID int64) (ofcm
 	return binding, true, nil
 }
 
-func (s *Persistence) BindOfcmItemNumericIDs(ctx context.Context, userID int64, contentHash string, bindings []ofcmcontent.ItemBinding) error {
+func (s *Persistence) bindLoginItems(ctx context.Context, userID int64, contentHash string, bindings []ofcmcontent.ItemBinding, epoch int64) error {
 	items := make([]store.OfcmItemBinding, 0, len(bindings))
 	for _, binding := range bindings {
 		items = append(items, store.OfcmItemBinding{SystemID: binding.SystemID, NumericID: binding.NumericID})
 	}
-	return s.db.BindOfcmItemNumericIDs(ctx, userID, contentHash, items)
+	return s.db.BindOfcmLoginItems(ctx, userID, contentHash, items, epoch)
 }
 
 type ModStateConflictError struct {

@@ -384,10 +384,19 @@ index 703e53b..935f979 100644
  						realCat, ok := effectiveCategoryTx(cctx, tx, it.ItemID)
  						match = ok && cats[realCat]
 diff --git a/internal/gameserver/drink_use.go b/internal/gameserver/drink_use.go
-index 531ed7d..c974629 100644
+index 531ed7d..6759b5b 100644
 --- a/internal/gameserver/drink_use.go
 +++ b/internal/gameserver/drink_use.go
-@@ -115,10 +115,14 @@ func (s *Server) useAlcoholDrink(ctx *Ctx) ([]byte, bool) {
+@@ -108,17 +108,22 @@ func (s *Server) useAlcoholDrink(ctx *Ctx) ([]byte, bool) {
+ 	if err != nil {
+ 		return failed(err)
+ 	}
+-	def, err := itemDefByNumericIDTx(cctx, tx, row.NumericID)
++	// Numeric ids can be reassigned when the installed content set changes.
++	def, err := itemDefByItemIDTx(cctx, tx, row.ItemID)
+ 	if errors.Is(err, sql.ErrNoRows) {
+ 		return nil, false
+ 	}
  	if err != nil {
  		return failed(err)
  	}
@@ -1471,10 +1480,34 @@ index 98531a0..abc4f70 100644
  	if err != nil {
  		return nil, err
 diff --git a/internal/gameserver/handlers_game.go b/internal/gameserver/handlers_game.go
-index eee3def..0d18001 100644
+index eee3def..379a6d6 100644
 --- a/internal/gameserver/handlers_game.go
 +++ b/internal/gameserver/handlers_game.go
-@@ -483,12 +483,22 @@ func hPlace(ctx *Ctx) ([]byte, bool) {
+@@ -69,6 +69,7 @@ func hItemCount(ctx *Ctx) ([]byte, bool) {
+ 	if !srv.requireDB(ctx) {
+ 		return nil, false
+ 	}
++	ctx.Sess.awaitOfcmInventory()
+ 	container, _ := ctx.ArgInt(0)
+ 	var used, cap, capMember int64
+ 	cctx := ctx.Sess.pushCtx()
+@@ -136,6 +137,7 @@ func hItemGUIDs(ctx *Ctx) ([]byte, bool) {
+ 	if !srv.requireDB(ctx) {
+ 		return nil, false
+ 	}
++	ctx.Sess.awaitOfcmInventory()
+ 	container, _ := ctx.ArgInt(0)
+ 	cctx := ctx.Sess.pushCtx()
+ 	if moved, merr := srv.ensureAwardsInHouse(cctx, ctx.Sess.Userid); merr != nil {
+@@ -204,6 +206,7 @@ func hItemDetails(ctx *Ctx) ([]byte, bool) {
+ 	if !srv.requireDB(ctx) {
+ 		return nil, false
+ 	}
++	ctx.Sess.awaitOfcmInventory()
+ 	container, _ := ctx.ArgInt(0)
+ 	guids := deepGUIDs(ctx.Tree)
+ 	cctx := ctx.Sess.pushCtx()
+@@ -483,12 +486,22 @@ func hPlace(ctx *Ctx) ([]byte, bool) {
  			key = v
  		}
  	}
@@ -1499,7 +1532,7 @@ index eee3def..0d18001 100644
  	}
  	ctx.Sess.rememberWeather(key, nowUnix)
  	return body, true
-@@ -502,79 +512,111 @@ func hPlace(ctx *Ctx) ([]byte, bool) {
+@@ -502,79 +515,111 @@ func hPlace(ctx *Ctx) ([]byte, bool) {
  // 时已回业务错误，调用方必须中止切图。事务内先取得 profile 写锁再读当前地图，
  // 并发的重复切图因此串行执行，后一个请求能看到前一个已提交的位置而不重复扣款。
  func settleTravel(ctx *Ctx, level, scene string, spot int64, charge bool) (charged, ok bool) {
@@ -1656,7 +1689,7 @@ index eee3def..0d18001 100644
  }
  
  // hTravel 处理 1/14 切图，返回 [dob(205), 护网快照(800), 玩家档案(307), null]。
-@@ -590,9 +632,12 @@ func hTravel(ctx *Ctx) ([]byte, bool) {
+@@ -590,9 +635,12 @@ func hTravel(ctx *Ctx) ([]byte, bool) {
  			key = v
  		}
  	}
@@ -1671,7 +1704,7 @@ index eee3def..0d18001 100644
  	// 凭证地图不再在入口一律拒绝：settleTravel 在同一事务内判断有效
  	// trip/buyout/house 是否免票；无有效凭证时按普通切图费收费，余额不足
  	// 则整体回滚。这样票到期后可以重新付费进入，也不会无扣款绕过切图结算。
-@@ -601,10 +646,10 @@ func hTravel(ctx *Ctx) ([]byte, bool) {
+@@ -601,10 +649,10 @@ func hTravel(ctx *Ctx) ([]byte, bool) {
  	body, err := sess.Srv.buildTravelBodyAt(sess, key, nowUnix)
  	if err != nil {
  		ctx.Log.Warn("1/14 travel 构造失败", "level", key, "err", err)
@@ -1685,7 +1718,7 @@ index eee3def..0d18001 100644
  	if ints := treeIntsDeep(ctx.Tree); len(ints) > 0 {
  		spot = int64(ints[0])
  	}
-@@ -622,7 +667,6 @@ func hTravel(ctx *Ctx) ([]byte, bool) {
+@@ -622,7 +670,6 @@ func hTravel(ctx *Ctx) ([]byte, bool) {
  			sess.Push2_1()
  		}
  	}
@@ -1693,7 +1726,7 @@ index eee3def..0d18001 100644
  	sess.rememberWeather(key, nowUnix)
  	// 兼容旧存档：只对 last_consume_ts=0 的历史已购行补启表；新购票已在
  	// 3/38 购买事务中启表。
-@@ -645,30 +689,52 @@ func hEnterMap(ctx *Ctx) ([]byte, bool) {
+@@ -645,30 +692,52 @@ func hEnterMap(ctx *Ctx) ([]byte, bool) {
  	}
  	sess := ctx.Sess
  	uid := sess.Userid
@@ -1762,7 +1795,7 @@ index eee3def..0d18001 100644
  	}
  	// 空请求只恢复上次位置；银币票停留没有 access 记录，不能直接用
  	// tripLevelLocked 判断。只有上次地图明确依赖已到期钓鱼游且之后没有
-@@ -683,7 +749,13 @@ func hEnterMap(ctx *Ctx) ([]byte, bool) {
+@@ -683,7 +752,13 @@ func hEnterMap(ctx *Ctx) ([]byte, bool) {
  	body, err := srv.buildSpawnLocatorBody(uid, level, scene, nowUnix)
  	if err != nil {
  		ctx.Log.Warn("1/13 出生点定位构造失败", "level", level, "err", err)
@@ -1777,7 +1810,7 @@ index eee3def..0d18001 100644
  	}
  	charged, ok := settleTravel(ctx, level, scene, spot, charge)
  	if !ok {
-@@ -693,7 +765,6 @@ func hEnterMap(ctx *Ctx) ([]byte, bool) {
+@@ -693,7 +768,6 @@ func hEnterMap(ctx *Ctx) ([]byte, bool) {
  		// 1/13 的 206 响应不含档案；切图事务提交成功后才推送 2/1 刷新余额。
  		sess.Push2_1()
  	}
@@ -1785,7 +1818,7 @@ index eee3def..0d18001 100644
  	sess.rememberWeather(level, nowUnix)
  	// 兼容旧存档：重登时补启 last_consume_ts=0 的历史已购行。
  	if srv.startTripTimers(sess.pushCtx(), uid, level) {
-@@ -825,6 +896,8 @@ func treeStrsDeep(v *proto.Value) []string {
+@@ -825,6 +899,8 @@ func treeStrsDeep(v *proto.Value) []string {
 
  func hCastPrepare(ctx *Ctx) ([]byte, bool) {
  	srv := ctx.Sess.Srv
@@ -1794,7 +1827,7 @@ index eee3def..0d18001 100644
  	if !srv.requireDB(ctx) {
  		return nil, false
  	}
-@@ -837,6 +910,11 @@ func hCastPrepare(ctx *Ctx) ([]byte, bool) {
+@@ -837,6 +913,11 @@ func hCastPrepare(ctx *Ctx) ([]byte, bool) {
  	if !srv.pendingCatchAllowsCast(ctx, st) {
  		return nil, true
  	}
@@ -1806,7 +1839,7 @@ index eee3def..0d18001 100644
  	st = srv.selectFishingRod(ctx.Sess.Userid, gear)
  	// 未保存过 17/15 时按新竿 f5.f7 的默认值处理，避免客户端显示 15、
  	// 服务端判鱼却按 0（无 trolling 加成）导致状态不一致。
-@@ -930,9 +1008,16 @@ func hCastPrepare(ctx *Ctx) ([]byte, bool) {
+@@ -930,9 +1011,16 @@ func hCastPrepare(ctx *Ctx) ([]byte, bool) {
 
  func hCast(ctx *Ctx) ([]byte, bool) {
  	srv := ctx.Sess.Srv
@@ -1823,7 +1856,7 @@ index eee3def..0d18001 100644
  	// loc/spot：顶层 obj olieodeoaof 第一个非空 str = loc，第二个 u32 存 spot。
  	// 协议注释里该槽典型取值是 0..16 的 float（按 U32 承载位型），
  	// 不能确认是钓点编号，判鱼不再拿它去对攻略点位；海图区号改用抛竿落点定位。
-@@ -946,9 +1031,14 @@ func hCast(ctx *Ctx) ([]byte, bool) {
+@@ -946,9 +1034,14 @@ func hCast(ctx *Ctx) ([]byte, bool) {
  		return nil, true
  	}
  	st = srv.selectFishingRod(ctx.Sess.Userid, gear)
@@ -1839,7 +1872,7 @@ index eee3def..0d18001 100644
  			st.Loc = loc
  		}
  		if spot := findObjNthU32(ctx.Tree, "olieodeoaof", 1); spot != 0 {
-@@ -956,6 +1046,7 @@ func hCast(ctx *Ctx) ([]byte, bool) {
+@@ -956,6 +1049,7 @@ func hCast(ctx *Ctx) ([]byte, bool) {
  		}
  	}
  	castX, castZ, hasCastPos := castLandingPosition(ctx.Tree, st.Loc)
@@ -1847,7 +1880,7 @@ index eee3def..0d18001 100644
  	st.GearGuid = gear
  	st.CastPosX, st.CastPosZ, st.HasCastPos = castX, castZ, hasCastPos
  	row, _ := srv.DB.GetItemByGUID(ctx.Sess.pushCtx(), gear)
-@@ -1059,27 +1150,32 @@ func hCast(ctx *Ctx) ([]byte, bool) {
+@@ -1059,27 +1153,32 @@ func hCast(ctx *Ctx) ([]byte, bool) {
  	st.mu.Lock()
  	hasPos, px, pz, locNow := st.HasPos, st.PosX, st.PosZ, st.Loc
  	st.mu.Unlock()
@@ -1895,7 +1928,7 @@ index eee3def..0d18001 100644
  		if !srv.scheduleBiteWithHook(ctx.Sess, st, func() {
  			activated = ctx.Sess.startHappyHourForAction()
  		}) {
-@@ -1259,6 +1355,7 @@ func hFishingStep(ctx *Ctx) ([]byte, bool) {
+@@ -1259,6 +1358,7 @@ func hFishingStep(ctx *Ctx) ([]byte, bool) {
  				seq = u64Of(o.Field(14).Num)
  			}
  			strs := treeStrsDeep(o)
@@ -1903,7 +1936,7 @@ index eee3def..0d18001 100644
  			st := ctx.Sess.Srv.fishingStateForRequest(ctx)
  			st.mu.Lock()
  			st.TickSeen = true
-@@ -1266,10 +1363,15 @@ func hFishingStep(ctx *Ctx) ([]byte, bool) {
+@@ -1266,10 +1366,15 @@ func hFishingStep(ctx *Ctx) ([]byte, bool) {
  			// 每帧按当前动画位重算，不保留上一帧的就位状态。
  			st.RigSettled = settled
  			// 从 lobemkloehp 的第一个非空 STR 更新当前水域，避免跨图后沿用上一地点。
@@ -1924,7 +1957,7 @@ index eee3def..0d18001 100644
  			}
  			changed := anim != st.LastAnim
 diff --git a/internal/gameserver/items.go b/internal/gameserver/items.go
-index c1fa45f..4d83213 100644
+index c1fa45f..78fa358 100644
 --- a/internal/gameserver/items.go
 +++ b/internal/gameserver/items.go
 @@ -117,6 +117,11 @@ var categoryWireClass = map[int64]wireClassEntry{
@@ -1967,7 +2000,7 @@ index c1fa45f..4d83213 100644
  	fields, err := FieldsFromJSON(it.FieldsJSON)
  	if err != nil {
  		return nil, err
-@@ -411,11 +419,18 @@ func (s *Server) ItemToTree(ctx context.Context, it *store.Item) (*proto.Value,
+@@ -411,11 +419,23 @@ func (s *Server) ItemToTree(ctx context.Context, it *store.Item) (*proto.Value,
  	}
 
  	// 状态位零值兜底（存量行为 0 → 客户端当未初始化）
@@ -1977,6 +2010,11 @@ index c1fa45f..4d83213 100644
  		def = nil
  	}
  	if def != nil {
++		if def.ContentHash != "" {
++			if err := s.DB.CheckLoginItem(ctx, it); err != nil {
++				return nil, err
++			}
++		}
 +		// A different client can assign another catalog ID to the same OFCM item.
 +		// Only change the outgoing tree, never the saved row or FieldsJSON.
 +		if def.ContentHash != "" && def.NumericID > 0 {
@@ -1987,7 +2025,7 @@ index c1fa45f..4d83213 100644
  		stateFlagsZeroFill(class, obj, def)
  		// 先补齐嵌套子配置，再按定义+条件统一投影物理字段。这里不是“零值兜底”：
  		// 强度、曳力、成色、容器枚举都由权威数据推导，保证发给客户端的树一致。
-@@ -439,7 +454,10 @@ func (s *Server) ItemToTree(ctx context.Context, it *store.Item) (*proto.Value,
+@@ -439,13 +459,17 @@ func (s *Server) ItemToTree(ctx context.Context, it *store.Item) (*proto.Value,
  		return nil, err
  	}
  	if isLureRow(it) {
@@ -1999,7 +2037,14 @@ index c1fa45f..4d83213 100644
  			return nil, err
  		}
  		// 拟饵 f1（nkogmkobfng）现在只承载物理下沉系数：旧的活动钩下标
-@@ -478,6 +496,10 @@ func (s *Server) materializeInto(ctx context.Context, class string, def *store.I
+ 		// 已迁到独立 KV，启动迁移负责把存量 f1 归位到 lureRetrieveSinkF1。
+ 		// 这里是纯投影路径，不再改写 wire，也不落库。
+ 	}
++	s.projectOfcmFactoryParts(ctx, it, def, obj)
+ 	ensureFeedMixQty(it, obj.Fields)
+ 	return obj, nil
+ }
+@@ -478,6 +502,10 @@ func (s *Server) materializeInto(ctx context.Context, class string, def *store.I
  	switch class {
  	case "dgjinoebdop": // 渔轮 f2..f14
  		fill(reelPartKeys, false)
@@ -2010,7 +2055,7 @@ index c1fa45f..4d83213 100644
  	case "oldfpclaabo": // 前导 f1 前导线、f2 连接件、f3 普通主线
  		fill(leaderPartKeys, false)
  		if idx := fieldIdxByCS(class, gearAttrLeaderIn); idx >= 0 && idx < len(obj.Fields) {
-@@ -533,7 +555,7 @@ func normalizeLeaderInnerWire(old *proto.Value) (*proto.Value, bool) {
+@@ -533,7 +561,7 @@ func normalizeLeaderInnerWire(old *proto.Value) (*proto.Value, bool) {
  	if err != nil {
  		return old, false
  	}
@@ -2019,7 +2064,7 @@ index c1fa45f..4d83213 100644
  		sourceIdx := fieldIdxByCS(old.Class, targetField.Name)
  		if sourceIdx >= 0 && sourceIdx < len(old.Fields) {
  			obj.Fields[targetField.Idx] = old.Fields[sourceIdx]
-@@ -578,6 +600,7 @@ func (s *Server) canonicalizeItemPhysicalFields(ctx context.Context, it *store.I
+@@ -578,6 +606,7 @@ func (s *Server) canonicalizeItemPhysicalFields(ctx context.Context, it *store.I
  	if s.DB == nil || it == nil || len(fields) == 0 {
  		return false
  	}
@@ -2027,7 +2072,7 @@ index c1fa45f..4d83213 100644
  	changed := false
  	class := it.WireClass
  	for _, pair := range []struct {
-@@ -605,7 +628,7 @@ func (s *Server) canonicalizeItemPhysicalFields(ctx context.Context, it *store.I
+@@ -605,7 +634,7 @@ func (s *Server) canonicalizeItemPhysicalFields(ctx context.Context, it *store.I
  		}
  	}
  
@@ -2036,7 +2081,7 @@ index c1fa45f..4d83213 100644
  	if err != nil || def == nil {
  		return changed
  	}
-@@ -700,12 +723,8 @@ func (s *Server) canonicalizeNestedItemPhysicalFields(ctx context.Context, class
+@@ -700,12 +729,8 @@ func (s *Server) canonicalizeNestedItemPhysicalFields(ctx context.Context, class
  		if setWireFloat(obj.Fields, obj.Class, fieldIdxByCS(obj.Class, csWorkmanship), workmanship) {
  			changed = true
  		}
@@ -2051,7 +2096,7 @@ index c1fa45f..4d83213 100644
  			continue
  		}
  		// 手把节与轴承的显式 0 表示已经磨尽，只有字段缺失才按满耐久初始化；
-@@ -789,7 +808,7 @@ func (s *Server) canonicalizeReelStrength(ctx context.Context, it *store.Item, f
+@@ -789,7 +814,7 @@ func (s *Server) canonicalizeReelStrength(ctx context.Context, it *store.Item, f
  	if it == nil || it.WireClass != "dgjinoebdop" {
  		return false
  	}
@@ -2060,7 +2105,7 @@ index c1fa45f..4d83213 100644
  		reelRootMissOnce(func(msg string, keys ...any) { s.log.Warn(msg, keys...) }, it.ItemID)
  	}
  	strength, ok := s.reelBreakStrength(ctx, it, fields)
-@@ -823,8 +842,8 @@ func setWireFloat(fields []proto.Field, class string, idx int, v float64) bool {
+@@ -823,8 +848,8 @@ func setWireFloat(fields []proto.Field, class string, idx int, v float64) bool {
 
  // rebuildRod 鱼竿 idx {0,1,2,3,4,5,16,18} 动态重建。
  func (s *Server) rebuildRod(ctx context.Context, it *store.Item, obj *proto.Value) error {
@@ -2071,7 +2116,7 @@ index c1fa45f..4d83213 100644
  		return nil // 无定义：保留快照
  	}
  	// 出厂部件 f0/f1/f2（attrs: ajkflmejnih/ofpkgghjmmf/ddbadcmdkcl，值是内嵌
-@@ -1341,7 +1360,7 @@ func (s *Server) reclassifyStoredItem(ctx context.Context, it *store.Item, def *
+@@ -1341,7 +1366,7 @@ func (s *Server) reclassifyStoredItem(ctx context.Context, it *store.Item, def *
  			return false, err
  		}
  		// 换实例类型时保留已挂载铃铛的父引用和共同状态字段。
@@ -2080,7 +2125,7 @@ index c1fa45f..4d83213 100644
  			idx := fieldIdxByCS(it.WireClass, field.Name)
  			if idx >= 0 && idx < len(old) && old[idx].Op == obj.Fields[field.Idx].Op {
  				obj.Fields[field.Idx] = old[idx]
-@@ -1407,6 +1426,7 @@ func (s *Server) reclassifyStoredItem(ctx context.Context, it *store.Item, def *
+@@ -1407,6 +1432,7 @@ func (s *Server) reclassifyStoredItem(ctx context.Context, it *store.Item, def *
  // CreateItem 按 itemID 创建新实例并入包，返回数据库行。
  // 查不到定义时返回错误，由调用方处理退款。
  func (s *Server) CreateItem(ctx context.Context, uid int64, itemID, container string, units int64) (*store.Item, error) {
@@ -2088,7 +2133,7 @@ index c1fa45f..4d83213 100644
  	def, err := s.DB.GetItemDefByItemID(ctx, itemID)
  	if err != nil || def == nil {
  		return nil, fmt.Errorf("物品定义不存在: %s", itemID)
-@@ -1481,7 +1501,8 @@ func (s *Server) CreateItem(ctx context.Context, uid int64, itemID, container st
+@@ -1481,7 +1507,8 @@ func (s *Server) CreateItem(ctx context.Context, uid int64, itemID, container st
  
  	it := &store.Item{
  		GUID: guid, UID: uid, ItemID: def.ItemID, NumericID: def.NumericID,
@@ -2098,7 +2143,7 @@ index c1fa45f..4d83213 100644
  		Qty: rowQty, Durability: 1.0, Workmanship: 1.0,
  		CreatedTS: float64(time.Now().Unix()),
  	}
-@@ -1500,6 +1521,9 @@ func (s *Server) CreateItem(ctx context.Context, uid int64, itemID, container st
+@@ -1500,6 +1527,9 @@ func (s *Server) CreateItem(ctx context.Context, uid int64, itemID, container st
  		return nil, err
  	}
  	it.FieldsJSON = fieldsJSON
@@ -2108,7 +2153,7 @@ index c1fa45f..4d83213 100644
  	if err := s.DB.InsertItem(ctx, it); err != nil {
  		return nil, err
  	}
-@@ -1584,6 +1608,7 @@ func (s *Server) insertPreparedRows(ctx context.Context, rows []*store.Item) err
+@@ -1584,6 +1614,7 @@ func (s *Server) insertPreparedRows(ctx context.Context, rows []*store.Item) err
  // grantItemUnits 发放 units 件物品并返回全部新行：可堆叠类别合并成一行，
  // 梦鱼券按件建行。管理指令、礼包等按「件数」发东西的入口都走这里。
  func (s *Server) grantItemUnits(ctx context.Context, uid int64, itemID, container string, units int64) ([]*store.Item, error) {
@@ -2116,7 +2161,7 @@ index c1fa45f..4d83213 100644
  	def, err := s.DB.GetItemDefByItemID(ctx, itemID)
  	if err != nil || def == nil {
  		return nil, fmt.Errorf("物品定义不存在: %s", itemID)
-@@ -1607,6 +1632,7 @@ func (s *Server) grantItemUnits(ctx context.Context, uid int64, itemID, containe
+@@ -1607,6 +1638,7 @@ func (s *Server) grantItemUnits(ctx context.Context, uid int64, itemID, containe
  
  // AddToStack 为可堆叠物品合并数量，返回现有物品或新行。
  func (s *Server) AddToStack(ctx context.Context, uid int64, itemID, container string, units int64) (*store.Item, bool, error) {
@@ -2124,7 +2169,7 @@ index c1fa45f..4d83213 100644
  	def, err := s.DB.GetItemDefByItemID(ctx, itemID)
  	if err != nil || def == nil {
  		return nil, false, fmt.Errorf("物品定义不存在: %s", itemID)
-@@ -1636,7 +1662,18 @@ func (s *Server) AddToStack(ctx context.Context, uid int64, itemID, container st
+@@ -1636,7 +1668,18 @@ func (s *Server) AddToStack(ctx context.Context, uid int64, itemID, container st
  	// dip 定义单位量是 100，乘了会把「再来 1 件」变成「再来 100 件」。
  	addQty := units
  	// 找同类同 ID 堆
@@ -2194,14 +2239,17 @@ index 01977e4..4b9b11e 100644
  		return err
  	}
 diff --git a/internal/gameserver/profilebuild.go b/internal/gameserver/profilebuild.go
-index 8ac4410..1367b37 100644
+index 8ac4410..c74ac69 100644
 --- a/internal/gameserver/profilebuild.go
 +++ b/internal/gameserver/profilebuild.go
-@@ -1008,7 +1008,7 @@ func (s *Session) pushCtx() context.Context {
+@@ -1008,7 +1008,10 @@ func (s *Session) pushCtx() context.Context {
  		<-ctx.Done()
  		cancel()
  	}()
 -	return ctx
++	if s.Metadata != nil {
++		ctx = store.WithLoginCatalog(ctx, s.Metadata.LoginEpoch)
++	}
 +	return store.WithItemOwner(ctx, s.Userid)
  }
  
@@ -2296,7 +2344,7 @@ index f4edecc..5af9d50 100644
  	bestScore := int64(math.MaxInt64)
  	for _, candidate := range s.reelPartFallbackCandidates(ctx) {
 diff --git a/internal/gameserver/reel_performance.go b/internal/gameserver/reel_performance.go
-index 92c0dad..522f34b 100644
+index 92c0dad..2e5cf0a 100644
 --- a/internal/gameserver/reel_performance.go
 +++ b/internal/gameserver/reel_performance.go
 @@ -183,7 +183,7 @@ func (s *Server) reelEffectiveLockedDragInFields(ctx context.Context, row *store
@@ -2328,7 +2376,7 @@ index 92c0dad..522f34b 100644
 +	if i := fieldIdxByCS(child.Class, csParent); i >= 0 && i < child.FieldCount() {
 +		parent = child.Fields[i].Hex
 +	}
-+	def, err := s.DB.GetItemPartDef(ctx, parent, int64(child.Fields[idx].U32()))
++	def, err := s.DB.GetItemPartDef(ctx, parent, int64(child.Fields[idx].U32()), func() string { return ofcmFactorySlot(child, parent) })
  	if err != nil {
  		return nil
  	}
@@ -2422,7 +2470,7 @@ index 7763ae7..302113f 100644
  	rodType := int64(0)
 @@ -114,8 +123,8 @@ func (s *Server) defaultRigTypeForRod(ctx context.Context, rodItemID string) int
  }
- 
+
  // rodDefTips 返回竿定义中的可用尖梢名单。
 -func (s *Server) rodDefTips(ctx context.Context, rodItemID string) []string {
 -	def, err := s.DB.GetItemDefByItemID(ctx, rodItemID)
@@ -2456,7 +2504,7 @@ index 7763ae7..302113f 100644
 -	return s.defaultRigTypeForRod(ctx, row.ItemID)
 +	return s.defaultRigForInstance(ctx, row)
  }
- 
+
  // ensureRodTip 确保竿实例的尖梢字段非空并落库，返回是否新写入。
 @@ -381,7 +390,7 @@ func (s *Server) ensureRodTip(ctx context.Context, row *store.Item) bool {
  	tip, _ := s.DB.GetRodSetting(ctx, row.GUID, "quivertip")
@@ -2472,7 +2520,7 @@ index d6d3251..ccf3dc4 100644
 --- a/internal/gameserver/rigops.go
 +++ b/internal/gameserver/rigops.go
 @@ -979,7 +979,7 @@ func (s *Server) itemTree(ctx context.Context, row *store.Item) (*proto.Value, e
- 
+
  // itemCategoryOf 返回物品定义中的品类；未知时返回 (0,false)。
  func (s *Server) itemCategoryOf(ctx context.Context, it *store.Item) (int64, bool) {
 -	def, err := s.DB.GetItemDef(ctx, it.NumericID)
@@ -2499,7 +2547,7 @@ index d6d3251..ccf3dc4 100644
 -	return countableCategories[def.Category]
 +	return def
  }
- 
+
  // stackCountOf 返回计件物品的当前数量；非计件或缺失时返回 1。
 @@ -1005,7 +1010,7 @@ func (s *Server) stackCountOf(ctx context.Context, it *store.Item) int64 {
  	q := stackQtyFieldIdx(it.WireClass)
@@ -2661,7 +2709,7 @@ index d6d3251..ccf3dc4 100644
  		snap = buildRigSnapshot800(res.AddedTrees, res.UpdatedTrees, res.RemovedGUIDs)
 @@ -3390,7 +3406,7 @@ func (s *Server) pushRodModelRefresh(ctx *Ctx, rodGUID string) {
  }
- 
+
  // hRigSetType 处理 17/1：[容器, 竿 GUID, 钓组类型]。
 -// 请求没有钓组 GUID；类型缺失时使用 1。
 +// 类型缺失时不得意外切回浮钓并拆掉已装部件。
@@ -2767,13 +2815,13 @@ index a095818..96d96c4 100644
  	}
  	sess := newSession(s, sid, op.Token, userid, c)
 +	sess.Metadata = op.Metadata
- 
+
  	// 同 token 重连时替换原会话。原会话不能在持有 s.mu 时关闭，
  	// 因为 Close 会经 removeSession 再次获取该锁；先更新映射，再在锁外关闭。
 @@ -332,7 +377,8 @@ func (s *Server) openSession(c *tunnel.Conn, sid uint64, payload []byte) {
  		superseded.Close("superseded")
  	}
- 
+
 -	sess.log.Info("会话开启", "reconnect", op.Reconnect, "client_ip", op.ClientIP)
 +	sess.log.Info("会话开启", "reconnect", op.Reconnect, "client_ip", op.ClientIP,
 +		"session_metadata_hash", sessionMetadataHash(op.Metadata))
@@ -2786,12 +2834,12 @@ index a095818..96d96c4 100644
  	sess.startKeepalive()
 +	s.emitOfcmSessionOpened(sess)
  }
- 
+
  // byID 取会话。
 @@ -432,6 +479,13 @@ func (s *Server) CloseAll() {
  	}
  }
- 
+
 +func sessionMetadataHash(metadata *tunnel.SessionMetadata) string {
 +	if metadata == nil {
 +		return ""
@@ -2803,32 +2851,44 @@ index a095818..96d96c4 100644
  func useridFromToken(token string) int64 {
  	parts := splitToken(token)
 diff --git a/internal/gameserver/session.go b/internal/gameserver/session.go
-index 1ae9cef..b5287e4 100644
+index 1ae9cef..018338c 100644
 --- a/internal/gameserver/session.go
 +++ b/internal/gameserver/session.go
-@@ -27,11 +27,13 @@ type Session struct {
+@@ -26,13 +26,16 @@ type Session struct {
+ 	startedAt time.Time
  	// playFlushedAt 上次把在线时长落库的时刻；Zero 表示本次会话还没落过。
  	// 由 playMu 保护：保活循环与 Close 可能并发调用 flushPlaytime。
- 	playMu        sync.Mutex
-+	visitMu       sync.Mutex // Serialize landing with the start of a cast.
- 	playFlushedAt time.Time
- 	workshopClock atomic.Pointer[workshopClockAnchor] // 最近下发的档案游戏分钟及发送时刻
- 	ID            uint64                              // 网关分配的会话号
- 	Token         string
- 	Userid        int64
-+	Metadata      *tunnel.SessionMetadata
- 	Srv           *Server
+-	playMu        sync.Mutex
+-	playFlushedAt time.Time
+-	workshopClock atomic.Pointer[workshopClockAnchor] // 最近下发的档案游戏分钟及发送时刻
+-	ID            uint64                              // 网关分配的会话号
+-	Token         string
+-	Userid        int64
+-	Srv           *Server
++	ofcmCatalogOnce sync.Once
++	playMu          sync.Mutex
++	visitMu         sync.Mutex // Serialize landing with the start of a cast.
++	playFlushedAt   time.Time
++	workshopClock   atomic.Pointer[workshopClockAnchor] // 最近下发的档案游戏分钟及发送时刻
++	ID              uint64                              // 网关分配的会话号
++	Token           string
++	Userid          int64
++	Metadata        *tunnel.SessionMetadata
++	Srv             *Server
 
  	tunnel            *tunnel.Conn
-@@ -353,6 +355,7 @@ func (s *Session) closeLocal(reason string) bool {
+ 	sendMu            sync.Mutex
+@@ -353,6 +356,9 @@ func (s *Session) closeLocal(reason string) bool {
  	if !s.closed.CompareAndSwap(false, true) {
  		return false
  	}
-+ if s.Srv!=nil {s.Srv.ofcmWaters.CompareAndDelete(s.Userid,s)}
++	if s.Srv != nil {
++		s.Srv.ofcmWaters.CompareAndDelete(s.Userid, s)
++	}
  	// 先把最后的在线时长落库，再走别的收尾（重连接管也走这里）。
  	s.flushPlaytime(time.Now())
  	s.updateHappyHour(time.Now(), true)
-@@ -368,6 +371,7 @@ func (s *Session) closeLocal(reason string) bool {
+@@ -368,6 +374,7 @@ func (s *Session) closeLocal(reason string) bool {
  	}
  	s.stopOnce.Do(func() { close(s.stopSignal()) })
  	if s.Srv != nil {
@@ -3036,7 +3096,7 @@ index 3afab9c..13829b7 100644
  		return nil, err
  	}
 @@ -282,24 +256,12 @@ func (s *Server) buildSpawnLocatorBody(uid int64, levelKey, scene string, nowUni
- 
+
  // buildMapDobBody 1/12 place：指定地图 key 的 dob(205 dobfogbcggd)。
  func (s *Server) buildMapDobBody(uid int64, key string, nowUnix int64) ([]byte, error) {
 -	maps, err := loadMapDefs()
@@ -3064,7 +3124,7 @@ index 3afab9c..13829b7 100644
  		return nil, err
  	}
 diff --git a/internal/gateway/login.go b/internal/gateway/login.go
-index e336b3d..763b074 100644
+index e336b3d..e096c25 100644
 --- a/internal/gateway/login.go
 +++ b/internal/gateway/login.go
 @@ -77,16 +77,17 @@ const legacyBannedLoginXMLTpl = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" +
@@ -3107,6 +3167,15 @@ index e336b3d..763b074 100644
  // NewLoginServer 构建登录服务（含观测指标注册）。
  func NewLoginServer(cfg config.Gateway, store Store, log *slog.Logger, obs *metrics.Server) (*LoginServer, error) {
  	s := &LoginServer{
+@@ -645,7 +651,7 @@ func (s *LoginServer) issueJoinLoginTokens(ctx context.Context, userid int64) (s
+ 	if ttl <= 0 {
+ 		ttl = 24 * time.Hour
+ 	}
+-	info := TokenInfo{Userid: userid, IssuedAt: now.Unix(), Region: s.cfg.Region}
++	info := TokenInfo{Userid: userid, IssuedAt: now.Unix(), LoginEpoch: now.UnixNano(), Region: s.cfg.Region}
+ 	token := NewToken(userid)
+ 	if err := s.store.SaveToken(ctx, token, info, ttl); err != nil {
+ 		return "", "", 0, err
 @@ -756,6 +762,9 @@ func (s *LoginServer) PortalAddr() string {
  }
 
@@ -3117,8 +3186,17 @@ index e336b3d..763b074 100644
  	loginRequests.Inc()
  	// 客户端可能把 login/password 放在 URL query，也可能放在 POST form body。
  	// ParseForm 一次读出 body 并合并 query；解析前限制体积，避免畸形请求无上限占用内存。
+@@ -803,7 +812,7 @@ func (s *LoginServer) handleLogin(w http.ResponseWriter, r *http.Request) {
+ 		s.writeBannedLogin(w, r, userid)
+ 		return
+ 	}
+-	info := TokenInfo{Userid: userid, IssuedAt: time.Now().Unix(), Region: s.cfg.Region}
++	info := TokenInfo{Userid: userid, IssuedAt: time.Now().Unix(), LoginEpoch: time.Now().UnixNano(), Region: s.cfg.Region}
+ 	ttl := time.Duration(s.cfg.TokenTTL) * 24 * time.Hour
+ 	expires := time.Now().Add(ttl).Unix()
+ 	advHost := s.advertiseHostForRequest(r)
 diff --git a/internal/gateway/realtime.go b/internal/gateway/realtime.go
-index e69e562..e8c43c6 100644
+index e69e562..94d4ad9 100644
 --- a/internal/gateway/realtime.go
 +++ b/internal/gateway/realtime.go
 @@ -15,6 +15,7 @@ import (
@@ -3165,7 +3243,7 @@ index e69e562..e8c43c6 100644
  // tokenSlotCount 是所有权临界区的条纹数。取足够大的 2 的幂，让 hash 分布均匀。
  const tokenSlotCount = 64
 
-@@ -313,6 +320,17 @@ func (s *RealtimeServer) handleConn(nc net.Conn) {
+@@ -313,6 +320,20 @@ func (s *RealtimeServer) handleConn(nc net.Conn) {
  		}
  		return
  	}
@@ -3177,13 +3255,16 @@ index e69e562..e8c43c6 100644
 +			log.Warn("会话扩展准入拒绝", "reason", reason, "reconnect", reconnect)
 +			return
 +		}
++		if metadata != nil {
++			metadata.LoginEpoch = info.LoginEpoch
++		}
 +		sessionMetadata = metadata
 +	}
 +
  	log = log.With("userid", info.Userid)
  	log.Info("认证通过",
  		"token_len", len(token), "reconnect", reconnect)
-@@ -423,7 +441,7 @@ func (s *RealtimeServer) handleConn(nc net.Conn) {
+@@ -423,7 +444,7 @@ func (s *RealtimeServer) handleConn(nc net.Conn) {
  	defer s.sids.Delete(sess.id)
 
  	// 通知主服开新会话
@@ -3192,6 +3273,24 @@ index e69e562..e8c43c6 100644
  		log.Error("隧道 OPEN 失败，断开客户端", "err", err)
  		return
  	}
+diff --git a/internal/gateway/store.go b/internal/gateway/store.go
+index d904c09..888a121 100644
+--- a/internal/gateway/store.go
++++ b/internal/gateway/store.go
+@@ -21,9 +21,10 @@ import (
+
+ // TokenInfo 登录签发的会话凭据信息。
+ type TokenInfo struct {
+-	Userid   int64  `json:"userid"`
+-	IssuedAt int64  `json:"issued_at"`
+-	Region   string `json:"region"`
++	LoginEpoch int64  `json:"login_epoch,omitempty"`
++	Userid     int64  `json:"userid"`
++	IssuedAt   int64  `json:"issued_at"`
++	Region     string `json:"region"`
+ }
+
+ // Handoff 重连接管状态：RC4 双向流 + 出帧 wire_id 计数。
 diff --git a/internal/gateway/tunnelclient.go b/internal/gateway/tunnelclient.go
 index 0d192fb..125369b 100644
 --- a/internal/gateway/tunnelclient.go
@@ -3398,7 +3497,7 @@ index 07dfb7c..9926edc 100644
 
  // itemCols 物品查询的公共列清单（Scan 顺序）。
 diff --git a/internal/store/repos2.go b/internal/store/repos2.go
-index 304726f..33c0703 100644
+index 304726f..7f1eaae 100644
 --- a/internal/store/repos2.go
 +++ b/internal/store/repos2.go
 @@ -409,13 +409,23 @@ func (d *DB) PlaceAccessInsert(ctx context.Context, uid int64, place, kind strin
@@ -3428,7 +3527,26 @@ index 304726f..33c0703 100644
  }
 
  // UpdateItemWire 改写实例的 wire 类、类型号、字段快照和数量。
-@@ -495,12 +505,13 @@ func placeholders(prefix string, vals []string, suffix string) (string, []interf
+@@ -456,6 +466,7 @@ func (d *DB) DeleteItems(ctx context.Context, guid []string) error {
+ func (d *DB) CountItemsByContainers(ctx context.Context, uid int64, containers []string) (int64, error) {
+ 	var n int64
+ 	q, args := placeholders(`SELECT COUNT(*) FROM item WHERE uid=? AND container IN (`, containers, ")")
++	q, args = visibleInventory(ctx, q, args)
+ 	err := d.SQL.QueryRowContext(ctx, q, append([]interface{}{uid}, args...)...).Scan(&n)
+ 	return n, err
+ }
+@@ -463,7 +474,9 @@ func (d *DB) CountItemsByContainers(ctx context.Context, uid int64, containers [
+ // ItemGUIDsByContainers 指定容器集合的 guid 列表（按 slot/created 排序）。
+ func (d *DB) ItemGUIDsByContainers(ctx context.Context, uid int64, containers []string) ([]string, error) {
+ 	q, args := placeholders(`
+-		SELECT guid FROM item WHERE uid=? AND container IN (`, containers, ") ORDER BY slot, created_ts, guid")
++		SELECT guid FROM item WHERE uid=? AND container IN (`, containers, ")")
++	q, args = visibleInventory(ctx, q, args)
++	q += " ORDER BY slot, created_ts, guid"
+ 	rows, err := d.SQL.QueryContext(ctx, q, append([]interface{}{uid}, args...)...)
+ 	if err != nil {
+ 		return nil, err
+@@ -495,12 +508,13 @@ func placeholders(prefix string, vals []string, suffix string) (string, []interf
 
  // ItemDef 物品定义行。
  type ItemDef struct {
@@ -3448,7 +3566,7 @@ index 304726f..33c0703 100644
  }
 
  // GetItemDef 按 numeric_id 取定义。
-@@ -511,6 +522,9 @@ func (d *DB) GetItemDef(ctx context.Context, numericID int64) (*ItemDef, error)
+@@ -511,6 +525,9 @@ func (d *DB) GetItemDef(ctx context.Context, numericID int64) (*ItemDef, error)
  		FROM item_def WHERE numeric_id=?`, numericID)
  	def := &ItemDef{}
  	if err := row.Scan(&def.NumericID, &def.ItemID, &def.Category, &def.Kind, &def.Brand, &def.AttrsJSON); err != nil {
@@ -3458,7 +3576,7 @@ index 304726f..33c0703 100644
  		return nil, err
  	}
  	return def, nil
-@@ -549,6 +563,47 @@ func (d *DB) ItemDefCategories(ctx context.Context, numericIDs []int64) (map[int
+@@ -549,6 +566,47 @@ func (d *DB) ItemDefCategories(ctx context.Context, numericIDs []int64) (map[int
  			}
  		}
  		rows.Close()
@@ -3506,7 +3624,7 @@ index 304726f..33c0703 100644
  	}
  	return out, nil
  }
-@@ -561,6 +616,9 @@ func (d *DB) GetItemDefByItemID(ctx context.Context, itemID string) (*ItemDef, e
+@@ -561,6 +619,9 @@ func (d *DB) GetItemDefByItemID(ctx context.Context, itemID string) (*ItemDef, e
  		FROM item_def WHERE item_id=?`, itemID)
  	def := &ItemDef{}
  	if err := row.Scan(&def.NumericID, &def.ItemID, &def.Category, &def.Kind, &def.Brand, &def.AttrsJSON); err != nil {
@@ -3516,7 +3634,7 @@ index 304726f..33c0703 100644
  		return nil, err
  	}
  	return def, nil
-@@ -587,7 +645,36 @@ func (d *DB) ListItemDefsByCategory(ctx context.Context, category int64) ([]*Ite
+@@ -587,7 +648,36 @@ func (d *DB) ListItemDefsByCategory(ctx context.Context, category int64) ([]*Ite
  		}
  		out = append(out, def)
  	}
@@ -3554,15 +3672,22 @@ index 304726f..33c0703 100644
  }
 
  // GetItemByGUID 取单个物品行。
-@@ -670,6 +757,7 @@ func (d *DB) UpsertRodSetting(ctx context.Context, rodGUID, key, value string) e
+@@ -670,16 +760,22 @@ func (d *DB) UpsertRodSetting(ctx context.Context, rodGUID, key, value string) e
 
  // ShopPrice 货架价（分）。
  type ShopPrice struct {
+-	ItemID string
+-	Silver int64
+-	Gold   int64
+-	Stock  int64
 +	OfcmPlacement *Placement `json:"-"`
- 	ItemID string
- 	Silver int64
- 	Gold   int64
-@@ -680,6 +768,11 @@ type ShopPrice struct {
++	ItemID        string
++	Silver        int64
++	Gold          int64
++	Stock         int64
+ }
+
+ // ShopItems 返回某店最终生效货架：优先精确门店数据，其次同 kind/品牌，
  // 再使用同类代表货架，最后按 store_id 应用后台覆盖。未知店或缺少货架定义时
  // 返回空货架，不使用全局价目伪造商品集合。
  func (d *DB) ShopItems(ctx context.Context, storeID string) ([]*ShopPrice, error) {
@@ -3574,7 +3699,7 @@ index 304726f..33c0703 100644
  	shelf, err := d.effectiveShopShelf(ctx, storeID)
  	if err != nil {
  		return nil, err
-@@ -689,11 +782,22 @@ func (d *DB) ShopItems(ctx context.Context, storeID string) ([]*ShopPrice, error
+@@ -689,11 +785,22 @@ func (d *DB) ShopItems(ctx context.Context, storeID string) ([]*ShopPrice, error
 
  // ShopItemGet 单 SKU 的最终价格/库存；商品不在该店生效货架时返回 sql.ErrNoRows。
  func (d *DB) ShopItemGet(ctx context.Context, storeID, itemID string) (*ShopPrice, error) {
@@ -3599,7 +3724,7 @@ index 304726f..33c0703 100644
  		if p.ItemID == itemID {
  			v := *p
 diff --git a/internal/store/repos_integrity.go b/internal/store/repos_integrity.go
-index 2462206..903dca5 100644
+index 2462206..4a08049 100644
 --- a/internal/store/repos_integrity.go
 +++ b/internal/store/repos_integrity.go
 @@ -4,6 +4,7 @@ import (
@@ -3621,7 +3746,7 @@ index 2462206..903dca5 100644
 +	"ofcm_mod_install", "ofcm_mod_state", "ofcm_player_mod_state",
 +	"ofcm_item_definition", "ofcm_player_item_numeric", "ofcm_item_origin",
 +	"ofcm_content_definition", "ofcm_map_poi", "ofcm_shop", "ofcm_hook_status",
-+	"ofcm_fish_definition", "ofcm_map_fish_roster", "ofcm_map_travel", "ofcm_shop_receipt", "ofcm_placement",
++	"ofcm_fish_definition", "ofcm_map_fish_roster", "ofcm_map_travel", "ofcm_shop_receipt", "ofcm_placement", "ofcm_login_catalog",
  	"kv", "admin_queue", "achievement_def", "static_dataset_meta", "schema_migrations",
  	"request_receipts", "market_offer", "shop_item_override",
  	"fish_weight_override", "fish_weight_base", "fish_bite_setting", "fish_grade_lines", "skill_link",

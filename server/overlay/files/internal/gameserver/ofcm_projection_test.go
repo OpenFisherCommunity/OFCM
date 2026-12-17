@@ -48,6 +48,7 @@ func TestOfcmConsumableUsesNativeRulesAndKeepsIdentity(t *testing.T) {
 	if tea.Qty != 2 || tea.ItemID != def.ItemID {
 		t.Fatal(tea)
 	}
+	check(s.DB.BindOfcmItemNumericIDs(ctx, 1000001, "tea-v1", []store.OfcmItemBinding{{SystemID: def.ItemID, NumericID: 50130}}))
 	for i := 0; i < 2; i++ {
 		body, handled := s.useAlcoholDrink(drinkUseTestCtx(t, s, 81, tea.GUID, 0))
 		if !handled || len(body) == 0 {
@@ -135,6 +136,9 @@ func TestOfcmNamedMaterialRequiresExactRecipeAndOriginalRole(t *testing.T) {
 	bindTestExtension(t, db, "metal-first", def)
 	bar, err := s.CreateItem(ctx, uid, def.ItemID, "backpack", 1)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.BindOfcmItemNumericIDs(ctx, uid, "metal-first", []store.OfcmItemBinding{{SystemID: def.ItemID, NumericID: 50132}}); err != nil {
 		t.Fatal(err)
 	}
 	const recipe = "craft_lure_sibfig_b_001"

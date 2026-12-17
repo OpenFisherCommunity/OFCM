@@ -48,7 +48,7 @@ func (a *Admission) Admit(ctx context.Context, userID int64, reconnect bool) (*t
 			}
 		}
 		if !a.cfg.Required {
-			return nil, "", true
+			return &tunnel.SessionMetadata{}, "", true
 		}
 		if !time.Now().Before(deadline) {
 			return nil, reason, false

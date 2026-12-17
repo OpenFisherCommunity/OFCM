@@ -39,7 +39,7 @@ func TestApplyIsIdempotentAndSeparateFromCoreMigrations(t *testing.T) {
 		"ofcm_player_item_numeric", "ofcm_item_origin",
 		"ofcm_mod_install", "ofcm_content_definition", "ofcm_map_poi", "ofcm_shop",
 		"ofcm_player_mod_state", "ofcm_hook_status", "ofcm_fish_definition",
-		"ofcm_map_fish_roster", "ofcm_map_travel", "ofcm_shop_receipt", "ofcm_placement",
+		"ofcm_map_fish_roster", "ofcm_map_travel", "ofcm_shop_receipt", "ofcm_placement", "ofcm_login_catalog",
 	} {
 		var count int
 		if err := db.SQL.QueryRowContext(ctx,
