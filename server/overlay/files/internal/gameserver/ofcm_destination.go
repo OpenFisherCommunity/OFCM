@@ -120,7 +120,9 @@ func (v ofcmVisit) levelKey() string {
 // Encode the water's own schedule using the same 205 schema as stock
 // destinations. No borrowed location, ticket fields or foreign weather.
 func (s *Server) waterTree(uid int64, key string, now int64) (*irNode, error) {
-	v, err := s.primaryWater(s.dbCtx(), uid, key)
+	ctx, cancel := newDBContext()
+	defer cancel()
+	v, err := s.primaryWater(ctx, uid, key)
 	if err != nil {
 		return nil, err
 	}
