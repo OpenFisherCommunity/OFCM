@@ -86,6 +86,7 @@ function Build-Sdk {
     foreach ($name in 'Starter.csproj','Starter.cs','mod.json') {
         Copy-Item "$repo\sdk\templates\managed\$name" $template
     }
+    Copy-Item "$repo\sdk\templates\LICENSE" "$dist\templates\LICENSE"
     $shared = New-PackageDirectory "$dist\templates\declarative\shared"
     Copy-Item "$repo\sdk\templates\declarative\mod.json" "$dist\templates\declarative"
     Copy-Item "$repo\sdk\templates\declarative\shared\content.json" $shared

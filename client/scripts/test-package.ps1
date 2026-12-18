@@ -260,6 +260,7 @@ try {
         Test-AuthorChecks $dev $temp
         $content = "$temp\declarative\example.shared"
         Invoke-PackageTest $dev @('new','example.shared',$content,'--template','declarative')
+        if (!(Test-Path "$content\LICENSE")) { throw 'Declarative template is missing LICENSE' }
         $report = Invoke-PackageTest $dev @('check',$content,'--json') | ConvertFrom-Json
         if (!$report.ok -or $report.id -ne 'example.shared' -or $report.declaredClientContent -ne 1 -or
             !$report.digests.contractHash -or !$report.digests.serverHash) { throw 'Invalid declarative template' }
@@ -269,6 +270,7 @@ try {
         $project = "$temp\demo"
         $out = "$project\bin\Release\net6.0"
         Invoke-PackageTest $dev @('new','example.demo',$project)
+        if (!(Test-Path "$project\LICENSE")) { throw 'Managed template is missing LICENSE' }
         $null = [IO.Directory]::CreateDirectory($out)
         Set-Content "$out\stale.txt" 'not a project input'
         $zip = "$temp\demo.zip"

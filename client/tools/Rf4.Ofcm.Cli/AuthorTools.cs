@@ -104,11 +104,13 @@ internal static class AuthorTools
         }
         if (!ManifestValidation.IsValidModId(args[1])) throw new ArgumentException("Invalid mod id.");
         var kind = args.Length == 5 ? args[4] : "managed";
-        var template = Path.Combine(AppContext.BaseDirectory, "..", "templates", kind);
+        var templates = Path.Combine(AppContext.BaseDirectory, "..", "templates");
+        var template = Path.Combine(templates, kind);
         var files = kind == "managed"
             ? new[] { "mod.json", "Starter.cs", "Starter.csproj" }
             : new[] { "mod.json", "shared/content.json" };
         var inputs = files.ToDictionary(file => file, file => File.ReadAllText(Path.Combine(template, file)));
+        inputs["LICENSE"] = File.ReadAllText(Path.Combine(templates, "LICENSE"));
         var target = Directory.CreateDirectory(args[2]);
         if (target.EnumerateFileSystemInfos().Any()) throw new IOException("Choose an empty directory.");
         foreach (var (file, text) in inputs)
