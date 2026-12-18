@@ -1,7 +1,7 @@
 #Requires -Version 7.2
 [CmdletBinding()]
 param(
-    [ValidateRange(1, 16)][int]$Count = 2,
+    [ValidateRange(1, 16)][int]$Count = 1,
     [ValidatePattern('^[a-zA-Z0-9_-]{1,16}$')][string]$Region = 'CN',
     [ValidateRange(640, 7680)][int]$Width = 960,
     [ValidateRange(360, 4320)][int]$Height = 540,

@@ -2,16 +2,18 @@
 
 适用于 Windows x64、RF4 4.0.25034（已核对 Steam 构建 24915780 的启动配置）、OFCM Client 0.9.0 和 PowerShell 7.2+。只在已配置本机或局域网模拟器的离线客户端使用。服务端无需安装此包。
 
-## 双开
+## 每次启动一个窗口
 
 1. 退出所有 RF4 进程。将发布包解压到游戏目录下的 `Mods\OFCM\community.ofcm.lan-multi-instance\`，确保该目录直接包含 `mod.json`、DLL 和 `client\native\multi-instance.qdp`。
-2. 确认模拟器已启动，游戏 API 域名已指向本机或内网。双击 Mod 目录中的 `Start-Steam-RF4.cmd`。默认启动两个 CN 区 960×540 窗口。每个客户端完成 Unity 初始化后，脚本才启动下一个。
-3. 分别使用不同的模拟器测试账号登录。窗口标题包含实例号和进程号。切换窗口时，Mod 会尝试让 Unity 在后台继续运行。每次启动的 Unity 日志分别写到游戏目录下的 `.ofcm\lan-logs\`。
+2. 确认模拟器已启动，游戏 API 域名已指向本机或内网。双击 Mod 目录中的 `Start-Steam-RF4.cmd`，默认打开一个 CN 区 960×540 窗口。保留第一个窗口，再双击一次就会新增第二个，第三次同理。
+3. 分别使用不同的模拟器测试账号登录。窗口标题包含实例号和进程号。切换窗口时，Mod 会尝试让 Unity 在后台继续运行。通过脚本启动的 Unity 日志分别写到游戏目录下的 `.ofcm\lan-logs\`。
 
-在 Mod 目录打开 PowerShell 可调整数量、分辨率和区域。已启动一个窗口时，`-Count 1` 会追加一个窗口。游戏运行期间，脚本只验证现有补丁，不重新准备文件。
+首次准备完成后，也可重复运行 `rf4_x64.exe -region CN`，每次只开一个窗口。直接双击 EXE 需要客户端本身能在无参数时确定区服。多开补丁只负责移除单实例限制。游戏运行期间，脚本只验证现有补丁，不重新准备文件。
+
+在 Mod 目录打开 PowerShell 可调整分辨率和区域。`-Count` 表示本次新增的窗口数，默认值为 1。仅在显式指定大于 1 的数量时才会批量启动。
 
 ```powershell
-.\Start-Steam-RF4.ps1 -Count 3 -Width 960 -Height 540 -Region CN
+.\Start-Steam-RF4.ps1 -Width 960 -Height 540 -Region CN
 ```
 
 脚本不启动模拟器，不配置网络，不读取账号或修改登录凭据。多个进程仍会使用同一 Windows 用户下的 RF4 设置和登录缓存。不要依赖自动登录来区分玩家。若服务端限制同账号并发，请用不同账号。仅需检查和准备时加 `-PrepareOnly`。
@@ -21,7 +23,7 @@
 在已安装本 Mod 的目录执行以下命令，可用本机 OFCM 工具为指定目录单独应用启动补丁，再直接运行该目录的 `rf4_x64.exe`。这会在目标目录的 `.ofcm\native\` 保留备份，直到执行还原。若目标目录已有其他原生补丁，请按上面的标准方式在该目录统一管理。
 
 ```powershell
-.\Start-Steam-RF4.ps1 -GameDir 'D:\RF4-Test' -Count 2
+.\Start-Steam-RF4.ps1 -GameDir 'D:\RF4-Test'
 # 所有 RF4 进程退出后还原
 .\Start-Steam-RF4.ps1 -GameDir 'D:\RF4-Test' -Restore
 ```

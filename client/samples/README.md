@@ -36,7 +36,7 @@ Logo 视频（`StreamingAssets\<lang>\OP_logo.mp4`）与中间页面；失败时
 
 ### [`Rf4.Ofcm.LanMultiInstance`](Rf4.Ofcm.LanMultiInstance) — Steam版RF4多开
 
-在 Windows 上用同一份离线 RF4 测试客户端启动多个窗口。OFCM 在启动前通过可还原的 QDP
+在 Windows 上重复启动同一份离线 RF4 测试客户端，每次新增一个窗口。OFCM 在启动前通过可还原的 QDP
 移除 Unity 单实例选项，托管部分显示实例编号和 PID。仅需客户端安装，详见[启动与还原](Rf4.Ofcm.LanMultiInstance/README.md)。
 
 ## 通用约定
