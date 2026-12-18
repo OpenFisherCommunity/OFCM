@@ -1,0 +1,28 @@
+{
+  "id": "community.ofcm.lan-multi-instance",
+  "name": "Steam版RF4多开",
+  "version": "1.0.0",
+  "apiVersion": "0.9.0",
+  "gameVersion": "4.0.25034",
+  "scope": "player",
+  "enabled": true,
+  "client": {
+    "runtime": "managed",
+    "entry": "Rf4.Ofcm.LanMultiInstance.dll",
+    "entryType": "Rf4.Ofcm.LanMultiInstance.LanMultiInstanceMod",
+    "native": {
+      "files": [
+        {
+          "id": "boot",
+          "path": "rf4_x64_Data/boot.config",
+          "mode": "qdp",
+          "source": "client/native/multi-instance.qdp",
+          "baseSha256": "29926b49e1dd1c33fe53e2e176afe2e024b6d1c89d794c8e31f725382a1c44f7",
+          "targetSha256": "acc0025281337a91bbcaf791af9424eaa9481477546c6ec09912597f6f4f16b5",
+          "backup": true,
+          "required": true
+        }
+      ]
+    }
+  }
+}

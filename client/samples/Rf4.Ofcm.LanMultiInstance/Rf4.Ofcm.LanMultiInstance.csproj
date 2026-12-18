@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Rf4.Ofcm.Api/Rf4.Ofcm.Api.csproj" Private="false" />
+    <None Update="mod.json;client/native/*.qdp;Start-Steam-RF4.ps1;Start-Steam-RF4.cmd;README.md"
+          CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
