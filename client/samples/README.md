@@ -34,6 +34,11 @@ Logo 视频（`StreamingAssets\<lang>\OP_logo.mp4`）与中间页面；失败时
 `Play()` 打 Harmony 反射补丁并按 url 匹配快进。引擎首帧之前的窗口白底由 `StartupCover`
 盖成深色过渡占位（见该目录 README 的实测数据）。附 `!skipintro` 自检与 `debug` 诊断日志。
 
+### [`Rf4.Ofcm.LanMultiInstance`](Rf4.Ofcm.LanMultiInstance) — Steam版RF4多开
+
+在 Windows 上用同一份离线 RF4 测试客户端启动多个窗口。OFCM 在启动前通过可还原的 QDP
+移除 Unity 单实例选项，托管部分显示实例编号和 PID。仅需客户端安装，详见[启动与还原](Rf4.Ofcm.LanMultiInstance/README.md)。
+
 ## 通用约定
 
 - 内容 ID 必须以 `<mod id>.` 开头；两端（客户端/服务端）内容声明保持一致。
