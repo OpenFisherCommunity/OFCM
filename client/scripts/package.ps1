@@ -237,6 +237,15 @@ if ($Target -ne 'Sdk') {
         interop=if ($files.component -contains 'interop') { 'bundled' } else { 'local' }
     }
 }
+# A semantic RF4SS tag can describe several upstream commits. Carry both pins.
+$lock = Get-Content -LiteralPath (Join-Path $repo 'server/overlay/upstream.lock.json') -Raw | ConvertFrom-Json
+$revision = git -C $repo rev-parse --verify HEAD
+if ($LASTEXITCODE -or $revision -cnotmatch '^[0-9a-f]{40}$' -or
+    $lock.commit -cnotmatch '^[0-9a-f]{40}$' -or $lock.gameClientVersion -cne $game -or
+    $lock.stableRelease -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Invalid OFCM / RF4SS release identity' }
+$manifest.compatibility = [ordered]@{
+    schema=1; ofcmCommit=$revision; simulatorCommit=$lock.commit; stock=$lock.stableRelease
+}
 $manifest.files = $files
 $manifest | ConvertTo-Json -Depth 5 | Set-Content "$dist\ofcm-package.json" -Encoding utf8NoBOM
 [IO.Compression.ZipFile]::CreateFromDirectory($dist, "$dist.zip")
