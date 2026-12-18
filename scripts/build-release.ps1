@@ -18,6 +18,10 @@ try {
         if ($manifest.target -cne $target -or $manifest.files.path -match '(^|/)(UnityEngine[^/]*|Il2Cppmscorlib)\.dll$') {
             throw "Unexpected distribution or compile reference in $target"
         }
+        $pin = Get-Content 'server/overlay/upstream.lock.json' -Raw | ConvertFrom-Json
+        if ($manifest.compatibility.schema -ne 1 -or $manifest.compatibility.ofcmCommit -cne (git rev-parse HEAD) -or
+            $manifest.compatibility.simulatorCommit -cne $pin.commit -or $manifest.compatibility.stock -cne $pin.stableRelease -or
+            $manifest.gameVersion -cne $pin.gameClientVersion) { throw "Mismatched Hub identity for $target" }
         Copy-Item -LiteralPath "artifacts/$name.zip" -Destination $output
     }
     $overlay = Join-Path $output 'OFCM-ServerOverlay.zip'
