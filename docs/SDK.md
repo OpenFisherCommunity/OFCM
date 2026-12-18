@@ -24,7 +24,7 @@ if ($LASTEXITCODE) { throw '请修正上方报告的错误' }
 
 ## 编写 C# 逻辑，创建托管 Mod
 
-安装 .NET 10 SDK x64。无需克隆 OFCM 或安装游戏。`new` 默认使用 `managed` 模板。将自己的逻辑写入 `Starter.cs`，再用 `build` 生成可分发的 ZIP。
+安装 .NET 10 SDK x64。无需克隆 OFCM 或安装游戏。`new` 默认使用 `managed` 模板。将自己的逻辑写入 `Starter.cs`，再用 `build` 生成可分发的 ZIP。脚手架会同时生成 `LICENSE`，默认采用 CC BY-NC 4.0，发布前请替换作者和年份，并根据实际授权范围修改或替换许可证。
 
 建议在独立工作目录创建项目。构建从工程所在目录启动，会遵循该目录及其上级的 `global.json`。若提示找不到兼容 SDK，请核对该文件锁定的版本与 `dotnet --list-sdks` 的输出。
 
@@ -34,6 +34,8 @@ if ($LASTEXITCODE) { throw '创建项目失败' }
 & $dev build .\Demo .\Demo.zip
 if ($LASTEXITCODE) { throw '构建或检查失败' }
 ```
+
+CC BY 4.0 本身允许商业使用。如果商业服务器或收费分发需要先与作者协商，请保留默认的 CC BY-NC 4.0，或改用作者确认过的自定义许可证。许可证只覆盖作者拥有权利的 Mod 文件，第三方素材、上游项目和依赖仍以各自许可证为准。
 
 **仅对可信工程执行 build。** MSBuild 会运行项目定义的构建任务。目录中有多个工程时请明确指定 `Demo\Starter.csproj`。工具自动向子进程提供当前 SDK 路径，将 Release/net6.0 输出写到新的临时目录并检查、打包。已存在的 ZIP 不会被覆盖。辅助文件应在工程中声明 `CopyToOutputDirectory`，例如 `<None Update="content\**\*" CopyToOutputDirectory="PreserveNewest" />`。
 
