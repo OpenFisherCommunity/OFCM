@@ -54,6 +54,14 @@ func TestLoginCatalogScopesOldInventory(t *testing.T) {
 		must(e)
 		n, e := db.CountItemsByContainers(c, uid, []string{"backpack"})
 		must(e)
+		items, guids, e := db.ListSnapshotItems(c, uid, []string{"backpack", "rig"})
+		must(e)
+		details, e := db.ItemsByGUIDs(c, uid, []string{row.GUID})
+		must(e)
+		if len(items) != len(list) || len(guids) != len(list) || len(details) != len(list) ||
+			(visible && (len(list) != 1 || guids[0] != row.GUID || items[0].GUID != row.GUID || details[row.GUID] == nil)) {
+			t.Fatalf("snapshot visibility: epoch=%d list=%v guids=%v rows=%d details=%d", epoch, list, guids, len(items), len(details))
+		}
 		e = db.CheckLoginItem(c, row)
 		if n != int64(len(list)) || visible != (n == 1) || visible != (e == nil) || (!visible && !errors.Is(e, sql.ErrNoRows)) {
 			t.Fatalf("visibility: %d count=%d list=%v err=%v", epoch, n, list, e)

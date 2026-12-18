@@ -15,7 +15,9 @@ func (s *Server) mapDestination(uid int64, key string) (store.OfcmMapTravel, boo
 	if s == nil || s.DB == nil || s.DB.SQL == nil {
 		return store.OfcmMapTravel{}, false, nil
 	}
-	return store.OfcmMapDestination(s.dbCtx(), s.DB.SQL, uid, key)
+	ctx, cancel := newDBContext()
+	defer cancel()
+	return store.OfcmMapDestination(ctx, s.DB.SQL, uid, key)
 }
 
 // Decode a fresh tree. Reanchor while the original weather profile is still

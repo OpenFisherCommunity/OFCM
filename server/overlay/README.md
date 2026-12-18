@@ -7,7 +7,7 @@ OFCM 不复制、不打包、也不维护 `rf4_server_simulator` 本体。服务
 `upstream.lock.json` 固定了已验证的上游提交、稳定版本、Go 版本和客户端版本。当前基线：
 
 ```text
-rf4_server_simulator feat/mod-extension-points@16bb187a356b045a65122fc9c56de301a802f411
+rf4_server_simulator main@0adceb8a5a983ab22a4d7a66ad0cb0ce4a37a06b
 stable v0.1.13
 RF4 4.0.25034
 Go 1.27.3
@@ -19,7 +19,7 @@ Go 1.27.3
 
 ```powershell
 git clone https://github.com/OpenFisherCommunity/rf4_server_simulator.git D:\Code\rf4_server_simulator
-git -C D:\Code\rf4_server_simulator checkout 16bb187a356b045a65122fc9c56de301a802f411
+git -C D:\Code\rf4_server_simulator checkout 0adceb8a5a983ab22a4d7a66ad0cb0ce4a37a06b
 .\server\overlay\apply.ps1 -Target D:\Code\rf4_server_simulator
 ```
 

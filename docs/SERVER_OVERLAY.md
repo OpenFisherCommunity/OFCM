@@ -9,8 +9,8 @@ OFCM 不包含、不打包，也不修改维护 `rf4_server_simulator` 本体。
 ```json
 {
   "repository": "https://github.com/OpenFisherCommunity/rf4_server_simulator",
-  "ref": "feat/mod-extension-points",
-  "commit": "16bb187a356b045a65122fc9c56de301a802f411",
+  "ref": "main",
+  "commit": "0adceb8a5a983ab22a4d7a66ad0cb0ce4a37a06b",
   "stableRelease": "v0.1.13",
   "gameClientVersion": "4.0.25034",
   "goVersion": "1.27.3"
@@ -19,7 +19,7 @@ OFCM 不包含、不打包，也不修改维护 `rf4_server_simulator` 本体。
 
 请按 `commit` 检出上游。`ref` 记录该提交的来源，`stableRelease` 仅作正式版参考。此版本需要基于 `d569238e` 增加的物品目录和来源接口，单独检出 `d569238e` 或正式版不包含这些接口。
 
-从 `97d95121` 升级时，请准备干净的上游检出，应用同版 Overlay，重新构建并同时更新 `cmd/ofcm-gateway` 和 `cmd/ofcm-gameserver`。不要向已叠加旧版补丁的工作区重复应用。已有来源记录可继续使用，本次不增加迁移。
+从 `16bb187a` 或更早版本升级时，请准备干净的上游检出，应用同版 Overlay，重新构建并同时更新 `cmd/ofcm-gateway` 和 `cmd/ofcm-gameserver`。不要向已叠加旧版补丁的工作区重复应用。已有来源记录可继续使用，本次不增加迁移。
 
 ## 物品扩展接口
 
@@ -45,7 +45,7 @@ OFCM 不包含、不打包，也不修改维护 `rf4_server_simulator` 本体。
 
 ```powershell
 git clone https://github.com/OpenFisherCommunity/rf4_server_simulator.git D:\Code\rf4_server_simulator
-git -C D:\Code\rf4_server_simulator checkout 16bb187a356b045a65122fc9c56de301a802f411
+git -C D:\Code\rf4_server_simulator checkout 0adceb8a5a983ab22a4d7a66ad0cb0ce4a37a06b
 .\server\overlay\apply.ps1 -Target D:\Code\rf4_server_simulator
 ```
 
