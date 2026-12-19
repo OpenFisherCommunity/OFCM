@@ -56,21 +56,26 @@ type rpcResponse struct {
 	Error  string          `json:"error,omitempty"`
 }
 
-type responseWaiter struct {
-	result chan rpcResponse
+type pendingWrite struct {
+	ctx  context.Context
+	line []byte
 }
 
 type Host struct {
 	cmd          *exec.Cmd
 	stdin        io.WriteCloser
 	stdout       io.ReadCloser
-	writeMu      sync.Mutex
+	writes       chan pendingWrite
+	workers      sync.WaitGroup
 	mu           sync.Mutex
 	nextID       uint64
-	pending      map[uint64]*responseWaiter
+	pending      map[uint64]chan rpcResponse
 	done         chan struct{}
 	closeOnce    sync.Once
-	readErr      error
+	stopOnce     sync.Once
+	transportErr error // published by closing done
+	closing      bool  // guarded by mu
+	closeErr     error
 	capabilities map[string]struct{}
 }
 
@@ -109,11 +114,12 @@ func Start(
 		return nil, err
 	}
 	host := &Host{
-		cmd: cmd, stdin: stdin, stdout: stdout,
-		pending: map[uint64]*responseWaiter{}, done: make(chan struct{}),
+		cmd: cmd, stdin: stdin, stdout: stdout, writes: make(chan pendingWrite),
+		pending: map[uint64]chan rpcResponse{}, done: make(chan struct{}),
 		capabilities: map[string]struct{}{},
 	}
-	go host.readLoop()
+	host.workers.Go(host.readLoop)
+	host.workers.Go(host.writeLoop)
 	callCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	var response HandshakeResponse
@@ -155,30 +161,44 @@ func (h *Host) Dispatch(ctx context.Context, event Event) (EventResult, error) {
 }
 
 func (h *Host) call(ctx context.Context, method string, params any, result any) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	raw, err := json.Marshal(params)
 	if err != nil {
 		return err
 	}
 	h.mu.Lock()
+	if h.closing && method != "shutdown" {
+		h.mu.Unlock()
+		return io.ErrClosedPipe
+	}
+	select {
+	case <-h.done:
+		h.mu.Unlock()
+		return h.transportErr
+	default:
+	}
 	h.nextID++
 	id := h.nextID
-	waiter := &responseWaiter{result: make(chan rpcResponse, 1)}
-	h.pending[id] = waiter
+	reply := make(chan rpcResponse, 1)
+	h.pending[id] = reply
 	h.mu.Unlock()
+	defer h.removePending(id)
 
 	request, err := json.Marshal(rpcRequest{ID: id, Method: method, Params: raw})
 	if err != nil {
 		return err
 	}
-	h.writeMu.Lock()
-	_, err = h.stdin.Write(append(request, '\n'))
-	h.writeMu.Unlock()
-	if err != nil {
-		h.removePending(id)
-		return err
+	select {
+	case h.writes <- pendingWrite{ctx: ctx, line: append(request, '\n')}:
+	case <-h.done:
+		return h.transportErr
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 	select {
-	case response := <-waiter.result:
+	case response := <-reply:
 		if response.Error != "" {
 			return fmt.Errorf("%s", response.Error)
 		}
@@ -187,32 +207,60 @@ func (h *Host) call(ctx context.Context, method string, params any, result any) 
 		}
 		return json.Unmarshal(response.Result, result)
 	case <-h.done:
-		return fmt.Errorf("sidecar exited: %w", h.readErr)
+		return h.transportErr
 	case <-ctx.Done():
-		h.removePending(id)
 		return ctx.Err()
 	}
 }
 
+// One writer per sidecar preserves line boundaries. A stuck OS write can
+// occupy only this worker. Callers waiting to submit or receive can cancel.
+func (h *Host) writeLoop() {
+	for {
+		select {
+		case <-h.done:
+			return
+		case write := <-h.writes:
+			if write.ctx.Err() != nil {
+				continue
+			}
+			if _, err := h.stdin.Write(write.line); err != nil {
+				h.stop(err)
+				return
+			}
+		}
+	}
+}
+
+func (h *Host) stop(err error) {
+	h.stopOnce.Do(func() {
+		h.transportErr = fmt.Errorf("sidecar transport: %w", err)
+		close(h.done)
+	})
+}
+
 func (h *Host) readLoop() {
-	defer close(h.done)
 	scanner := bufio.NewScanner(h.stdout)
 	scanner.Buffer(make([]byte, 4096), 1024*1024)
 	for scanner.Scan() {
 		var response rpcResponse
 		if err := json.Unmarshal(scanner.Bytes(), &response); err != nil {
-			h.readErr = err
+			h.stop(err)
 			return
 		}
 		h.mu.Lock()
-		waiter := h.pending[response.ID]
+		reply := h.pending[response.ID]
 		delete(h.pending, response.ID)
 		h.mu.Unlock()
-		if waiter != nil {
-			waiter.result <- response
+		if reply != nil {
+			reply <- response
 		}
 	}
-	h.readErr = scanner.Err()
+	if err := scanner.Err(); err != nil {
+		h.stop(err)
+	} else {
+		h.stop(io.EOF)
+	}
 }
 
 func (h *Host) removePending(id uint64) {
@@ -223,16 +271,19 @@ func (h *Host) removePending(id uint64) {
 
 // Close asks the sidecar to stop and then reaps the process.
 func (h *Host) Close() error {
-	var closeErr error
 	h.closeOnce.Do(func() {
+		h.mu.Lock()
+		h.closing = true
+		h.mu.Unlock()
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		_ = h.call(ctx, "shutdown", struct{}{}, nil)
-		_ = h.stdin.Close()
-		if h.cmd.Process != nil {
-			_ = h.cmd.Process.Kill()
-		}
-		closeErr = h.cmd.Wait()
+		h.stop(io.ErrClosedPipe)
+		// Kill before closing the pipes. On Windows a synchronous stdin
+		// write can otherwise keep Close waiting for a non-reading child.
+		_ = h.cmd.Process.Kill()
+		h.closeErr = h.cmd.Wait()
+		h.workers.Wait()
 	})
-	return closeErr
+	return h.closeErr
 }
