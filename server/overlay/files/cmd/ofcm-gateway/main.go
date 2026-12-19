@@ -117,7 +117,7 @@ func main() {
 		log.Error("登录服务构建失败", "err", err)
 		os.Exit(1)
 	}
-	login.SetHTTPExtension(ofcmHandler)
+	login.SetHTTPExtension(gateway.ChainHTTPExtensions(ofcmHandler))
 	loginErrCh, err := login.Start()
 	if err != nil {
 		log.Error("登录服务监听失败", "err", err)
