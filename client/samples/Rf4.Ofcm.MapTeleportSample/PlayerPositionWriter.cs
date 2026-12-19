@@ -123,7 +123,7 @@ public static class PlayerPositionWriter
         {
             return ctor.Invoke(new object[] { x, y, z });
         }
-        var vector = Activator.CreateInstance(vectorType);
+        var vector = Activator.CreateInstance(vectorType) ?? throw new InvalidOperationException($"无法创建 {vectorType.Name}");
         foreach (var (name, value) in new[] { ("x", x), ("y", y), ("z", z) })
         {
             vectorType.GetField(name)?.SetValue(vector, value);
@@ -206,7 +206,7 @@ public static class PlayerPositionWriter
         {
             return ctor.Invoke(new object[] { (float)x, (float)y, (float)z });
         }
-        var vector = Activator.CreateInstance(vectorType);
+        var vector = Activator.CreateInstance(vectorType) ?? throw new InvalidOperationException($"无法创建 {vectorType.Name}");
         foreach (var (name, value) in new[]
                  {
                      ("x", (float)x), ("y", (float)y), ("z", (float)z)
