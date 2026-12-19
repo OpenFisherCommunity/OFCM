@@ -12,9 +12,14 @@ function fixture(t) {
   const names = ['OFCM-Client-win-x64.zip', 'OFCM-Sdk-win-x64.zip', 'OFCM-ServerOverlay.zip',
     'OFCM-Server-win-x64.zip', 'ofcm-compatibility.json']
   const checksum = bytes => createHash('sha256').update(bytes).digest('hex')
+  const interopBytes = Buffer.from('reviewed ZIP')
+  const interop = { gameVersion: '4.0.25034', bytes: interopBytes.length, sha256: checksum(interopBytes) }
+  const bundle = 'ofcm-interop-win-x64-' + interop.gameVersion + '.zip'
+  const source = { id: 17, name: bundle, size: interop.bytes, digest: 'sha256:' + interop.sha256, state: 'uploaded' }
   const sums = names.map(name => {
-    fs.writeFileSync(path.join(folder, name), name)
-    return checksum(name) + '  ' + name
+    const contents = name === 'ofcm-compatibility.json' ? JSON.stringify({ gameVersion: interop.gameVersion }) : name
+    fs.writeFileSync(path.join(folder, name), contents)
+    return checksum(contents) + '  ' + name
   })
   fs.writeFileSync(path.join(folder, 'SHA256SUMS.txt'), sums.join('\r\n') + '\r\n')
   t.after(() => {
@@ -26,7 +31,7 @@ function fixture(t) {
     { id: 1, prerelease: false, tag_name: 'v1.0.0' },
     { id: 2, prerelease: true, tag_name: 'preview-123456789abc', body: '<!-- ofcm:old -->' },
     { id: 3, prerelease: true, tag_name: 'manual-beta' },
-    { id: 4, prerelease: true, draft: true, tag_name: 'draft' }
+    { id: 4, prerelease: true, draft: true, tag_name: 'interop-source-' + interop.gameVersion + '-' + interop.sha256.slice(0, 12) }
   ]
   const assets = [], removedTags = []
   const repos = {
@@ -38,14 +43,19 @@ function fixture(t) {
       return { data }
     },
     getRelease: opts => ({ data: releases.find(r => r.id === opts.release_id) }),
-    listReleaseAssets: () => assets.slice(),
+    listReleaseAssets: opts => opts.release_id === 4 ? [source] : assets.slice(),
+    getReleaseAsset: opts => {
+      assert.equal(opts.asset_id, source.id)
+      assert.equal(opts.headers.accept, 'application/octet-stream')
+      return { data: Uint8Array.from(interopBytes).buffer }
+    },
     uploadReleaseAsset: ({ name, data, headers }) => {
       assert.equal(headers['content-type'], name.endsWith('.json') ? 'application/json' :
         name.endsWith('.zip') ? 'application/zip' : 'text/plain')
-      assets.push({ name, size: data.length, digest: 'sha256:' + checksum(data), state: 'uploaded' })
+      assets.push({ name, size: data.length, digest: 'sha256:' + checksum(data), state: 'uploaded', data })
     },
     updateRelease: opts => {
-      assert.equal(assets.length, 6)
+      assert.equal(assets.length, opts.prerelease ? 7 : 6)
       return { data: Object.assign(releases.at(-1), opts) }
     },
     deleteRelease: opts => {
@@ -57,8 +67,8 @@ function fixture(t) {
   }
   const github = { rest: { repos, git: { deleteRef: opts => removedTags.push(opts.ref) } },
     paginate: (fn, opts) => fn(opts) }
-  const run = () => publish({ github, context, folder, core: { info() {} } })
-  return { context, releases, removedTags, repos, assets, run, folder, github }
+  const run = () => publish({ github, context, folder, interop, core: { info() {} } })
+  return { context, releases, removedTags, repos, assets, run, folder, github, interop, source, bundle }
 }
 
 test('only main and stable numeric tags can publish', () => {
@@ -73,7 +83,10 @@ test('keep one verified preview and preserve stable releases, drafts and manual 
   assert.equal(f.releases.at(-1).make_latest, 'false')
   assert.deepEqual(f.removedTags, ['tags/preview-123456789abc'])
   await f.run()
-  assert.equal(f.assets.length, 6)
+  assert.equal(f.assets.length, 7)
+  assert.equal(f.assets.find(a => a.name === f.bundle).digest, f.source.digest)
+  assert.ok(f.assets.find(a => a.name === 'SHA256SUMS.txt').data.toString().includes(f.interop.sha256 + '  ' + f.bundle))
+  assert.ok(f.releases.at(-1).body.includes(f.bundle))
   assert.ok(f.assets.some(a => a.name === 'OFCM-Server-win-x64.zip'))
   assert.ok(f.assets.some(a => a.name === 'ofcm-compatibility.json'))
   assert.equal(f.releases.length, 3)
@@ -82,6 +95,7 @@ test('keep one verified preview and preserve stable releases, drafts and manual 
 test('a stable tag leaves the preview channel alone', async t => {
   const f = fixture(t)
   f.context.ref = 'refs/tags/v1.2.3'
+  f.repos.getReleaseAsset = () => assert.fail('preview-only asset requested on stable channel')
   await f.run()
   assert.equal(f.releases.length, 5)
   assert.equal(f.releases.at(-1).tag_name, 'v1.2.3')
@@ -108,11 +122,36 @@ test('a stale main run cannot replace a newer preview', async t => {
 
 test('a failed upload never removes the previous preview', async t => {
   const f = fixture(t)
-  f.repos.listReleaseAssets = () => []
+  f.repos.listReleaseAssets = opts => opts.release_id === 4 ? [f.source] : []
   await assert.rejects(f.run(), /Remote asset verification/)
   assert.equal(f.releases.length, 5)
   assert.equal(f.releases.at(-1).draft, true)
   assert.deepEqual(f.removedTags, [])
+})
+
+for (const [reason, change, error] of [
+  ['missing source', f => { f.releases[3].tag_name = 'other' }, /source draft/],
+  ['wrong game', f => { f.interop.gameVersion = '4.0.25035' }, /contract/],
+  ['changed digest', f => { f.source.digest = 'sha256:' + '0'.repeat(64) }, /Unexpected reviewed/],
+  ['changed download', f => { f.repos.getReleaseAsset = () => ({ data: Buffer.from('reviewed BAD') }) }, /differs/],
+  ['extra files', f => { f.repos.listReleaseAssets = () => [f.source, { name: 'unreviewed' }] }, /Unexpected reviewed/]
+]) {
+  test('interop validation preserves the current preview on ' + reason, async t => {
+    const f = fixture(t)
+    change(f)
+    await assert.rejects(f.run(), error)
+    assert.equal(f.releases.length, 4)
+    assert.equal(f.assets.length, 0)
+    assert.deepEqual(f.removedTags, [])
+  })
+}
+
+test('same published preview cannot adopt a different interop', async t => {
+  const f = fixture(t)
+  await f.run()
+  f.assets.find(a => a.name === f.bundle).digest = 'sha256:' + '1'.repeat(64)
+  await assert.rejects(f.run(), /Published interop differs/)
+  assert.equal(f.assets.length, 7)
 })
 
 test('a changed build artifact blocks publication', async t => {

@@ -13,8 +13,9 @@
 
 4.0.25034 的 GameAssembly.dll 应与 RF4-HUB 独立版 CN 和 Steam 构建 24915780 的参考摘要一致。doctor、prepare、native apply 和插件加载会检查本地文件。缺失或不匹配时请退出游戏，备份个人内容，通过原发行渠道修复。OFCM 不下载或替换游戏 DLL。已有原生补丁应先用对应版本的 native restore 恢复。代码型 Mod 仍需自行判断可信度。
 
-1. 准备自有 RF4 `4.0.25034` 离线副本和匹配的 `BepInEx/interop/`。Hub 可以从受信任的独立 interop ZIP 安装这 13 个白名单程序集。包不含 BepInEx、游戏文件或 `global-metadata.dat`。Client 包含 BepInEx 引导、游戏插件和独立管理程序。interop 是插件调用对应游戏和 Unity 接口所需的本地程序集。已有同版本增强环境时可在 Hub 选择该目录复用，无需另装 BepInEx。仅开服或使用纯净模式时无需准备 interop。
+1. 准备自有 RF4 `4.0.25034` 离线副本。使用支持自动获取组件的 Hub 预览版时，选择 MOD 并确认下载即可。手动安装时，从同一 OFCM 预览下载 `OFCM-Client-win-x64.zip` 和 `ofcm-interop-win-x64-4.0.25034.zip`，按 `SHA256SUMS.txt` 校验。Client 自带 BepInEx、游戏插件和管理程序。仅开服或纯净游玩无需安装这两个包。
 2. 首装将 Client ZIP 解压到游戏根目录。已有 BepInEx 时先确认版本匹配。升级前关闭游戏，使用旧管理程序恢复原生补丁，保留个人配置、`Mods` 和 `.ofcm`，单独替换插件和工具目录。不要覆盖已有的 `community.ofcm.loader.cfg`。
+   从独立 ZIP 复制完整的 `BepInEx/interop/` 到该副本同名位置。使用预生成文件时，在 `BepInEx/config/BepInEx.cfg` 的 `[IL2CPP]` 节设置 `UpdateInteropAssemblies = false`，将 `UnityBaseLibrariesSource` 留空。Hub 会自动设置这两项。
 3. 将可信 Mod 解压到 `Mods/OFCM/<id>/`，该目录应直接包含 `mod.json`。检查依赖与服务端要求。代码型 Mod 可在进程中执行任意代码。
 4. 在游戏根目录用 PowerShell 执行以下步骤。仅限单机模拟器或 rf4mock。按本机设置调整区域参数。
 

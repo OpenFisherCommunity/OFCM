@@ -22,7 +22,7 @@ if (!$api) { throw 'Cannot determine API version' }
 $requirements = Get-Content "$client\tools\Rf4.Ofcm.Cli\runtime-requirements.json" -Raw | ConvertFrom-Json
 $game = $requirements.gameVersion
 $Target = 'Client','Sdk','Staging','Interop' | Where-Object { $_ -eq $Target }
-$loaderVersion = '6.0.0-be.793+dbc82f0'
+$loaderVersion = $requirements.bepInExVersion
 if (!$ArtifactName) { $ArtifactName = if ($Target -eq 'Interop') { "ofcm-interop-win-x64-$game" } else { "OFCM-$Target-win-x64-$api" } }
 if ($ArtifactName -notmatch '^[a-z0-9][a-z0-9._-]+$') { throw 'Invalid artifact name' }
 if ($Target -ne 'Staging' -and ($IncludeSampleMod -or $SkipInterop -or $IncludeMetadata -or $MetadataSource)) {
@@ -204,7 +204,9 @@ function Build-Interop {
         throw 'Interop root must not be a link.'
     }
     $required = @($requirements.requiredInterop)
-    if ($required.Count -ne 13 -or ($required | Where-Object { $_ -notmatch '^[A-Za-z0-9_.-]+\.dll$' }).Count) {
+    if ($required.Count -notin (1..120) -or ($required | Sort-Object -Unique).Count -ne $required.Count -or
+        @($required | Where-Object { $_ -cnotmatch '^[A-Za-z0-9_.-]+\.dll$' }).Count -or
+        @($requirements.interopRoots | Where-Object { $_ -cnotin $required }).Count) {
         throw 'Invalid required interop contract.'
     }
     $target = New-PackageDirectory "$dist\BepInEx\interop"
@@ -225,7 +227,6 @@ function Build-Interop {
         }
         Copy-Item -LiteralPath $item.FullName -Destination (Join-Path $target $name)
     }
-    Copy-Item -LiteralPath "$repo\LICENSE" -Destination "$dist\LICENSE"
 }
 
 function Get-PackageComponent([string]$Path) {
@@ -267,18 +268,28 @@ if ($Target -notin @('Sdk','Interop')) {
         !$report.runtime.client.Count) { throw 'Invalid packaged runtime contract' }
     $manifest.framework = [ordered]@{
         features = @($report.runtime.client)
-        schema=1; bepInExVersion=$loaderVersion; unityVersion='2022.3.62f3'
+        schema=1; bepInExVersion=$loaderVersion; unityVersion=$requirements.unityVersion
         requiredInterop=$requirements.requiredInterop
         interop=if ($files.component -contains 'interop') { 'bundled' } else { 'local' }
     }
 }
 if ($Target -eq 'Interop') {
-    $manifest.unityVersion = '2022.3.62f3'
+    $manifest.unityVersion = $requirements.unityVersion
     $manifest.bepInExVersion = $loaderVersion
     $manifest.requiredInterop = @($requirements.requiredInterop)
     $manifest.files = $files
     $manifest | ConvertTo-Json -Depth 7 | Set-Content "$dist\ofcm-interop.json" -Encoding utf8NoBOM
-    [IO.Compression.ZipFile]::CreateFromDirectory($dist, "$dist.zip")
+    # Stable entry order, timestamps and file attributes allow a reviewed build to be reproduced.
+    $zip = [IO.Compression.ZipFile]::Open("$dist.zip", 'Create')
+    try {
+        foreach ($name in @($files.path) + 'ofcm-interop.json') {
+            $entry = $zip.CreateEntry($name)
+            $entry.LastWriteTime = [DateTimeOffset]'2000-01-01T00:00:00Z'
+            $stream = $entry.Open()
+            try { $stream.Write([IO.File]::ReadAllBytes((Join-Path $dist $name))) } finally { $stream.Dispose() }
+        }
+    } finally { $zip.Dispose() }
+    & "$PSScriptRoot/test-interop-package.ps1" -Archive "$dist.zip"
     Write-Host "Created $dist.zip"
     return
 }
