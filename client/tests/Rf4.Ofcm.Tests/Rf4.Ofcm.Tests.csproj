@@ -10,6 +10,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Rf4.Ofcm.Api\Rf4.Ofcm.Api.csproj" />
     <ProjectReference Include="..\..\src\Rf4.Ofcm.Core\Rf4.Ofcm.Core.csproj" />
+    <Compile Include="..\..\src\Rf4.Ofcm.BepInEx\LoginBindings.cs" Link="LoginBindings.cs" />
     <!-- Exercise the host decisions without loading BepInEx or game assemblies. -->
     <Compile Include="..\..\src\Rf4.Ofcm.BepInEx\BepInExNativePanelService.cs" Link="BepInExNativePanelService.cs" />
     <Compile Include="..\..\src\Rf4.Ofcm.BepInEx\CommunityShelf.cs" Link="CommunityShelf.cs" />
