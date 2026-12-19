@@ -1995,54 +1995,6 @@ index 32cd3c49..a9d7adfc 100644
  	fields, err := FieldsFromJSON(row.FieldsJSON)
  	if err != nil {
  		return 0
-diff --git a/internal/gameserver/request_receipts.go b/internal/gameserver/request_receipts.go
-index 6f2e16d5..407a3d1f 100644
---- a/internal/gameserver/request_receipts.go
-+++ b/internal/gameserver/request_receipts.go
-@@ -204,10 +204,25 @@ func (s *Server) dispatchRequest(ctx *Ctx) {
- 			ctx.cancelAfterResponse = nil
- 		}
- 	}()
-+	preflight := s.ofcmPreflight(ctx)
-+	if !preflight.Allow {
-+		ctx.ReplyFailure("System.InvalidOperationException", preflight.Reason)
-+		return
-+	}
-+	if len(preflight.Body) > 0 {
-+		ctx.Body = append([]byte(nil), preflight.Body...)
-+		if tree, _, err := proto.DecodeValue(ctx.Body, 0, s.table); err == nil {
-+			ctx.Tree = tree
-+			ctx.DecodeOK = true
-+		}
-+	}
- 	if s.DB == nil {
- 		// 无 DB 时仍统一拦截 Ctx.Reply，避免重复回包并保证无需回包的命令静默完成。
- 		result := s.dispatch.executeRequest(ctx, true)
- 		s.sendRequestResult(ctx, result)
-+		if !result.failed {
-+			s.emitOfcmRequest(ctx)
-+		}
- 		return
- 	}
- 
-@@ -215,6 +230,9 @@ func (s *Server) dispatchRequest(ctx *Ctx) {
- 		// 高频、无副作用命令：正常执行并应答，但不写回执表。
- 		result := s.dispatch.executeRequest(ctx, true)
- 		s.sendRequestResult(ctx, result)
-+		if !result.failed {
-+			s.emitOfcmRequest(ctx)
-+		}
- 		return
- 	}
- 
-@@ -295,6 +313,7 @@ func (s *Server) dispatchRequest(ctx *Ctx) {
- 		return
- 	}
- 	s.sendRequestResult(ctx, result)
-+	s.emitOfcmRequest(ctx)
- }
- 
- func (s *Server) replayRequestReceipt(ctx *Ctx, rec *store.RequestReceipt) {
 diff --git a/internal/gameserver/rigops.go b/internal/gameserver/rigops.go
 index 8c1f974e..8a3db490 100644
 --- a/internal/gameserver/rigops.go
@@ -2126,23 +2078,22 @@ index 8c1f974e..8a3db490 100644
  	body, err := proto.EncodeValue(
  		srv.buildRigSnapshotForParent(cctx, rodGUID, "", "", released), ctx.Sess.Table())
 diff --git a/internal/gameserver/server.go b/internal/gameserver/server.go
-index 2b918071..ad4f9e95 100644
+index 99bf0946..7721687f 100644
 --- a/internal/gameserver/server.go
 +++ b/internal/gameserver/server.go
-@@ -37,6 +37,12 @@ type Server struct {
+@@ -37,6 +37,11 @@ type Server struct {
  	tunnelExtMu sync.RWMutex
  	rpcExecutor RPCExecutor
  
 +	ofcmWaters         sync.Map // uid -> current *Session; independent fishing only
 +	ofcmMu             sync.RWMutex
 +	ofcmEquipmentRules bool
-+	ofcmEvents         OfcmEventSink
 +	actionExecutor     ServerActionExecutor
 +
  	locationMu sync.Mutex // Serializes membership transitions; never held during socket or DB teardown.
  	mu         sync.Mutex
  	sessions   map[uint64]*Session // 网关 sid -> 会话
-@@ -180,6 +186,7 @@ func NewServer(cfg config.Game, log *slog.Logger, obs *metrics.Server) *Server {
+@@ -184,6 +189,7 @@ func NewServer(cfg config.Game, log *slog.Logger, obs *metrics.Server) *Server {
  		clearRandomWeatherSchedule()
  	}
  	s := &Server{
@@ -2150,7 +2101,7 @@ index 2b918071..ad4f9e95 100644
  		cfg:             cfg,
  		log:             log,
  		table:           wiregen.Table(),
-@@ -365,7 +372,8 @@ func (s *Server) openSession(c *tunnel.Conn, sid uint64, payload []byte) {
+@@ -369,7 +375,8 @@ func (s *Server) openSession(c *tunnel.Conn, sid uint64, payload []byte) {
  		superseded.Close("superseded")
  	}
  
@@ -2160,16 +2111,8 @@ index 2b918071..ad4f9e95 100644
  	// 同步校验封禁：必须在发 0/1 引导包和启保活之前拦截，否则客户端收到 0/1 后
  	// 会停留在「载入个人资料」且无法被主服本地 Close 踢出。
  	if sess.Closed() || s.CheckBanned(sess) {
-@@ -408,6 +416,7 @@ func (s *Server) openSession(c *tunnel.Conn, sid uint64, payload []byte) {
- 	}
- 	sess.admitted.Store(admitted)
- 	sess.startKeepalive()
-+	s.emitOfcmSessionOpened(sess)
- }
- 
- // byID 取会话。
 diff --git a/internal/gameserver/session.go b/internal/gameserver/session.go
-index ba1387af..82bb7cfc 100644
+index 04d533f7..ff53bbf4 100644
 --- a/internal/gameserver/session.go
 +++ b/internal/gameserver/session.go
 @@ -35,6 +35,9 @@ type Session struct {
@@ -2192,14 +2135,6 @@ index ba1387af..82bb7cfc 100644
  	// 先把最后的在线时长落库，再走别的收尾（重连接管也走这里）。
  	s.flushPlaytime(time.Now())
  	s.updateHappyHour(time.Now(), true)
-@@ -392,6 +398,7 @@ func (s *Session) closeLocal(reason string) bool {
- 	}
- 	s.stopOnce.Do(func() { close(s.stopSignal()) })
- 	if s.Srv != nil {
-+		s.Srv.emitOfcmSessionClosed(s)
- 		s.Srv.removeSession(s)
- 	}
- 	return true
 diff --git a/internal/gameserver/shop.go b/internal/gameserver/shop.go
 index cddfaae7..8cb4c9b3 100644
 --- a/internal/gameserver/shop.go

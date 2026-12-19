@@ -31,7 +31,8 @@ func attachRuntime(srv *gameserver.Server, sidecars []ofcmhost.Sidecar, log *slo
 	runtime := ofcmhost.NewRuntime(srv, sidecars, log)
 	srv.SetRPCExecutor(runtime)
 	if len(sidecars) > 0 {
-		srv.SetOfcmEventSink(runtime)
+		srv.SetRequestHook(runtime)
+		srv.SetSessionObserver(runtime)
 	}
 }
 
