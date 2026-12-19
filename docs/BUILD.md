@@ -33,6 +33,18 @@ dotnet build .\client\OFCM.sln -c Debug
 
 ## 生成 interop
 
+### 生成可分发的 interop 包
+
+维护者可以在获得相应游戏文件再分发授权后，使用独立目标生成只包含白名单程序集的包。该目标不会读取或复制 `global-metadata.dat`、`GameAssembly.dll`、`rf4_x64_Data` 或 Unity 基础库：
+
+```powershell
+$env:UnityInteropRoot = 'D:\path\to\interop-rf4-4.0.25034'
+.\client\scripts\package.ps1 -Target Interop -UnityInteropRoot $env:UnityInteropRoot
+.\client\scripts\test-interop-package.ps1 .\artifacts\ofcm-interop-win-x64-4.0.25034.zip
+```
+
+包内的 `ofcm-interop.json` 固定游戏版本、Unity/BepInEx 版本、13 个必需程序集及逐文件 SHA-256。它只能安装到匹配游戏版本的 `BepInEx/interop/`，不能替代 BepInEx Client，也不会自动生成互操作程序集。未确认再分发范围时请只在本地生成并交给有权发布的人审核。
+
 工具源码在 `client/tools/Rf4.Ofcm.InteropGen`：
 
 ```powershell
