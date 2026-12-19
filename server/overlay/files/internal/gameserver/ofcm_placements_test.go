@@ -138,3 +138,43 @@ func TestWorldStockPlacement(t *testing.T) {
 		t.Fatal("expected full roster", err)
 	}
 }
+
+func TestWaterNativeAdminAdditionRefreshesVisit(t *testing.T) {
+	db := openItemTestDB(t)
+	ctx := t.Context()
+	if err := ofcmschema.Apply(ctx, db.SQL); err != nil {
+		t.Fatal(err)
+	}
+	base, err := readIslandWater(waterTestMap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	match := store.OfcmContentMatch{ContentID: "test.water", PropertiesJSON: `{"serverLocationKey":"level_test_water"}`}
+	_, err = db.SQL.ExecContext(ctx, `
+		INSERT OR IGNORE INTO species_weight(fish_key,min_g,max_g,trophy_g,length_k,length_p)
+		 VALUES('n.pike',50,30000,10000,0.0355,0.3333);
+		INSERT INTO fish_weight_override(loc,fish_key,weight,enabled,updated_ts,updated_by)
+		 VALUES('level_test_water','n.pike',9,1,1,'admin'),('level_other','perch',5,1,1,'admin');`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	active, err := base.withPlacements(ctx, db, 7, match)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(active.rows()) != len(base.rows())+1 {
+		t.Fatal("expected one local addition")
+	}
+	for i, z := range active.Zones {
+		if z.Weights["n.pike"] != 1 || base.Zones[i].Weights["n.pike"] != 0 {
+			t.Fatal("unexpected habitat or mutated base")
+		}
+	}
+	if _, err := db.SQL.ExecContext(ctx, `UPDATE fish_weight_override SET enabled=0 WHERE loc='level_test_water'`); err != nil {
+		t.Fatal(err)
+	}
+	after, err := active.withPlacements(ctx, db, 7, match)
+	if err != nil || after != base {
+		t.Fatalf("disabled species retained after refresh: %v", err)
+	}
+}

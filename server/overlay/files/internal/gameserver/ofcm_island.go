@@ -8,6 +8,7 @@ import (
 	"math"
 	"strings"
 
+	"rf4server/internal/ofcmcontent"
 	"rf4server/internal/store"
 )
 
@@ -67,6 +68,7 @@ func (w *islandWater) depth(x, z float64) float64 {
 }
 
 type islandWater struct {
+	adminKeys []string
 	base      *islandWater
 	links     []store.Placement
 	Transport *waterTransport
@@ -108,7 +110,7 @@ func readIslandWater(data string) (*islandWater, error) {
 		Spawn struct{ Position []float64 }
 	}
 	invalid := errors.New("invalid_water_runtime")
-	if len(data) > 512*1024 || json.Unmarshal([]byte(data), &d) != nil || len(d.WaterRects) != 1 || !d.WaterRects[0].valid() {
+	if len(data) > ofcmcontent.MaxMapContentDataBytes || json.Unmarshal([]byte(data), &d) != nil || len(d.WaterRects) != 1 || !d.WaterRects[0].valid() {
 		return nil, invalid
 	}
 	w := d.WaterRuntime
