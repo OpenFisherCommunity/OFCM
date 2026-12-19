@@ -7,13 +7,13 @@ OFCM 不复制、不打包、也不维护 `rf4_server_simulator` 本体。服务
 `upstream.lock.json` 固定了已验证的上游提交、稳定版本、Go 版本和客户端版本。当前基线：
 
 ```text
-rf4_server_simulator main@e8007e5dfcb0ffbd0805ee729f8fc2322f395081
+rf4_server_simulator main@c169a9520d1ecf653b721fa1c2fd54af59bd573e
 stable v0.1.13
 RF4 4.0.25034
 Go 1.27.3
 ```
 
-本版需要上游的 `ItemCatalog` 和 `ItemOrigin` 接口。锁文件的 `commit` 决定实际检出版本，`ref` 记录来源。换用其他提交前，请重新生成补丁并在干净检出中跑完测试。详见[扩展接口分工](../../docs/SERVER_OVERLAY.md#物品扩展接口)。
+本版需要上游的 `ItemCatalog`、`ItemOrigin`、`gamehost` 和 `gatewayhost` 接口。锁文件的 `commit` 决定实际检出版本，`ref` 记录来源。换用其他提交前，请重新生成补丁并在干净检出中跑完测试。详见[扩展接口分工](../../docs/SERVER_OVERLAY.md#物品扩展接口)。
 
 ## 应用
 
