@@ -48,3 +48,7 @@ git -C D:\Code\rf4_server_simulator checkout e8007e5dfcb0ffbd0805ee729f8fc2322f3
 - `patches/core.patch`：对上游既有文件和配置的最小修改。
 - `files/`：OFCM 独立 Go 模块、命令、迁移、安全策略和测试。
 - 不包含上游源码、数据库、证书、日志或构建产物。
+
+事件动作通过 `Server.PublishServerEventContext` 复用 RF4SS 的共享隧道接桩。
+旧的 `PublishOfcmEvent` 入口仍然可用，Mod 动作取消时不会再无限占用事件写入，
+也不会为 OFCM 额外打开端口。

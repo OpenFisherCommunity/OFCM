@@ -18,6 +18,7 @@ func TestPublishOfcmEventWritesServerEventRecord(t *testing.T) {
 
 	srv := NewServer(config.Game{}, logging.Discard(), nil)
 	sess := newSession(srv, 42, "token", 1000001, serverConn)
+	sess.admitted.Store(true)
 	srv.mu.Lock()
 	srv.sessions[sess.ID] = sess
 	srv.mu.Unlock()

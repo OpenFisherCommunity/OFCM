@@ -269,7 +269,7 @@ func (r *Runtime) ExecuteServerRPC(ctx context.Context, request tunnel.RPCReques
 		if err != nil {
 			return nil, err
 		}
-		r.executeActions(sidecar, "rpc", result.Actions)
+		r.executeActions(ctx, sidecar, "rpc", result.Actions)
 		if len(result.Result) == 0 {
 			return json.RawMessage("{}"), nil
 		}
@@ -346,16 +346,19 @@ func (r *Runtime) dispatch(name string, payload any) {
 				}
 				return
 			}
-			r.executeActions(sidecar, name, result.Actions)
+			r.executeActions(ctx, sidecar, name, result.Actions)
 		}()
 	}
 }
 
-func (r *Runtime) executeActions(sidecar Sidecar, eventName string, actions []ofcmplugin.Action) {
+func (r *Runtime) executeActions(ctx context.Context, sidecar Sidecar, eventName string, actions []ofcmplugin.Action) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	for _, action := range actions {
 		actionType := strings.ToLower(strings.TrimSpace(action.Type))
 		if actionType == "publishevent" {
-			r.publishEvent(sidecar, action)
+			r.publishEvent(ctx, sidecar, action)
 			continue
 		}
 		if actionType == "scheduletimer" {
@@ -406,11 +409,11 @@ func (r *Runtime) scheduleTimer(sidecar Sidecar, action ofcmplugin.Action) {
 			}
 			return
 		}
-		r.executeActions(sidecar, payload.Event, result.Actions)
+		r.executeActions(ctx, sidecar, payload.Event, result.Actions)
 	}()
 }
 
-func (r *Runtime) publishEvent(sidecar Sidecar, action ofcmplugin.Action) {
+func (r *Runtime) publishEvent(ctx context.Context, sidecar Sidecar, action ofcmplugin.Action) {
 	if !sidecar.HasCapability("events.publish") {
 		if r.log != nil {
 			r.log.Warn("OFCM sidecar event 无发布能力", "mod", sidecar.ModID)
@@ -430,7 +433,7 @@ func (r *Runtime) publishEvent(sidecar Sidecar, action ofcmplugin.Action) {
 		}
 		return
 	}
-	err := r.server.PublishOfcmEvent(payload.UserID, sidecar.ModID, payload.Event, payload.Payload)
+	err := r.server.PublishOfcmEventContext(ctx, payload.UserID, sidecar.ModID, payload.Event, payload.Payload)
 	if err != nil {
 		if r.log != nil {
 			r.log.Warn("OFCM sidecar publishEvent 失败", "mod", sidecar.ModID, "user", payload.UserID, "event", payload.Event, "err", err)

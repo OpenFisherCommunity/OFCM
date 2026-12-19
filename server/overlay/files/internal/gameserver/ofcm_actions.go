@@ -184,6 +184,12 @@ func (s *Server) ConsumeModItem(ctx context.Context, userID int64, guid string, 
 
 // PublishOfcmEvent pushes an overlay-neutral event to every active session of one user.
 func (s *Server) PublishOfcmEvent(userID int64, modID, eventName string, payload json.RawMessage) error {
+	return s.PublishOfcmEventContext(context.Background(), userID, modID, eventName, payload)
+}
+
+// PublishOfcmEventContext routes an OFCM event through the shared RF4SS event
+// hook so action cancellation and per-tunnel delivery stay in one place.
+func (s *Server) PublishOfcmEventContext(ctx context.Context, userID int64, modID, eventName string, payload json.RawMessage) error {
 	if userID <= 0 {
 		return fmt.Errorf("invalid OFCM event user")
 	}
@@ -203,22 +209,7 @@ func (s *Server) PublishOfcmEvent(userID int64, modID, eventName string, payload
 		return fmt.Errorf("OFCM event target is offline: %d", userID)
 	}
 	event := tunnel.ServerEvent{UserID: userID, ModID: modID, Event: eventName, Payload: payload}
-	encoded, err := json.Marshal(event)
-	if err != nil {
-		return err
-	}
-	for _, sess := range sessions {
-		if sess == nil || sess.tunnel == nil || sess.Closed() {
-			continue
-		}
-		sess.sendMu.Lock()
-		writeErr := sess.tunnel.WriteRecord(tunnel.TypeServerEvent, sess.ID, encoded)
-		sess.sendMu.Unlock()
-		if writeErr != nil {
-			return writeErr
-		}
-	}
-	return nil
+	return s.PublishServerEventContext(ctx, event)
 }
 
 // SendModChat is the narrow server-side bridge used by a trusted overlay.
