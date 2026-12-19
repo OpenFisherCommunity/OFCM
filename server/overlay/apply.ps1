@@ -45,7 +45,9 @@ if ($CheckOnly) {
     exit 0
 }
 
-& git -C $targetPath apply --3way --whitespace=nowarn $patchPath
+# The exact commit was checked above. Apply directly so a rebased patch cannot
+# silently fall back to a merge against a different index version.
+& git -C $targetPath apply --whitespace=nowarn $patchPath
 if ($LASTEXITCODE -ne 0) {
     throw "Overlay patch failed. Inspect the target worktree before retrying."
 }
