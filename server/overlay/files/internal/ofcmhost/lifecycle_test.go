@@ -48,7 +48,7 @@ func TestHookSidecarProcess(t *testing.T) {
 		var response any
 		switch req.Method {
 		case "handshake":
-			response = ofcmplugin.HandshakeResponse{Protocol: ofcmplugin.Protocol, ModID: "test.map", Version: "1", Capabilities: []string{"map.preflight"}}
+			response = ofcmplugin.HandshakeResponse{Protocol: ofcmplugin.Protocol, ModID: "test.map", Version: "1", Capabilities: []string{"map.preflight", "timer.schedule", "state.write", "rpc.handle"}}
 		case "event":
 			var event ofcmplugin.Event
 			if json.Unmarshal(req.Params, &event) != nil {
@@ -56,6 +56,8 @@ func TestHookSidecarProcess(t *testing.T) {
 			}
 			var result ofcmplugin.EventResult
 			switch event.Name {
+			case "test.action", "test.timer", "rpc":
+				result.Actions = []ofcmplugin.Action{{Type: "setModState", Payload: event.Payload}, {Type: "setModState", Payload: event.Payload}}
 			case "inspect":
 				result.Result, _ = json.Marshal(seen)
 			case "request.preflight":
@@ -84,7 +86,8 @@ func TestHookSidecarProcess(t *testing.T) {
 func TestLifecycleHookSidecarContract(t *testing.T) {
 	sidecar := newHookSidecar(t)
 	srv := gameserver.NewServer(config.Game{}, logging.Discard(), nil)
-	rt := NewRuntime(srv, []Sidecar{sidecar}, logging.Discard())
+	rt := NewRuntime(t.Context(), srv, []Sidecar{sidecar}, logging.Discard())
+	t.Cleanup(rt.Close)
 	var hook gameserver.RequestHook = rt
 	var observer gameserver.SessionObserver = rt
 	req := gameserver.RequestInfo{UserID: 7, Command: "24/1", Body: []byte{1, 2}}
