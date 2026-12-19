@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"rf4server/internal/config"
+	"rf4server/internal/gamehost"
 	"rf4server/internal/gameserver"
 	"rf4server/internal/gateway"
 	"rf4server/internal/logging"
@@ -36,7 +37,17 @@ func TestBuiltinRPCWithoutSidecars(t *testing.T) {
 	cfg := config.Game{Tunnel: config.Tunnel{PSK: "test-local-shop"}}
 	srv := gameserver.NewServer(cfg, log, nil)
 	srv.SetDB(db)
-	attachRuntime(srv, nil, log)
+	hooks := gameHooks(t.TempDir(), log)
+	runtime := gamehost.Runtime{Server: srv, DB: db}
+	for _, hook := range []func(context.Context, gamehost.Runtime) (func(), error){hooks.ConfigureRuntime, hooks.BeforeServe} {
+		cleanup, err := hook(t.Context(), runtime)
+		if cleanup != nil {
+			t.Cleanup(cleanup)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	tm := startRPCTunnel(t, srv, cfg)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
