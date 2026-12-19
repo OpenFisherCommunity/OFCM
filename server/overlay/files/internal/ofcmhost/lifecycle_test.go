@@ -48,7 +48,7 @@ func TestHookSidecarProcess(t *testing.T) {
 		var response any
 		switch req.Method {
 		case "handshake":
-			response = ofcmplugin.HandshakeResponse{Protocol: ofcmplugin.Protocol, ModID: "test.map", Version: "1", Capabilities: []string{"map.preflight", "timer.schedule", "state.write", "rpc.handle"}}
+			response = ofcmplugin.HandshakeResponse{Protocol: ofcmplugin.Protocol, ModID: "test.map", Version: "1", Capabilities: []string{"map.preflight", "timer.schedule", "state.write", "rpc.handle", "events.publish", "content.maps"}}
 		case "event":
 			var event ofcmplugin.Event
 			if json.Unmarshal(req.Params, &event) != nil {

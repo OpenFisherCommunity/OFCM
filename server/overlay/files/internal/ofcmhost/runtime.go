@@ -11,12 +11,18 @@ import (
 	"time"
 
 	"rf4server/internal/gameserver"
+	"rf4server/internal/ofcmgameserver"
 	"rf4server/internal/ofcmplugin"
 	"rf4server/internal/store"
 	"rf4server/internal/tunnel"
 )
 
+type actionExecutor interface {
+	ExecuteServerAction(context.Context, string, string, json.RawMessage) error
+}
+
 type Runtime struct {
+	actions  actionExecutor
 	server   *gameserver.Server
 	sidecars []Sidecar
 	log      *slog.Logger
@@ -47,7 +53,10 @@ type timerPayload struct {
 
 func NewRuntime(parent context.Context, server *gameserver.Server, sidecars []Sidecar, log *slog.Logger) *Runtime {
 	ctx, cancel := context.WithCancel(parent)
-	return &Runtime{server: server, sidecars: sidecars, log: log, ctx: ctx, cancel: cancel}
+	return &Runtime{
+		server: server, sidecars: sidecars, log: log, ctx: ctx, cancel: cancel,
+		actions: ofcmgameserver.NewExecutor(server),
+	}
 }
 
 // begin serializes admission with Close. A running action can submit a timer,
@@ -427,7 +436,9 @@ func (r *Runtime) executeActions(ctx context.Context, sidecar Sidecar, eventName
 		}
 		actionType := strings.ToLower(strings.TrimSpace(action.Type))
 		if actionType == "publishevent" {
-			r.publishEvent(sidecar, action)
+			if err := r.publishEvent(sidecar, action); err != nil && r.log != nil {
+				r.log.Warn("OFCM sidecar publishEvent 失败", "mod", sidecar.ModID, "err", err)
+			}
 			continue
 		}
 		if actionType == "scheduletimer" {
@@ -443,7 +454,7 @@ func (r *Runtime) executeActions(ctx context.Context, sidecar Sidecar, eventName
 			continue
 		}
 		actionCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		err := r.server.ExecuteServerAction(actionCtx, sidecar.ModID, action.Type, action.Payload)
+		err := r.actions.ExecuteServerAction(actionCtx, sidecar.ModID, action.Type, action.Payload)
 		cancel()
 		if err != nil && r.log != nil {
 			r.log.Warn("OFCM sidecar action 失败", "mod", sidecar.ModID, "event", eventName,
@@ -480,36 +491,34 @@ func (r *Runtime) scheduleTimer(sidecar Sidecar, action ofcmplugin.Action) {
 	}()
 }
 
-func (r *Runtime) publishEvent(sidecar Sidecar, action ofcmplugin.Action) {
+func (r *Runtime) publishEvent(sidecar Sidecar, action ofcmplugin.Action) error {
 	if !sidecar.HasCapability("events.publish") {
-		if r.log != nil {
-			r.log.Warn("OFCM sidecar event 无发布能力", "mod", sidecar.ModID)
-		}
-		return
+		return fmt.Errorf("sidecar lacks events.publish capability")
 	}
 	var payload publishEventPayload
-	if err := json.Unmarshal(action.Payload, &payload); err != nil || payload.UserID <= 0 || strings.TrimSpace(payload.Event) == "" {
-		if r.log != nil {
-			r.log.Warn("OFCM sidecar publishEvent 参数无效", "mod", sidecar.ModID)
-		}
-		return
+	if err := json.Unmarshal(action.Payload, &payload); err != nil || payload.UserID <= 0 {
+		return fmt.Errorf("invalid OFCM event target or payload")
 	}
-	if required := eventPublishCapability(payload.Event); required != "" && !sidecar.HasCapability(required) {
-		if r.log != nil {
-			r.log.Warn("OFCM sidecar event capability 不足", "mod", sidecar.ModID, "event", payload.Event, "capability", required)
-		}
-		return
+	name, modID := strings.TrimSpace(payload.Event), strings.TrimSpace(sidecar.ModID)
+	if name == "" || len(name) > 128 || len(modID) > 256 {
+		return fmt.Errorf("invalid OFCM event identity")
 	}
-	err := r.server.PublishOfcmEvent(payload.UserID, sidecar.ModID, payload.Event, payload.Payload)
-	if err != nil {
-		if r.log != nil {
-			r.log.Warn("OFCM sidecar publishEvent 失败", "mod", sidecar.ModID, "user", payload.UserID, "event", payload.Event, "err", err)
-		}
-		return
+	if required := eventPublishCapability(name); required != "" && !sidecar.HasCapability(required) {
+		return fmt.Errorf("sidecar lacks %s capability for %s", required, name)
 	}
-	if r.log != nil {
-		r.log.Info("OFCM sidecar publishEvent", "mod", sidecar.ModID, "user", payload.UserID, "event", payload.Event)
+	if len(payload.Payload) == 0 {
+		payload.Payload = json.RawMessage(`{}`)
 	}
+	if len(payload.Payload) > 64<<10 {
+		return fmt.Errorf("OFCM event payload too large")
+	}
+	err := r.server.PublishServerEvent(tunnel.ServerEvent{
+		UserID: payload.UserID, ModID: modID, Event: name, Payload: payload.Payload,
+	})
+	if err == nil && r.log != nil {
+		r.log.Info("OFCM sidecar publishEvent", "mod", modID, "user", payload.UserID, "event", name)
+	}
+	return err
 }
 
 func eventPublishCapability(eventName string) string {
