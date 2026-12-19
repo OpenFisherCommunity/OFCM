@@ -57,33 +57,31 @@ func (r *Runtime) OnSessionClosed(info gameserver.SessionInfo) {
 	r.dispatch("session.closed", map[string]any{"userId": info.UserID, "sessionId": info.SessionID})
 }
 
-func (r *Runtime) AfterRequest(ctx *gameserver.Ctx) {
-	if ctx == nil || ctx.Sess == nil {
-		return
-	}
-	r.dispatch("request", ofcmRequestPayload{
-		UserID: ctx.Sess.Userid, Command: ctx.Key(), BodyBase64: base64.StdEncoding.EncodeToString(ctx.Body),
-	})
+func requestPayload(req gameserver.RequestInfo) ofcmRequestPayload {
+	return ofcmRequestPayload{UserID: req.UserID, Command: req.Command, BodyBase64: base64.StdEncoding.EncodeToString(req.Body)}
 }
 
-func (r *Runtime) BeforeRequest(ctx *gameserver.Ctx) gameserver.RequestDecision {
-	if ctx == nil || ctx.Sess == nil {
-		return gameserver.RequestDecision{}
-	}
-	if ctx.Key() != "1/12" && ctx.Key() != "1/13" && ctx.Key() != "1/14" {
-		return gameserver.RequestDecision{}
-	}
-	userID, cmd, body := ctx.Sess.Userid, ctx.Key(), ctx.Body
-	decision := gameserver.RequestDecision{}
+func (r *Runtime) AfterRequest(req gameserver.RequestInfo) {
+	r.dispatch("request", requestPayload(req))
+}
+
+func (r *Runtime) BeforeRequest(req gameserver.RequestInfo) gameserver.RequestDecision {
+	var decision gameserver.RequestDecision
 	if r == nil || len(r.sidecars) == 0 {
 		return decision
 	}
-	payload, _ := json.Marshal(ofcmRequestPayload{
-		UserID: userID, Command: cmd, BodyBase64: base64.StdEncoding.EncodeToString(body),
-	})
+	switch req.Command {
+	case "1/12", "1/13", "1/14":
+	default:
+		return decision
+	}
+	var payload []byte
 	for _, sidecar := range r.sidecars {
 		if !sidecar.HasCapability("map.preflight") {
 			continue
+		}
+		if payload == nil {
+			payload, _ = json.Marshal(requestPayload(req))
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 		result, err := sidecar.Host.Dispatch(ctx, ofcmplugin.Event{Name: "request.preflight", Payload: payload})
