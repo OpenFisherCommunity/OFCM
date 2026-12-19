@@ -6,6 +6,8 @@ OFCM 不包含、不打包，也不修改维护 `rf4_server_simulator` 本体。
 
 以 [upstream.lock.json](../server/overlay/upstream.lock.json) 的 `commit` 为准。`ref` 记录该提交的来源，`stableRelease` 仅作正式版参考。升级时请使用干净的上游检出，同时重建 `cmd/ofcm-gateway` 和 `cmd/ofcm-gameserver`。
 
+[compatibility.json](../server/overlay/compatibility.json) 是对 RF4-HUB 和其他宿主的稳定兼容性入口。它声明 OFCM API、游戏版本、所需的 RF4SS Host API 范围和能力集。Hub 按这些字段选择可用组合，精确的上游与 OFCM SHA 仍只用于源码复现、审计和回滚。
+
 Hub 构建增强版时，四个程序共用同一组 `rf4server/internal/buildinfo` 链接参数。`Version` 和 `GitCommit` 对应 RF4SS 基线版本与实际模拟器提交，`OverlayCommit` 和 `OverlayAPI` 对应 OFCM 提交与客户端 API。网关和主服的启动日志分别记录这两组信息。三个常驻服务通过已有观测端口的 `GET /buildinfo` 报告进程名、PID 和构建信息。未注入的增强层字段会省略，不能从启动器版本推断。就绪状态仍由 `/readyz` 提供。
 
 ## 登录与实时会话

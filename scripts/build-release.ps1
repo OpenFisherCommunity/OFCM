@@ -19,6 +19,12 @@ try {
             throw "Unexpected distribution or compile reference in $target"
         }
         $pin = Get-Content 'server/overlay/upstream.lock.json' -Raw | ConvertFrom-Json
+        $compat = Get-Content 'server/overlay/compatibility.json' -Raw | ConvertFrom-Json
+        if ($compat.schema -ne 1 -or $compat.component -cne 'ofcm' -or
+            $compat.apiVersion -cne $manifest.apiVersion -or $compat.gameVersion -cne $manifest.gameVersion -or
+            $compat.requires.rf4ssHostApi -cne '>=1 <2' -or $compat.requires.gameVersion -cne $pin.gameClientVersion) {
+            throw "Invalid OFCM compatibility manifest"
+        }
         if ($manifest.compatibility.schema -ne 1 -or $manifest.compatibility.ofcmCommit -cne (git rev-parse HEAD) -or
             $manifest.compatibility.simulatorCommit -cne $pin.commit -or $manifest.compatibility.stock -cne $pin.stableRelease -or
             $manifest.gameVersion -cne $pin.gameClientVersion) { throw "Mismatched Hub identity for $target" }
@@ -29,7 +35,7 @@ try {
     if ($LASTEXITCODE) { throw 'Overlay archive failed' }
     $zip = [IO.Compression.ZipFile]::OpenRead($overlay)
     try {
-        foreach ($path in 'apply.ps1','patches/core.patch','upstream.lock.json','files/cmd/ofcm-gateway/main.go') {
+        foreach ($path in 'apply.ps1','patches/core.patch','upstream.lock.json','compatibility.json','files/cmd/ofcm-gateway/main.go') {
             if (!$zip.GetEntry("server/overlay/$path")) { throw "Missing Overlay file: $path" }
         }
     } finally { $zip.Dispose() }

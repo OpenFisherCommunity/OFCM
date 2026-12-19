@@ -15,6 +15,19 @@ jobs:
         with:
           go-version: '1.27.3'
           cache: false
+      - name: Validate compatibility manifest
+        shell: pwsh
+        run: |
+          $lock = Get-Content server/overlay/upstream.lock.json -Raw | ConvertFrom-Json
+          $compat = Get-Content server/overlay/compatibility.json -Raw | ConvertFrom-Json
+          if ($compat.schema -ne 1 -or $compat.component -ne 'ofcm' -or
+              $compat.apiVersion -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$' -or
+              $compat.gameVersion -ne $lock.gameClientVersion -or
+              $compat.requires.rf4ssHostApi -ne '>=1 <2' -or
+              $compat.requires.gameVersion -ne $lock.gameClientVersion -or
+              @($compat.capabilities).Count -eq 0) {
+            throw 'Invalid OFCM compatibility manifest'
+          }
       - name: Prepare pinned upstream
         shell: bash
         run: |

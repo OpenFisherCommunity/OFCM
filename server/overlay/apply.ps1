@@ -9,6 +9,19 @@ $ErrorActionPreference = 'Stop'
 $overlayRoot = [IO.Path]::GetFullPath($PSScriptRoot)
 $lockPath = Join-Path $overlayRoot 'upstream.lock.json'
 $lock = Get-Content -LiteralPath $lockPath -Raw | ConvertFrom-Json
+$compatibilityPath = Join-Path $overlayRoot 'compatibility.json'
+if (-not (Test-Path -LiteralPath $compatibilityPath)) {
+    throw "Overlay compatibility manifest not found: $compatibilityPath"
+}
+$compatibility = Get-Content -LiteralPath $compatibilityPath -Raw | ConvertFrom-Json
+if ($compatibility.schema -ne 1 -or $compatibility.component -ne 'ofcm' -or
+    $compatibility.apiVersion -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$' -or
+    $compatibility.gameVersion -ne $lock.gameClientVersion -or
+    $compatibility.requires.rf4ssHostApi -ne '>=1 <2' -or
+    $compatibility.requires.gameVersion -ne $lock.gameClientVersion -or
+    @($compatibility.capabilities).Count -eq 0) {
+    throw 'Invalid OFCM compatibility manifest or mismatch with upstream.lock.json'
+}
 $targetPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Target)
 $patchPath = Join-Path $overlayRoot $lock.patch
 $sourceRoot = [IO.Path]::GetFullPath((Join-Path $overlayRoot $lock.files))

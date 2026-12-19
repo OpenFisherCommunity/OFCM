@@ -239,12 +239,21 @@ if ($Target -ne 'Sdk') {
 }
 # A semantic RF4SS tag can describe several upstream commits. Carry both pins.
 $lock = Get-Content -LiteralPath (Join-Path $repo 'server/overlay/upstream.lock.json') -Raw | ConvertFrom-Json
+$compatibility = Get-Content -LiteralPath (Join-Path $repo 'server/overlay/compatibility.json') -Raw | ConvertFrom-Json
+if ($compatibility.schema -ne 1 -or $compatibility.component -cne 'ofcm' -or
+    $compatibility.apiVersion -cne $api -or $compatibility.gameVersion -cne $game -or
+    $compatibility.requires.rf4ssHostApi -cne '>=1 <2' -or
+    $compatibility.requires.gameVersion -cne $lock.gameClientVersion) {
+    throw 'Invalid OFCM compatibility manifest'
+}
 $revision = git -C $repo rev-parse --verify HEAD
 if ($LASTEXITCODE -or $revision -cnotmatch '^[0-9a-f]{40}$' -or
     $lock.commit -cnotmatch '^[0-9a-f]{40}$' -or $lock.gameClientVersion -cne $game -or
     $lock.stableRelease -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Invalid OFCM / RF4SS release identity' }
 $manifest.compatibility = [ordered]@{
     schema=1; ofcmCommit=$revision; simulatorCommit=$lock.commit; stock=$lock.stableRelease
+    ofcmApi=$compatibility.apiVersion; rf4ssHostApi=$compatibility.requires.rf4ssHostApi
+    capabilities=@($compatibility.capabilities)
 }
 $manifest.files = $files
 $manifest | ConvertTo-Json -Depth 5 | Set-Content "$dist\ofcm-package.json" -Encoding utf8NoBOM
