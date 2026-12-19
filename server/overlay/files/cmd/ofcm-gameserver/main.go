@@ -26,14 +26,15 @@ import (
 	"rf4server/internal/store"
 )
 
-func attachRuntime(srv *gameserver.Server, sidecars []ofcmhost.Sidecar, log *slog.Logger) {
+func attachRuntime(ctx context.Context, srv *gameserver.Server, sidecars []ofcmhost.Sidecar, log *slog.Logger) *ofcmhost.Runtime {
 	// Built-in RPCs such as shop.buy also serve declarative packs with no sidecar.
-	runtime := ofcmhost.NewRuntime(srv, sidecars, log)
+	runtime := ofcmhost.NewRuntime(ctx, srv, sidecars, log)
 	srv.SetRPCExecutor(runtime)
 	if len(sidecars) > 0 {
 		srv.SetRequestHook(runtime)
 		srv.SetSessionObserver(runtime)
 	}
+	return runtime
 }
 
 func main() { os.Exit(run()) }
@@ -109,7 +110,7 @@ func gameHooks(modsDirectory string, log *slog.Logger) gamehost.Hooks {
 			if err != nil {
 				return nil, fmt.Errorf("OFCM Server Mod sidecar 启动失败: %w", err)
 			}
-			attachRuntime(runtime.Server, sidecars, log)
+			mods := attachRuntime(ctx, runtime.Server, sidecars, log)
 			if len(sidecars) > 0 {
 				ids := make([]string, 0, len(sidecars))
 				for _, sidecar := range sidecars {
@@ -117,7 +118,10 @@ func gameHooks(modsDirectory string, log *slog.Logger) gamehost.Hooks {
 				}
 				log.Info("OFCM Server Mod sidecar 已启动", "mods", strings.Join(ids, ","))
 			}
-			return func() { ofcmhost.CloseSidecars(sidecars) }, nil
+			return func() {
+				mods.Close()
+				ofcmhost.CloseSidecars(sidecars)
+			}, nil
 		},
 	}
 }

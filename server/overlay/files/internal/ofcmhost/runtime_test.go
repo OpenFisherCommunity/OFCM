@@ -87,7 +87,9 @@ func newItemRuntime(t *testing.T) (*Runtime, *store.DB, store.OfcmItemDef) {
 	}
 	srv := gameserver.NewServer(config.Game{}, logging.Discard(), nil)
 	srv.SetDB(db)
-	return &Runtime{server: srv}, db, item
+	rt := NewRuntime(t.Context(), srv, nil, nil)
+	t.Cleanup(rt.Close)
+	return rt, db, item
 }
 
 func TestExecuteRPCGrantsOnlyModOwnedContent(t *testing.T) {
@@ -196,7 +198,9 @@ func TestShopBuyReplaysCommittedPurchase(t *testing.T) {
 	if err != nil || want == "" {
 		t.Fatalf("buy=%s err=%v", want, err)
 	}
-	rt = &Runtime{server: rt.server}
+	rt.Close()
+	rt = NewRuntime(t.Context(), rt.server, nil, nil)
+	t.Cleanup(rt.Close)
 	if got, err := buy(first, "same", "a"); err != nil || got != want {
 		t.Fatalf("replay=%s want=%s err=%v", got, want, err)
 	}
