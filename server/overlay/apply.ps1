@@ -9,19 +9,8 @@ $ErrorActionPreference = 'Stop'
 $overlayRoot = [IO.Path]::GetFullPath($PSScriptRoot)
 $lockPath = Join-Path $overlayRoot 'upstream.lock.json'
 $lock = Get-Content -LiteralPath $lockPath -Raw | ConvertFrom-Json
-$compatibilityPath = Join-Path $overlayRoot 'compatibility.json'
-if (-not (Test-Path -LiteralPath $compatibilityPath)) {
-    throw "Overlay compatibility manifest not found: $compatibilityPath"
-}
-$compatibility = Get-Content -LiteralPath $compatibilityPath -Raw | ConvertFrom-Json
-if ($compatibility.schema -ne 1 -or $compatibility.component -ne 'ofcm' -or
-    $compatibility.apiVersion -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$' -or
-    $compatibility.gameVersion -ne $lock.gameClientVersion -or
-    $compatibility.requires.rf4ssHostApi -ne '>=1 <2' -or
-    $compatibility.requires.gameVersion -ne $lock.gameClientVersion -or
-    @($compatibility.capabilities).Count -eq 0) {
-    throw 'Invalid OFCM compatibility manifest or mismatch with upstream.lock.json'
-}
+. (Join-Path $overlayRoot 'contract.ps1')
+$compatibility = Read-OfcmContract
 $targetPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Target)
 $patchPath = Join-Path $overlayRoot $lock.patch
 $sourceRoot = [IO.Path]::GetFullPath((Join-Path $overlayRoot $lock.files))
@@ -37,46 +26,49 @@ $head = (& git -C $targetPath rev-parse HEAD | Out-String).Trim()
 if ($LASTEXITCODE -ne 0) {
     throw "Unable to read target HEAD: $targetPath"
 }
-if ($head -ne $lock.commit) {
-    throw "Upstream commit mismatch. expected=$($lock.commit) actual=$head"
-}
-
-$dirty = @(& git -C $targetPath status --porcelain --untracked-files=no)
+$dirty = @(& git -C $targetPath status --porcelain --untracked-files=normal)
 if ($LASTEXITCODE -ne 0) {
     throw "Unable to inspect target worktree: $targetPath"
 }
 if ($dirty.Count -gt 0) {
-    throw "Target worktree has tracked changes. Apply OFCM to a clean checkout."
+    throw "Target worktree has local changes. Apply OFCM to a clean checkout."
 }
 
+$hostPath = Join-Path $targetPath 'internal/buildinfo/host.json'
+if (Test-Path -LiteralPath $hostPath) {
+    Assert-OfcmUpstream $compatibility (Get-Content -LiteralPath $hostPath -Raw | ConvertFrom-Json)
+} elseif ($head -cne $lock.commit) {
+    throw "RF4SS without a Host contract requires the exact historical baseline: $($lock.commit)"
+}
+
+# Check every new file before modifying tracked sources. Never replace local
+# files, including ignored ones, even if git apply itself would succeed.
+$files = @(Get-ChildItem -LiteralPath $sourceRoot -Recurse -File | ForEach-Object {
+    $relative = $_.FullName.Substring($sourceRoot.Length + 1)
+    $destination = Join-Path $targetPath $relative
+    if (Test-Path -LiteralPath $destination) { throw "Overlay path already exists: $relative" }
+    [pscustomobject]@{ Source=$_.FullName; Destination=$destination }
+})
 & git -C $targetPath apply --check --whitespace=nowarn $patchPath
 if ($LASTEXITCODE -ne 0) {
     throw "Overlay patch does not apply cleanly to $head"
 }
 if ($CheckOnly) {
     Write-Host "Overlay is compatible with $head"
-    exit 0
+    return
 }
 
-# The exact commit was checked above. Apply directly so a rebased patch cannot
-# silently fall back to a merge against a different index version.
 & git -C $targetPath apply --whitespace=nowarn $patchPath
 if ($LASTEXITCODE -ne 0) {
     throw "Overlay patch failed. Inspect the target worktree before retrying."
 }
 
-$sourcePrefix = $sourceRoot.TrimEnd('\') + '\'
-Get-ChildItem -LiteralPath $sourceRoot -Recurse -File | ForEach-Object {
-    $relative = $_.FullName.Substring($sourcePrefix.Length)
-    $destination = [IO.Path]::GetFullPath((Join-Path $targetPath $relative))
-    if (-not $destination.StartsWith($targetPath, [StringComparison]::OrdinalIgnoreCase)) {
-        throw "Overlay file escaped target: $relative"
-    }
-    New-Item -ItemType Directory -Path (Split-Path -Parent $destination) -Force | Out-Null
-    Copy-Item -LiteralPath $_.FullName -Destination $destination -Force
+foreach ($file in $files) {
+    New-Item -ItemType Directory -Path (Split-Path -Parent $file.Destination) -Force | Out-Null
+    [IO.File]::Copy($file.Source, $file.Destination, $false)
 }
 
 Write-Host "OFCM overlay applied."
-Write-Host "Upstream: $($lock.repository)@$($lock.commit)"
+Write-Host "Upstream: $($lock.repository)@$head"
 Write-Host "Target:   $targetPath"
 Write-Host "Next:     go test -count=1 ./..."

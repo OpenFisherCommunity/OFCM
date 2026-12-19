@@ -237,15 +237,10 @@ if ($Target -ne 'Sdk') {
         interop=if ($files.component -contains 'interop') { 'bundled' } else { 'local' }
     }
 }
-# A semantic RF4SS tag can describe several upstream commits. Carry both pins.
+# Keep the reproduction baseline for older Hub builds. New clients negotiate by contract.
 $lock = Get-Content -LiteralPath (Join-Path $repo 'server/overlay/upstream.lock.json') -Raw | ConvertFrom-Json
-$compatibility = Get-Content -LiteralPath (Join-Path $repo 'server/overlay/compatibility.json') -Raw | ConvertFrom-Json
-if ($compatibility.schema -ne 1 -or $compatibility.component -cne 'ofcm' -or
-    $compatibility.apiVersion -cne $api -or $compatibility.gameVersion -cne $game -or
-    $compatibility.requires.rf4ssHostApi -cne '>=1 <2' -or
-    $compatibility.requires.gameVersion -cne $lock.gameClientVersion) {
-    throw 'Invalid OFCM compatibility manifest'
-}
+. (Join-Path $repo 'server/overlay/contract.ps1')
+$compatibility = Read-OfcmContract -Api $api -Game $game
 $revision = git -C $repo rev-parse --verify HEAD
 if ($LASTEXITCODE -or $revision -cnotmatch '^[0-9a-f]{40}$' -or
     $lock.commit -cnotmatch '^[0-9a-f]{40}$' -or $lock.gameClientVersion -cne $game -or

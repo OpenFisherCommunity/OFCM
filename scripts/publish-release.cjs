@@ -3,19 +3,20 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { createHash } = require('node:crypto')
 
-const zips = ['OFCM-Client-win-x64.zip', 'OFCM-Sdk-win-x64.zip', 'OFCM-ServerOverlay.zip']
+const distributions = ['OFCM-Client-win-x64.zip', 'OFCM-Sdk-win-x64.zip', 'OFCM-ServerOverlay.zip',
+  'OFCM-Server-win-x64.zip', 'ofcm-compatibility.json']
 const sums = 'SHA256SUMS.txt'
 const previewTag = /^preview-[0-9a-f]{12}$/
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 
 function artifacts(folder) {
-  const files = [...zips, sums].map(name => {
+  const files = [...distributions, sums].map(name => {
     const bytes = fs.readFileSync(path.join(folder, name))
     if (!bytes.length) throw Error('Empty release file: ' + name)
     return { name, bytes, digest: 'sha256:' + digest(bytes) }
   })
   const lines = files.at(-1).bytes.toString('ascii').trim().split(/\r?\n/)
-  if (lines.length !== zips.length ||
+  if (lines.length !== distributions.length ||
       files.slice(0, -1).some(f => !lines.includes(f.digest.slice(7) + '  ' + f.name)))
     throw Error('Release checksums differ from the build output')
   return files
@@ -42,8 +43,9 @@ async function publish({ github, context, core, folder = 'artifacts/release' }) 
     preview ? '自动预览版，供离线测试。' : 'OFCM 正式版。仅用于单机模拟器或离线环境。',
     '- 玩家下载 **OFCM-Client-win-x64.zip**。[安装说明](' + base + '/docs/INSTALL.md) · 需自备匹配的游戏副本和本地 interop。',
     '- 作者下载 **OFCM-Sdk-win-x64.zip**。[开发指南](' + base + '/docs/SDK.md) · 托管工程使用 .NET 10 SDK。',
-    '- 服主下载 **OFCM-ServerOverlay.zip**。[部署说明](' + base + '/docs/SERVER_OVERLAY.md) · 需要匹配的上游源码。',
-    '使用 SHA256SUMS.txt 核对三个 ZIP。构建提交 ' + sha, marker
+    '- 服主在 RF4 Hub 选择增强版，由 Hub 安装 **OFCM-Server-win-x64.zip** 和匹配的服务端资源。无需安装 Go 或 Git。',
+    '- 开发者可下载 **OFCM-ServerOverlay.zip**。[部署说明](' + base + '/docs/SERVER_OVERLAY.md) · 需要匹配的上游源码。',
+    '使用 SHA256SUMS.txt 核对四个 ZIP 和 ofcm-compatibility.json。构建提交 ' + sha, marker
   ].join('\n\n')
 
   let release = (await list()).find(r => r.tag_name === tag)
@@ -73,7 +75,8 @@ async function publish({ github, context, core, folder = 'artifacts/release' }) 
       }
       await api.uploadReleaseAsset({
         ...id, name: file.name, data: file.bytes,
-        headers: { 'content-type': file.name === sums ? 'text/plain' : 'application/zip' }
+        headers: { 'content-type': file.name === sums ? 'text/plain' :
+          file.name.endsWith('.json') ? 'application/json' : 'application/zip' }
       })
     }
     const uploaded = await assets()

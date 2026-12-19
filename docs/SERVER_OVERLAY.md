@@ -1,14 +1,16 @@
 # 服务端 Overlay
 
-OFCM 不包含、不打包，也不修改维护 `rf4_server_simulator` 本体。服务端能力由一个固定提交上的 patch 和一组独立 Go 源文件组成。
+服主在新版 RF4 Hub 选择增强版即可。`OFCM-Server-win-x64.zip` 只含四个服务端程序、两份许可证和 `ofcm-compatibility.json`。Hub 从匹配的 RF4SS 包准备配置和静态资源。请勿把增强包直接解压到正在使用的存档目录。
+
+`OFCM-ServerOverlay.zip` 保留给源码构建者，包含补丁、独立 Go 源文件及校验脚本。以下流程均面向开发者。
 
 ## 版本锁定
 
-以 [upstream.lock.json](../server/overlay/upstream.lock.json) 的 `commit` 为准。`ref` 记录该提交的来源，`stableRelease` 仅作正式版参考。升级时请使用干净的上游检出，同时重建 `cmd/ofcm-gateway` 和 `cmd/ofcm-gameserver`。
+[upstream.lock.json](../server/overlay/upstream.lock.json) 记录正式构建和源码回退基线。当前主线按 `internal/buildinfo/host.json` 校验，允许上游增加能力或更新提交。仅完全缺少该文件的旧版可按精确基线验证。已有清单损坏时拒绝应用。
 
 [compatibility.json](../server/overlay/compatibility.json) 是对 RF4-HUB 和其他宿主的稳定兼容性入口。它声明 OFCM API、游戏版本、所需的 RF4SS Host API 范围和能力集。Hub 按这些字段选择可用组合，精确的上游与 OFCM SHA 仍只用于源码复现、审计和回滚。
 
-Hub 构建增强版时，四个程序共用同一组 `rf4server/internal/buildinfo` 链接参数。`Version` 和 `GitCommit` 对应 RF4SS 基线版本与实际模拟器提交，`OverlayCommit` 和 `OverlayAPI` 对应 OFCM 提交与客户端 API。网关和主服的启动日志分别记录这两组信息。三个常驻服务通过已有观测端口的 `GET /buildinfo` 报告进程名、PID 和构建信息。未注入的增强层字段会省略，不能从启动器版本推断。就绪状态仍由 `/readyz` 提供。
+发布增强版时，四个程序共用同一组 `rf4server/internal/buildinfo` 链接参数。`Version` 和 `GitCommit` 对应 RF4SS 基线版本与实际模拟器提交，`OverlayCommit` 和 `OverlayAPI` 对应 OFCM 提交与客户端 API。网关和主服的启动日志分别记录这两组信息。三个常驻服务通过已有观测端口的 `GET /buildinfo` 报告进程名、PID 和构建信息。未注入的增强层字段会省略，不能从启动器版本推断。就绪状态仍由 `/readyz` 提供。
 
 ## 登录与实时会话
 
@@ -68,8 +70,8 @@ git -C D:\Code\rf4_server_simulator checkout --detach $pin
 脚本会：
 
 1. 检查目标存在 `.git`。
-2. 检查 HEAD 等于锁文件提交。
-3. 拒绝有 tracked change 的工作区。
+2. 校验游戏、Host API 范围和所需能力，允许兼容的其他提交。
+3. 拒绝有本地改动或存在同名模块的工作区。
 4. 先执行 `git apply --check`。
 5. 用 `git apply` 直接应用 `patches/core.patch`。
 6. 将 `files/` 下的独立模块复制到上游根目录。
@@ -120,10 +122,10 @@ git -C D:\Code\rf4_server_simulator checkout --detach $pin
 .\server\overlay\verify.ps1
 ```
 
-脚本会克隆锁定提交到临时目录，应用 Overlay，执行：
+默认校验 RF4SS 当前主线。使用 `-Commit $pin` 验证基线，或指定发布清单中的实际上游提交。脚本在临时目录应用补丁后执行下列测试。
 
 ```powershell
-go test -count=1 ./...
+go test -count=1 -p 2 -parallel 2 ./...
 ```
 
 保留临时目录：
