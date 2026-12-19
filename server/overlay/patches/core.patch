@@ -2509,13 +2509,15 @@ index c5c55dbe..252cc310 100644
  // tokenSlotCount 是所有权临界区的条纹数。取足够大的 2 的幂，让 hash 分布均匀。
  const tokenSlotCount = 64
  
-@@ -316,6 +322,19 @@ func (s *RealtimeServer) handleConn(nc net.Conn) {
+@@ -316,6 +322,21 @@ func (s *RealtimeServer) handleConn(nc net.Conn) {
  		}
  		return
  	}
 +	var sessionMetadata *tunnel.SessionMetadata
 +	if s.admission != nil {
-+		metadata, reason, ok := s.admission.Admit(context.Background(), info.Userid, reconnect)
++		admissionCtx, cancelAdmission := withRealtimeLifecycle(s.done())
++		metadata, reason, ok := s.admission.Admit(admissionCtx, info.Userid, reconnect)
++		cancelAdmission()
 +		if !ok {
 +			s.metrics.authFailures.Inc()
 +			log.Warn("会话扩展准入拒绝", "reason", reason, "reconnect", reconnect)
