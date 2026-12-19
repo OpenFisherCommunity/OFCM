@@ -1,10 +1,12 @@
 # Server Overlay
 
-OFCM 不复制、不打包、也不维护 `rf4_server_simulator` 本体。服务端能力以补丁和独立模块的形式叠加到用户自己的上游 checkout。
+本目录提供服务端源码补丁和独立模块。服主可以直接通过 RF4 Hub 安装发布页的 `OFCM-Server-win-x64.zip`，无需本地编译。
 
 ## 版本锁定
 
-[upstream.lock.json](upstream.lock.json) 固定了已验证的上游提交、正式版参考、Go 版本和客户端版本。构建时读取其中的 `commit`，升级后请在干净检出中验证补丁。
+[upstream.lock.json](upstream.lock.json) 固定了已验证的上游提交、正式版参考、Go 版本和客户端版本。正式构建按此复现，自动预览按兼容条件验证当前主线。
+
+[compatibility.json](compatibility.json) 是 OFCM 对外发布的兼容性清单。它声明 OFCM API、游戏版本、需要的 RF4SS Host API 范围和能力集。日常组合选择按这份清单协商，不要求 Hub 为每次开发提交改写上游 SHA。`upstream.lock.json` 仍保留，用于源码构建、复现和回滚。
 
 本版使用上游的 `ItemCatalog`、`ItemOrigin`、`gamehost`、`gatewayhost` 和 gameserver 生命周期接口。网关通过 `SetAdmissionHook` 绑定内容策略，主服通过 `SetRequestHook` 和 `SetSessionObserver` 绑定请求准入及会话观察，复用 RF4SS 的凭据校验、准入取消和会话信息传递。详见[扩展接口分工](../../docs/SERVER_OVERLAY.md#登录与实时会话)。
 
@@ -27,7 +29,7 @@ git -C D:\Code\rf4_server_simulator checkout --detach $pin
 
 ## 验证
 
-脚本会克隆固定提交到临时目录、应用 Overlay 并执行 `go test -count=1 ./...`：
+默认在临时目录验证当前主线。传入 `-Commit $pin` 可验证基线。两者都先校验兼容条件和补丁，再执行全量 Go 测试。
 
 ```powershell
 .\server\overlay\verify.ps1

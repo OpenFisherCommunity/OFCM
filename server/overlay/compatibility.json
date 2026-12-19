@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "component": "ofcm",
+  "apiVersion": "0.9.0",
+  "gameVersion": "4.0.25034",
+  "requires": {
+    "rf4ssHostApi": ">=1 <2",
+    "gameVersion": "4.0.25034"
+  },
+  "capabilities": [
+    "build-info",
+    "request-hooks",
+    "session-events",
+    "server-events",
+    "shared-tunnel-rpc",
+    "gateway-admission",
+    "host-lifecycle",
+    "item-catalog"
+  ]
+}

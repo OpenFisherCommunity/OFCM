@@ -1,6 +1,7 @@
 #Requires -Version 7.2
 [CmdletBinding()]
-param([string]$Python = 'python')
+param([string]$Python = 'python', [string]$UpstreamCommit = '',
+    [string]$Repository = 'https://github.com/OpenFisherCommunity/rf4_server_simulator')
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot
 $output = Join-Path $repo 'artifacts/release'
@@ -8,6 +9,8 @@ if (Test-Path -LiteralPath $output) { throw "Choose a clean checkout. Output exi
 Push-Location $repo
 try {
     & ./scripts/check-public-tree.ps1
+    . ./server/overlay/contract.ps1
+    & ./scripts/test-compatibility.ps1
     $null = [IO.Directory]::CreateDirectory($output)
     foreach ($target in 'Client','Sdk') {
         $name = "OFCM-$target-win-x64"
@@ -19,6 +22,12 @@ try {
             throw "Unexpected distribution or compile reference in $target"
         }
         $pin = Get-Content 'server/overlay/upstream.lock.json' -Raw | ConvertFrom-Json
+        $compat = Read-OfcmContract -Api $manifest.apiVersion -Game $manifest.gameVersion
+        if ($manifest.compatibility.rf4ssHostApi -cne $compat.requires.rf4ssHostApi -or
+            $manifest.compatibility.ofcmApi -cne $manifest.apiVersion -or
+            ($manifest.compatibility.capabilities -join ',') -cne ($compat.capabilities -join ',')) {
+            throw "Mismatched OFCM contract for $target"
+        }
         if ($manifest.compatibility.schema -ne 1 -or $manifest.compatibility.ofcmCommit -cne (git rev-parse HEAD) -or
             $manifest.compatibility.simulatorCommit -cne $pin.commit -or $manifest.compatibility.stock -cne $pin.stableRelease -or
             $manifest.gameVersion -cne $pin.gameClientVersion) { throw "Mismatched Hub identity for $target" }
@@ -29,11 +38,12 @@ try {
     if ($LASTEXITCODE) { throw 'Overlay archive failed' }
     $zip = [IO.Compression.ZipFile]::OpenRead($overlay)
     try {
-        foreach ($path in 'apply.ps1','patches/core.patch','upstream.lock.json','files/cmd/ofcm-gateway/main.go') {
+        foreach ($path in 'apply.ps1','contract.ps1','checkout.ps1','patches/core.patch','upstream.lock.json','compatibility.json','files/cmd/ofcm-gateway/main.go') {
             if (!$zip.GetEntry("server/overlay/$path")) { throw "Missing Overlay file: $path" }
         }
     } finally { $zip.Dispose() }
-    Get-ChildItem -LiteralPath $output -Filter '*.zip' -File | Sort-Object Name | ForEach-Object {
+    & ./scripts/build-server.ps1 -Output $output -Repository $Repository -Commit $UpstreamCommit
+    Get-ChildItem -LiteralPath $output -File | Sort-Object Name | ForEach-Object {
         (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() + '  ' + $_.Name
     } | Set-Content "$output/SHA256SUMS.txt" -Encoding ascii
 } finally {

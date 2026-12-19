@@ -9,7 +9,8 @@ const { channel, publish, retainLatestPreview } = require('./publish-release.cjs
 
 function fixture(t) {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'ofcm-release-'))
-  const names = ['OFCM-Client-win-x64.zip', 'OFCM-Sdk-win-x64.zip', 'OFCM-ServerOverlay.zip']
+  const names = ['OFCM-Client-win-x64.zip', 'OFCM-Sdk-win-x64.zip', 'OFCM-ServerOverlay.zip',
+    'OFCM-Server-win-x64.zip', 'ofcm-compatibility.json']
   const checksum = bytes => createHash('sha256').update(bytes).digest('hex')
   const sums = names.map(name => {
     fs.writeFileSync(path.join(folder, name), name)
@@ -38,11 +39,13 @@ function fixture(t) {
     },
     getRelease: opts => ({ data: releases.find(r => r.id === opts.release_id) }),
     listReleaseAssets: () => assets.slice(),
-    uploadReleaseAsset: ({ name, data }) => {
+    uploadReleaseAsset: ({ name, data, headers }) => {
+      assert.equal(headers['content-type'], name.endsWith('.json') ? 'application/json' :
+        name.endsWith('.zip') ? 'application/zip' : 'text/plain')
       assets.push({ name, size: data.length, digest: 'sha256:' + checksum(data), state: 'uploaded' })
     },
     updateRelease: opts => {
-      assert.equal(assets.length, 4)
+      assert.equal(assets.length, 6)
       return { data: Object.assign(releases.at(-1), opts) }
     },
     deleteRelease: opts => {
@@ -70,7 +73,9 @@ test('keep one verified preview and preserve stable releases, drafts and manual 
   assert.equal(f.releases.at(-1).make_latest, 'false')
   assert.deepEqual(f.removedTags, ['tags/preview-123456789abc'])
   await f.run()
-  assert.equal(f.assets.length, 4)
+  assert.equal(f.assets.length, 6)
+  assert.ok(f.assets.some(a => a.name === 'OFCM-Server-win-x64.zip'))
+  assert.ok(f.assets.some(a => a.name === 'ofcm-compatibility.json'))
   assert.equal(f.releases.length, 3)
 })
 
@@ -116,3 +121,12 @@ test('a changed build artifact blocks publication', async t => {
   await assert.rejects(f.run(), /checksums/)
   assert.equal(f.releases.length, 4)
 })
+
+for (const name of ['ofcm-compatibility.json', 'OFCM-Server-win-x64.zip']) {
+  test('tampering blocks publication of ' + name, async t => {
+    const f = fixture(t)
+    fs.appendFileSync(path.join(f.folder, name), 'changed')
+    await assert.rejects(f.run(), /checksums/)
+    assert.equal(f.assets.length, 0)
+  })
+}

@@ -13,7 +13,7 @@
 
 4.0.25034 的 GameAssembly.dll 应与 RF4-HUB 独立版 CN 和 Steam 构建 24915780 的参考摘要一致。doctor、prepare、native apply 和插件加载会检查本地文件。缺失或不匹配时请退出游戏，备份个人内容，通过原发行渠道修复。OFCM 不下载或替换游戏 DLL。已有原生补丁应先用对应版本的 native restore 恢复。代码型 Mod 仍需自行判断可信度。
 
-1. 准备自有 RF4 `4.0.25034` 离线副本和匹配的本地 `BepInEx/interop/`。Client 包含 BepInEx 引导、游戏插件和独立管理程序，不含游戏文件、metadata 或 interop。缺少这些前提时联系环境维护者。
+1. 准备自有 RF4 `4.0.25034` 离线副本和匹配的本地 `BepInEx/interop/`。Client 包含 BepInEx 引导、游戏插件和独立管理程序，不含游戏文件、metadata 或 interop。interop 是插件调用对应游戏和 Unity 接口所需的本地程序集。已有同版本增强环境时可在 Hub 选择该目录复用，无需另装 BepInEx。仅开服或使用纯净模式时无需准备 interop。
 2. 首装将 Client ZIP 解压到游戏根目录。已有 BepInEx 时先确认版本匹配。升级前关闭游戏，使用旧管理程序恢复原生补丁，保留个人配置、`Mods` 和 `.ofcm`，单独替换插件和工具目录。不要覆盖已有的 `community.ofcm.loader.cfg`。
 3. 将可信 Mod 解压到 `Mods/OFCM/<id>/`，该目录应直接包含 `mod.json`。检查依赖与服务端要求。代码型 Mod 可在进程中执行任意代码。
 4. 在游戏根目录用 PowerShell 执行以下步骤。仅限单机模拟器或 rf4mock。按本机设置调整区域参数。
@@ -106,7 +106,7 @@ gateway:
     rpc_timeout_seconds: 5
 ```
 
-应用 Overlay：
+使用新版 Hub 时选择「服务端增强」即可。Hub 下载预编译程序和匹配的资源，自动验证后安装。仅从源码构建时才需要在干净检出中[应用 Overlay](SERVER_OVERLAY.md)。
 
 ```powershell
 .\server\overlay\apply.ps1 -Target D:\Code\rf4_server_simulator

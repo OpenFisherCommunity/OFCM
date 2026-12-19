@@ -5,26 +5,35 @@ on:
     branches-ignore: [main]
   pull_request:
   workflow_call:
+    inputs:
+      commit:
+        type: string
+        required: true
+
+permissions:
+  contents: read
 
 jobs:
   overlay:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v7
         with:
           go-version: '1.27.3'
           cache: false
-      - name: Prepare pinned upstream
-        shell: bash
+      - name: Verify contract and apply to selected RF4SS
+        shell: pwsh
+        env:
+          RF4SS_COMMIT: ${{ inputs.commit }}
         run: |
-          set -euo pipefail
-          commit="$(python -c 'import json; print(json.load(open("server/overlay/upstream.lock.json"))["commit"])')"
-          git clone --filter=blob:none --no-checkout https://github.com/OpenFisherCommunity/rf4_server_simulator.git /tmp/rf4_server_simulator
-          git -C /tmp/rf4_server_simulator checkout --detach "$commit"
-          git -C /tmp/rf4_server_simulator apply --check "$GITHUB_WORKSPACE/server/overlay/patches/core.patch"
-          git -C /tmp/rf4_server_simulator apply --3way "$GITHUB_WORKSPACE/server/overlay/patches/core.patch"
-          cp -R server/overlay/files/. /tmp/rf4_server_simulator/
+          ./scripts/test-compatibility.ps1
+          . ./server/overlay/checkout.ps1
+          $commit = $env:RF4SS_COMMIT
+          if (!$commit) { $commit = 'main' }
+          New-OfcmCheckout 'https://github.com/OpenFisherCommunity/rf4_server_simulator' $commit '/tmp/rf4_server_simulator'
       - name: Download pinned Go dependencies
         working-directory: /tmp/rf4_server_simulator
         shell: bash
@@ -44,3 +53,11 @@ jobs:
         working-directory: /tmp/rf4_server_simulator
         # Several suites start temporary SQLite stores at once on shared runners.
         run: go test -count=1 -p 2 -parallel 2 ./...
+      - name: Verify reproducible baseline when distinct
+        if: github.event_name == 'pull_request'
+        shell: pwsh
+        run: |
+          $pin = Get-Content server/overlay/upstream.lock.json -Raw | ConvertFrom-Json
+          if ((git -C /tmp/rf4_server_simulator rev-parse HEAD) -cne $pin.commit) {
+            ./server/overlay/verify.ps1 -Commit $pin.commit
+          }

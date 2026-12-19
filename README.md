@@ -16,7 +16,8 @@ OFCM 是 RF4 本地模拟器的 Mod 框架。你可以做一张有独立钓区�
 | --- | --- | --- |
 | 给离线客户端加载 Mod | `OFCM-Client-win-x64.zip` | [安装 Client](docs/INSTALL.md#客户端)，让 `Mods/OFCM/<id>/` 直接包含 `mod.json`，启动前依次运行 `doctor` 和 `prepare`。 |
 | 制作和检查 Mod | `OFCM-Sdk-win-x64.zip` | [创建项目](docs/SDK.md)。纯内容包无需编译器，托管 C# 项目需要 .NET 10 SDK。 |
-| 给服务端增加 Mod 支持 | `OFCM-ServerOverlay.zip` | 按[锁定的上游版本](server/overlay/upstream.lock.json)准备 [rf4_server_simulator](https://github.com/OpenFisherCommunity/rf4_server_simulator) 源码，应用[补丁](docs/SERVER_OVERLAY.md)后构建。Overlay 不能直接当作服务端启动。 |
+| 给服务端增加 Mod 支持 | `OFCM-Server-win-x64.zip` | 在新版 RF4 Hub 选择增强版。Hub 自动搭配服务端资源，服主无需安装 Go 或 Git。 |
+| 从源码构建服务端 | `OFCM-ServerOverlay.zip` | 在干净的 [rf4_server_simulator](https://github.com/OpenFisherCommunity/rf4_server_simulator) 检出上[验证并应用补丁](docs/SERVER_OVERLAY.md)。 |
 
 ## 独立水域与跨包投放
 
@@ -58,7 +59,7 @@ if ($LASTEXITCODE) { throw '请先修正检查报告中的错误' }
 | --- | --- |
 | RF4 / Unity / BepInEx | `4.0.25034` / `2022.3.62f3` / `6.0.0-be.793+dbc82f0` |
 | OFCM API | `0.9.0`，兼容满足能力要求的 0.8 清单。独立水域需 0.9 双端支持。 |
-| 服务端 Overlay | 按 [upstream.lock.json](server/overlay/upstream.lock.json) 的 `commit` 检出 RF4SS · Go `1.27.3`。增强构建可[单独报告模拟器与 OFCM 版本](docs/SERVER_OVERLAY.md#版本锁定)。 |
+| 服务端增强 | 按[接口范围、游戏版本和能力](server/overlay/compatibility.json)选择 RF4SS，构建时用 Go `1.27.3`。[模拟器与 OFCM 分开报告版本](docs/SERVER_OVERLAY.md#版本锁定)。 |
 | 工具链 | .NET 10 SDK x64 · PowerShell 7.2+。BepInEx 适配器目标为 `net6.0`。 |
 
 宿主根据 `mod.json` 解析依赖并确定加载顺序。某个 Mod 加载失败时，宿主会隔离故障并记录日志。包可以只在一端运行，也可以在两端共享契约。双端连接时会核对内容哈希和能力，物品按玩家和内容来源匹配，库存、价格、鱼获及结算由模拟器确认。切换内容组合前请备份存档，详见[版本检查](docs/SERVER_OVERLAY.md#双端内容包的版本检查)与[背包物品编号](docs/SERVER_OVERLAY.md#背包物品编号)。
@@ -74,6 +75,6 @@ dotnet build .\client\tests\Rf4.Ofcm.Tests\Rf4.Ofcm.Tests.csproj -c Debug
 dotnet run --project .\client\tests\Rf4.Ofcm.Tests\Rf4.Ofcm.Tests.csproj -c Debug --no-build
 ```
 
-用 `.\server\overlay\verify.ps1` 在独立副本中验证锁定的上游和补丁。切换上游版本时需要重新生成并验证补丁。完整插件编译、interop 前提和发行包制作见[构建说明](docs/BUILD.md)。
+用 `.\server\overlay\verify.ps1` 在独立副本中验证当前 RF4SS 主线和补丁。传入 `-Commit` 可复现指定构建。完整插件编译、interop 前提和发行包制作见[构建说明](docs/BUILD.md)。
 
 [贡献指南](CONTRIBUTING.md) · [报告问题](https://github.com/OpenFisherCommunity/OFCM/issues) · [安全问题](SECURITY.md) · [MIT 许可证](LICENSE)
