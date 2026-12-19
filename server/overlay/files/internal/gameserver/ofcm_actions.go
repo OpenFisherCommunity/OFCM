@@ -10,33 +10,10 @@ import (
 	"rf4server/internal/tunnel"
 )
 
-// OfcmPreflightDecision is the generic map-request preflight result consumed
-// by the core gameserver. The concrete policy is supplied by an overlay.
-type OfcmPreflightDecision struct {
-	Allow  bool
-	Reason string
-	Body   []byte
-}
-
-// OfcmEventSink is an optional overlay hook. Core request dispatch only knows
-// these generic lifecycle and preflight operations.
-type OfcmEventSink interface {
-	OnSessionOpened(userID int64, sessionID uint64, contentHash string)
-	OnSessionClosed(userID int64, sessionID uint64)
-	OnRequest(userID int64, cmd string, body []byte)
-	BeforeRequest(userID int64, cmd string, body []byte) OfcmPreflightDecision
-}
-
 // ServerActionExecutor executes a trusted overlay action. The core server does
 // not import the concrete action protocol or Mod loader.
 type ServerActionExecutor interface {
 	ExecuteServerAction(ctx context.Context, modID string, actionType string, payload json.RawMessage) error
-}
-
-func (s *Server) SetOfcmEventSink(sink OfcmEventSink) {
-	s.ofcmMu.Lock()
-	s.ofcmEvents = sink
-	s.ofcmMu.Unlock()
 }
 
 func (s *Server) SetActionExecutor(executor ServerActionExecutor) {
@@ -57,64 +34,6 @@ func (s *Server) executeServerAction(ctx context.Context, modID, actionType stri
 		return fmt.Errorf("server action executor unavailable")
 	}
 	return executor.ExecuteServerAction(ctx, modID, actionType, payload)
-}
-
-func (s *Server) emitOfcmSessionOpened(sess *Session) {
-	if sess == nil {
-		return
-	}
-	s.ofcmMu.RLock()
-	sink := s.ofcmEvents
-	s.ofcmMu.RUnlock()
-	if sink != nil {
-		contentHash := ""
-		if sess.Metadata != nil {
-			contentHash = sess.Metadata.ContentHash
-		}
-		sink.OnSessionOpened(sess.Userid, sess.ID, contentHash)
-	}
-}
-
-func (s *Server) emitOfcmSessionClosed(sess *Session) {
-	if sess == nil {
-		return
-	}
-	s.ofcmMu.RLock()
-	sink := s.ofcmEvents
-	s.ofcmMu.RUnlock()
-	if sink != nil {
-		sink.OnSessionClosed(sess.Userid, sess.ID)
-	}
-}
-
-func (s *Server) ofcmPreflight(ctx *Ctx) OfcmPreflightDecision {
-	if ctx == nil || ctx.Sess == nil {
-		return OfcmPreflightDecision{Allow: true}
-	}
-	switch ctx.Key() {
-	case "1/12", "1/13", "1/14":
-	default:
-		return OfcmPreflightDecision{Allow: true}
-	}
-	s.ofcmMu.RLock()
-	sink := s.ofcmEvents
-	s.ofcmMu.RUnlock()
-	if sink == nil {
-		return OfcmPreflightDecision{Allow: true}
-	}
-	return sink.BeforeRequest(ctx.Sess.Userid, ctx.Key(), append([]byte(nil), ctx.Body...))
-}
-
-func (s *Server) emitOfcmRequest(ctx *Ctx) {
-	if ctx == nil || ctx.Sess == nil {
-		return
-	}
-	s.ofcmMu.RLock()
-	sink := s.ofcmEvents
-	s.ofcmMu.RUnlock()
-	if sink != nil {
-		sink.OnRequest(ctx.Sess.Userid, ctx.Key(), append([]byte(nil), ctx.Body...))
-	}
 }
 
 // GrantModItem is the narrow server-side bridge used by a trusted overlay.

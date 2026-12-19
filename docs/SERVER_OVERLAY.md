@@ -12,6 +12,12 @@ OFCM 不包含、不打包，也不修改维护 `rf4_server_simulator` 本体。
 
 RF4SS 负责签发同一批次的两枚凭据，在停服时取消并等待准入策略退出，通过原有内部隧道的 `OPEN` 向主服传递会话信息。OFCM 使用该登录批次关联物品目录，保留自己的内容校验和数据库迁移。无需单独开放端口。
 
+## 请求预检与会话事件
+
+只有运行了服务端 Mod 进程时，OFCM 才通过 `Server.SetRequestHook` 和 `Server.SetSessionObserver` 订阅事件。预检仅转发地图命令 `1/12`、`1/13`、`1/14`，且进程声明与清单授权都必须包含 `map.preflight`。预检可能随重试再次执行，须避免写操作，替换请求体必须是一个完整的协议值。
+
+`request` 携带实际执行的命令和请求体。拒绝、业务失败、处理器异常和回执重放都不发成功事件。`session.opened` 与 `session.closed` 按主服已接入的会话配对，重连时使用本次 OPEN 的内容哈希。事件不包含登录凭据。
+
 ## 物品扩展接口
 
 `gameserver.NewServer` 在启动时注入 [OfcmItemCatalog](../server/overlay/files/internal/store/ofcm_item_catalog.go)。接口只在本地 Go 进程内调用，Mod 包不能注册回调或取得数据库连接。原版服务端不注入目录，无需 OFCM 配置或运行表。
@@ -26,7 +32,7 @@ RF4SS 负责签发同一批次的两枚凭据，在停服时取消并等待准�
 
 事务内的查询复用传入的 `ItemQuery`。适配器不再开连接或自行提交。自动补饵对扩展饵料记录稳定的系统 ID，避免重绑后误用分配到旧编号的另一种饵。原版和旧补充记录仍按数字编号查找。
 
-登录协商、背包可见性、商店投放、地图和鱼群规则仍由 Overlay 管理。这些规则依赖内容包、会话或授权状态，不能由通用物品目录替代。配置校验、内部隧道消息和 OFCM 运行表清单分别维护在 `files/internal/config`、`files/internal/tunnel` 和 `files/internal/store`。
+登录协商、背包可见性、商店投放、地图和鱼群规则仍由 Overlay 管理。这些规则依赖内容包、会话或授权状态，不能由通用物品目录替代。配置校验和 OFCM 运行表清单分别维护在 `files/internal/config` 和 `files/internal/store`。内部隧道消息使用 RF4SS 提供的 `internal/tunnel`。
 
 ## 表归属检查
 

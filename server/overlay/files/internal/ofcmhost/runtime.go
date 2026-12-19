@@ -43,39 +43,51 @@ func NewRuntime(server *gameserver.Server, sidecars []Sidecar, log *slog.Logger)
 	return &Runtime{server: server, sidecars: sidecars, log: log}
 }
 
-func (r *Runtime) OnSessionOpened(userID int64, sessionID uint64, contentHash string) {
+func (r *Runtime) OnSessionOpened(info gameserver.SessionInfo) {
+	contentHash := ""
+	if info.Metadata != nil {
+		contentHash = info.Metadata.ContentHash
+	}
 	r.dispatch("session.opened", map[string]any{
-		"userId": userID, "sessionId": sessionID, "contentHash": contentHash,
+		"userId": info.UserID, "sessionId": info.SessionID, "contentHash": contentHash,
 	})
 }
 
-func (r *Runtime) OnSessionClosed(userID int64, sessionID uint64) {
-	r.dispatch("session.closed", map[string]any{"userId": userID, "sessionId": sessionID})
+func (r *Runtime) OnSessionClosed(info gameserver.SessionInfo) {
+	r.dispatch("session.closed", map[string]any{"userId": info.UserID, "sessionId": info.SessionID})
 }
 
-func (r *Runtime) OnRequest(userID int64, cmd string, body []byte) {
-	r.dispatch("request", ofcmRequestPayload{
-		UserID: userID, Command: cmd, BodyBase64: base64.StdEncoding.EncodeToString(body),
-	})
+func requestPayload(req gameserver.RequestInfo) ofcmRequestPayload {
+	return ofcmRequestPayload{UserID: req.UserID, Command: req.Command, BodyBase64: base64.StdEncoding.EncodeToString(req.Body)}
 }
 
-func (r *Runtime) BeforeRequest(userID int64, cmd string, body []byte) gameserver.OfcmPreflightDecision {
-	decision := gameserver.OfcmPreflightDecision{Allow: true}
+func (r *Runtime) AfterRequest(req gameserver.RequestInfo) {
+	r.dispatch("request", requestPayload(req))
+}
+
+func (r *Runtime) BeforeRequest(req gameserver.RequestInfo) gameserver.RequestDecision {
+	var decision gameserver.RequestDecision
 	if r == nil || len(r.sidecars) == 0 {
 		return decision
 	}
-	payload, _ := json.Marshal(ofcmRequestPayload{
-		UserID: userID, Command: cmd, BodyBase64: base64.StdEncoding.EncodeToString(body),
-	})
+	switch req.Command {
+	case "1/12", "1/13", "1/14":
+	default:
+		return decision
+	}
+	var payload []byte
 	for _, sidecar := range r.sidecars {
 		if !sidecar.HasCapability("map.preflight") {
 			continue
+		}
+		if payload == nil {
+			payload, _ = json.Marshal(requestPayload(req))
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 		result, err := sidecar.Host.Dispatch(ctx, ofcmplugin.Event{Name: "request.preflight", Payload: payload})
 		cancel()
 		if err != nil {
-			return gameserver.OfcmPreflightDecision{Allow: false, Reason: "OFCM sidecar preflight unavailable"}
+			return gameserver.RequestDecision{Reject: true, Reason: "OFCM sidecar preflight unavailable"}
 		}
 		for _, action := range result.Actions {
 			switch strings.ToLower(strings.TrimSpace(action.Type)) {
@@ -88,7 +100,7 @@ func (r *Runtime) BeforeRequest(userID int64, cmd string, body []byte) gameserve
 				if reason == "" {
 					reason = "OFCM Mod 拒绝该地图请求"
 				}
-				return gameserver.OfcmPreflightDecision{Allow: false, Reason: reason}
+				return gameserver.RequestDecision{Reject: true, Reason: reason}
 			case "overriderequest":
 				var override struct {
 					BodyBase64 string `json:"bodyBase64"`
