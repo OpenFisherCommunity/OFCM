@@ -19,7 +19,7 @@ Go 1.27.3
 
 ```powershell
 git clone https://github.com/OpenFisherCommunity/rf4_server_simulator.git D:\Code\rf4_server_simulator
-git -C D:\Code\rf4_server_simulator checkout e8007e5dfcb0ffbd0805ee729f8fc2322f395081
+git -C D:\Code\rf4_server_simulator checkout ec6bf9c6f98b3035f2ff03e0584cdff3bbb60efa
 .\server\overlay\apply.ps1 -Target D:\Code\rf4_server_simulator
 ```
 
