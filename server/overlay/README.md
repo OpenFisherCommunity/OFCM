@@ -4,16 +4,9 @@ OFCM 不复制、不打包、也不维护 `rf4_server_simulator` 本体。服务
 
 ## 版本锁定
 
-`upstream.lock.json` 固定了已验证的上游提交、稳定版本、Go 版本和客户端版本。当前基线：
+[upstream.lock.json](upstream.lock.json) 固定了已验证的上游提交、正式版参考、Go 版本和客户端版本。构建时读取其中的 `commit`，升级后请在干净检出中验证补丁。
 
-```text
-rf4_server_simulator main@93a6029b4aaf58e625c56a3c4cb1b401a634393d
-stable v0.1.13
-RF4 4.0.25034
-Go 1.27.3
-```
-
-本版需要上游的 `ItemCatalog`、`ItemOrigin`、`gamehost` 和 `gatewayhost` 接口。锁文件的 `commit` 决定实际检出版本，`ref` 记录来源。换用其他提交前，请重新生成补丁并在干净检出中跑完测试。详见[扩展接口分工](../../docs/SERVER_OVERLAY.md#物品扩展接口)。
+本版使用上游的 `ItemCatalog`、`ItemOrigin`、`gamehost` 和 `gatewayhost` 接口。网关通过 `SetAdmissionHook` 绑定内容策略，复用 RF4SS 的凭据校验、准入取消和会话信息传递。详见[扩展接口分工](../../docs/SERVER_OVERLAY.md#登录与实时会话)。
 
 主服在 `ConfigureRuntime` 绑定动作执行器和装备规则。存档修复和隧道端口绑定完成后，`BeforeServe` 才启动 Server Mod 进程，一次性安装 RPC 和事件处理器。没有外部进程的声明式内容包仍可使用内建 RPC。启动失败时主服不接入会话，也不发布就绪。
 

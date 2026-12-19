@@ -18,7 +18,7 @@ import (
 	"rf4server/internal/tunnel"
 )
 
-// Exercise the startup wiring over the tunnel. Calling ExecuteServerRPC directly
+// Exercise the startup wiring over the tunnel. Calling ExecuteRPC directly
 // would skip the registration that declarative packs depend on.
 func TestBuiltinRPCWithoutSidecars(t *testing.T) {
 	db, err := store.Open(filepath.Join(t.TempDir(), "ofcm.db"))
@@ -95,7 +95,7 @@ func startRPCTunnel(t *testing.T, srv *gameserver.Server, cfg config.Game) *gate
 
 type rpcAttempts chan chan json.RawMessage
 
-func (a rpcAttempts) ExecuteServerRPC(ctx context.Context, req tunnel.RPCRequest) (json.RawMessage, error) {
+func (a rpcAttempts) ExecuteRPC(ctx context.Context, req tunnel.RPCRequest) (json.RawMessage, error) {
 	if req.ID != "order-1" {
 		return json.RawMessage(`"unexpected order ID"`), nil
 	}

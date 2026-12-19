@@ -33,10 +33,6 @@ type ServerActionExecutor interface {
 	ExecuteServerAction(ctx context.Context, modID string, actionType string, payload json.RawMessage) error
 }
 
-type ServerRPCExecutor interface {
-	ExecuteServerRPC(ctx context.Context, request tunnel.RPCRequest) (json.RawMessage, error)
-}
-
 func (s *Server) SetOfcmEventSink(sink OfcmEventSink) {
 	s.ofcmMu.Lock()
 	s.ofcmEvents = sink
@@ -46,12 +42,6 @@ func (s *Server) SetOfcmEventSink(sink OfcmEventSink) {
 func (s *Server) SetActionExecutor(executor ServerActionExecutor) {
 	s.ofcmMu.Lock()
 	s.actionExecutor = executor
-	s.ofcmMu.Unlock()
-}
-
-func (s *Server) SetRPCExecutor(executor ServerRPCExecutor) {
-	s.ofcmMu.Lock()
-	s.rpcExecutor = executor
 	s.ofcmMu.Unlock()
 }
 

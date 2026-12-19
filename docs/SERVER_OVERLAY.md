@@ -4,22 +4,13 @@ OFCM 不包含、不打包，也不修改维护 `rf4_server_simulator` 本体。
 
 ## 版本锁定
 
-`server/overlay/upstream.lock.json`：
+以 [upstream.lock.json](../server/overlay/upstream.lock.json) 的 `commit` 为准。`ref` 记录该提交的来源，`stableRelease` 仅作正式版参考。升级时请使用干净的上游检出，同时重建 `cmd/ofcm-gateway` 和 `cmd/ofcm-gameserver`。
 
-```json
-{
-  "repository": "https://github.com/OpenFisherCommunity/rf4_server_simulator",
-  "ref": "main",
-  "commit": "0adceb8a5a983ab22a4d7a66ad0cb0ce4a37a06b",
-  "stableRelease": "v0.1.13",
-  "gameClientVersion": "4.0.25034",
-  "goVersion": "1.27.3"
-}
-```
+## 登录与实时会话
 
-请按 `commit` 检出上游。`ref` 记录该提交的来源，`stableRelease` 仅作正式版参考。此版本需要基于 `d569238e` 增加的物品目录和来源接口，单独检出 `d569238e` 或正式版不包含这些接口。
+网关在 RF4SS 的登录 HTTPS 端口处理内容协商，`ofcmgateway.Admission` 通过 `SetAdmissionHook` 校验已认证玩家的内容绑定。启用强制协商时，未完成协商的连接会在宽限期结束后被拒绝。可选模式仍允许没有 Mod 的玩家进入。
 
-从 `16bb187a` 或更早版本升级时，请准备干净的上游检出，应用同版 Overlay，重新构建并同时更新 `cmd/ofcm-gateway` 和 `cmd/ofcm-gameserver`。不要向已叠加旧版补丁的工作区重复应用。已有来源记录可继续使用，本次不增加迁移。
+RF4SS 负责签发同一批次的两枚凭据，在停服时取消并等待准入策略退出，通过原有内部隧道的 `OPEN` 向主服传递会话信息。OFCM 使用该登录批次关联物品目录，保留自己的内容校验和数据库迁移。无需单独开放端口。
 
 ## 物品扩展接口
 
@@ -45,7 +36,8 @@ OFCM 不包含、不打包，也不修改维护 `rf4_server_simulator` 本体。
 
 ```powershell
 git clone https://github.com/OpenFisherCommunity/rf4_server_simulator.git D:\Code\rf4_server_simulator
-git -C D:\Code\rf4_server_simulator checkout 0adceb8a5a983ab22a4d7a66ad0cb0ce4a37a06b
+$pin = (Get-Content -Raw .\server\overlay\upstream.lock.json | ConvertFrom-Json).commit
+git -C D:\Code\rf4_server_simulator checkout --detach $pin
 .\server\overlay\apply.ps1 -Target D:\Code\rf4_server_simulator
 ```
 
@@ -55,7 +47,7 @@ git -C D:\Code\rf4_server_simulator checkout 0adceb8a5a983ab22a4d7a66ad0cb0ce4a3
 2. 检查 HEAD 等于锁文件提交。
 3. 拒绝有 tracked change 的工作区。
 4. 先执行 `git apply --check`。
-5. 用 `git apply --3way` 应用 `patches/core.patch`。
+5. 用 `git apply` 直接应用 `patches/core.patch`。
 6. 将 `files/` 下的独立模块复制到上游根目录。
 
 不会自动覆盖冲突，也不会在版本不匹配时强行应用。

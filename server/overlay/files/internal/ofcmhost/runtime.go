@@ -105,7 +105,7 @@ func (r *Runtime) BeforeRequest(userID int64, cmd string, body []byte) gameserve
 	return decision
 }
 
-func (r *Runtime) ExecuteServerRPC(ctx context.Context, request tunnel.RPCRequest) (json.RawMessage, error) {
+func (r *Runtime) ExecuteRPC(ctx context.Context, request tunnel.RPCRequest) (json.RawMessage, error) {
 	if r != nil && r.server != nil && strings.EqualFold(strings.TrimSpace(request.Method), "ofcm.fishing.snapshot") {
 		states, err := r.server.DB.LoadFishingStates(ctx, request.UserID)
 		if err != nil {
