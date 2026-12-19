@@ -29,8 +29,8 @@ func newDrainRuntime(t *testing.T, parent context.Context, action actionProbe) (
 		sidecar.Capabilities[capability] = true
 	}
 	srv := gameserver.NewServer(config.Game{}, logging.Discard(), nil)
-	srv.SetActionExecutor(action)
 	rt := NewRuntime(parent, srv, []Sidecar{sidecar}, logging.Discard())
+	rt.actions = action
 	t.Cleanup(rt.Close)
 	return rt, sidecar
 }

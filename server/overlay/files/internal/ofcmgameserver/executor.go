@@ -176,5 +176,3 @@ func (e *Executor) setModState(ctx context.Context, modID string, payload json.R
 		modID, namespace, key, string(raw), float64(time.Now().Unix()))
 	return err
 }
-
-var _ gameserver.ServerActionExecutor = (*Executor)(nil)

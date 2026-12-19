@@ -19,7 +19,6 @@ import (
 	"rf4server/internal/gamehost"
 	"rf4server/internal/gameserver"
 	"rf4server/internal/logging"
-	"rf4server/internal/ofcmgameserver"
 	"rf4server/internal/ofcmhost"
 	"rf4server/internal/ofcmmod"
 	"rf4server/internal/ofcmschema"
@@ -101,7 +100,6 @@ func gameHooks(modsDirectory string, log *slog.Logger) gamehost.Hooks {
 		},
 		ConfigureRuntime: func(_ context.Context, runtime gamehost.Runtime) (func(), error) {
 			srv := runtime.Server
-			srv.SetActionExecutor(ofcmgameserver.NewExecutor(srv))
 			srv.EnableOfcmEquipmentRules()
 			return nil, nil
 		},

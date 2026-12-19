@@ -2,39 +2,11 @@ package gameserver
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 
 	"rf4server/internal/proto"
-	"rf4server/internal/tunnel"
 )
-
-// ServerActionExecutor executes a trusted overlay action. The core server does
-// not import the concrete action protocol or Mod loader.
-type ServerActionExecutor interface {
-	ExecuteServerAction(ctx context.Context, modID string, actionType string, payload json.RawMessage) error
-}
-
-func (s *Server) SetActionExecutor(executor ServerActionExecutor) {
-	s.ofcmMu.Lock()
-	s.actionExecutor = executor
-	s.ofcmMu.Unlock()
-}
-
-func (s *Server) ExecuteServerAction(ctx context.Context, modID, actionType string, payload json.RawMessage) error {
-	return s.executeServerAction(ctx, modID, actionType, payload)
-}
-
-func (s *Server) executeServerAction(ctx context.Context, modID, actionType string, payload json.RawMessage) error {
-	s.ofcmMu.RLock()
-	executor := s.actionExecutor
-	s.ofcmMu.RUnlock()
-	if executor == nil {
-		return fmt.Errorf("server action executor unavailable")
-	}
-	return executor.ExecuteServerAction(ctx, modID, actionType, payload)
-}
 
 // GrantModItem is the narrow server-side bridge used by a trusted overlay.
 // It keeps inventory mutation and client item-tree pushes inside core.
@@ -86,45 +58,6 @@ func (s *Server) ConsumeModItem(ctx context.Context, userID int64, guid string, 
 			if tree, treeErr := s.ItemToTree(ctx, row); treeErr == nil {
 				sess.Push(4, 22, proto.Args(proto.S("61"), tree))
 			}
-		}
-	}
-	return nil
-}
-
-// PublishOfcmEvent pushes an overlay-neutral event to every active session of one user.
-func (s *Server) PublishOfcmEvent(userID int64, modID, eventName string, payload json.RawMessage) error {
-	if userID <= 0 {
-		return fmt.Errorf("invalid OFCM event user")
-	}
-	eventName = strings.TrimSpace(eventName)
-	modID = strings.TrimSpace(modID)
-	if eventName == "" || len(eventName) > 128 || len(modID) > 256 {
-		return fmt.Errorf("invalid OFCM event identity")
-	}
-	if len(payload) == 0 {
-		payload = json.RawMessage(`{}`)
-	}
-	if len(payload) > 64<<10 {
-		return fmt.Errorf("OFCM event payload too large")
-	}
-	sessions := s.sessionsForUID(userID)
-	if len(sessions) == 0 {
-		return fmt.Errorf("OFCM event target is offline: %d", userID)
-	}
-	event := tunnel.ServerEvent{UserID: userID, ModID: modID, Event: eventName, Payload: payload}
-	encoded, err := json.Marshal(event)
-	if err != nil {
-		return err
-	}
-	for _, sess := range sessions {
-		if sess == nil || sess.tunnel == nil || sess.Closed() {
-			continue
-		}
-		sess.sendMu.Lock()
-		writeErr := sess.tunnel.WriteRecord(tunnel.TypeServerEvent, sess.ID, encoded)
-		sess.sendMu.Unlock()
-		if writeErr != nil {
-			return writeErr
 		}
 	}
 	return nil
