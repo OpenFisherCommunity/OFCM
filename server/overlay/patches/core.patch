@@ -337,7 +337,7 @@ index 49d4a7a3..30e50b75 100644
  	best, found := baitfirst.TierBad, false
  	for _, e := range ev {
 diff --git a/internal/gameserver/econ_market.go b/internal/gameserver/econ_market.go
-index 47f4da62..460f5a4d 100644
+index fc7beac0..6d8a24d3 100644
 --- a/internal/gameserver/econ_market.go
 +++ b/internal/gameserver/econ_market.go
 @@ -322,7 +322,13 @@ func hMarketRate(ctx *Ctx) ([]byte, bool) {
@@ -1221,7 +1221,7 @@ index c3aaae2b..bacb5c7e 100644
  	if err != nil {
  		return nil, err
 diff --git a/internal/gameserver/handlers_game.go b/internal/gameserver/handlers_game.go
-index a457b372..f1b6547f 100644
+index aa95c968..c7df7f0a 100644
 --- a/internal/gameserver/handlers_game.go
 +++ b/internal/gameserver/handlers_game.go
 @@ -81,6 +81,7 @@ func hItemCount(ctx *Ctx) ([]byte, bool) {
@@ -1591,9 +1591,9 @@ index a457b372..f1b6547f 100644
 +		return nil, true
 +	}
  	st = srv.selectFishingRod(ctx.Sess.Userid, gear)
- 	// 未保存过 17/15 时按新竿 f5.f7 的默认值处理，避免客户端显示 15、
- 	// 服务端判鱼却按 0（无 trolling 加成）导致状态不一致。
-@@ -1009,9 +1089,16 @@ func hCastPrepare(ctx *Ctx) ([]byte, bool) {
+ 	// 与 17/15 串行，避免读到旧档位后覆盖刚提交的在线速度。
+ 	st.mu.Lock()
+@@ -1010,9 +1090,16 @@ func hCastPrepare(ctx *Ctx) ([]byte, bool) {
  
  func hCast(ctx *Ctx) ([]byte, bool) {
  	srv := ctx.Sess.Srv
@@ -1610,7 +1610,7 @@ index a457b372..f1b6547f 100644
  	// loc/spot：顶层 obj olieodeoaof 第一个非空 str = loc，第二个 u32 存 spot。
  	// 协议注释里该槽典型取值是 0..16 的 float（按 U32 承载位型），
  	// 不能确认是钓点编号，判鱼不再拿它去对攻略点位；海图区号改用抛竿落点定位。
-@@ -1025,9 +1112,14 @@ func hCast(ctx *Ctx) ([]byte, bool) {
+@@ -1026,9 +1113,14 @@ func hCast(ctx *Ctx) ([]byte, bool) {
  		return nil, true
  	}
  	st = srv.selectFishingRod(ctx.Sess.Userid, gear)
@@ -1626,7 +1626,7 @@ index a457b372..f1b6547f 100644
  			st.Loc = loc
  		}
  		if spot := findObjNthU32(ctx.Tree, "olieodeoaof", 1); spot != 0 {
-@@ -1035,6 +1127,7 @@ func hCast(ctx *Ctx) ([]byte, bool) {
+@@ -1036,6 +1128,7 @@ func hCast(ctx *Ctx) ([]byte, bool) {
  		}
  	}
  	castX, castZ, hasCastPos := castLandingPosition(ctx.Tree, st.Loc)
@@ -1634,7 +1634,7 @@ index a457b372..f1b6547f 100644
  	st.GearGuid = gear
  	st.CastPosX, st.CastPosZ, st.HasCastPos = castX, castZ, hasCastPos
  	pushCtx, cancelPush := ctx.Sess.newPushContext()
-@@ -1150,27 +1243,32 @@ func hCast(ctx *Ctx) ([]byte, bool) {
+@@ -1151,27 +1244,32 @@ func hCast(ctx *Ctx) ([]byte, bool) {
  	st.mu.Lock()
  	hasPos, px, pz, locNow := st.HasPos, st.PosX, st.PosZ, st.Loc
  	st.mu.Unlock()
@@ -1682,7 +1682,7 @@ index a457b372..f1b6547f 100644
  		if !srv.scheduleBiteWithHook(ctx.Sess, st, func() {
  			activated = ctx.Sess.startHappyHourForAction()
  		}) {
-@@ -1353,6 +1451,7 @@ func hFishingStep(ctx *Ctx) ([]byte, bool) {
+@@ -1354,6 +1452,7 @@ func hFishingStep(ctx *Ctx) ([]byte, bool) {
  				seq = u64Of(o.Field(14).Num)
  			}
  			strs := treeStrsDeep(o)
@@ -1690,7 +1690,7 @@ index a457b372..f1b6547f 100644
  			st := ctx.Sess.Srv.fishingStateForRequest(ctx)
  			st.mu.Lock()
  			st.TickSeen = true
-@@ -1360,10 +1459,15 @@ func hFishingStep(ctx *Ctx) ([]byte, bool) {
+@@ -1361,10 +1460,15 @@ func hFishingStep(ctx *Ctx) ([]byte, bool) {
  			// 每帧按当前动画位重算，不保留上一帧的就位状态。
  			st.RigSettled = settled
  			// 从 lobemkloehp 的第一个非空 STR 更新当前水域，避免跨图后沿用上一地点。
@@ -1854,7 +1854,7 @@ index 0ce7a0be..e52b838c 100644
 +	return s.Srv.itemContext(ctx, s.Userid)
 +}
 diff --git a/internal/gameserver/progress_ops.go b/internal/gameserver/progress_ops.go
-index e6f4f22a..1bd3c8c3 100644
+index e69952e2..433838e2 100644
 --- a/internal/gameserver/progress_ops.go
 +++ b/internal/gameserver/progress_ops.go
 @@ -255,6 +255,11 @@ func (s *Server) settleStatics(ctx context.Context, species string) [6]int64 {
@@ -1869,7 +1869,7 @@ index e6f4f22a..1bd3c8c3 100644
  	f1, f2 := int64(1600), int64(2700)
  	if s.DB != nil {
  		_, tro, sup := s.DB.GradeLines(ctx, species)
-@@ -287,7 +292,7 @@ func (s *Server) settleStatics(ctx context.Context, species string) [6]int64 {
+@@ -301,7 +306,7 @@ func (r *settleXpResult) freshSkillGain(extras ...*settleXpResult) float64 {
  // buildSettle813 构造 813 搏斗统计块：f8 是 310 经验块，f9 是 25 鱼条目。
  // 310.f1 保存本次升级数，310.f6 保存加成分解，813.f4 由第五项静态值随机缩放。
  func (s *Server) buildSettle813(ctx context.Context, uid int64, f *RolledFish, r *settleXpResult, extras ...*settleXpResult) *proto.Value {
@@ -2363,7 +2363,7 @@ index f474296d..207296aa 100644
  		return nil, err
  	}
 diff --git a/internal/store/repos2.go b/internal/store/repos2.go
-index aad80a99..64ed2e0d 100644
+index f77ca17c..f7aa1caa 100644
 --- a/internal/store/repos2.go
 +++ b/internal/store/repos2.go
 @@ -432,31 +432,41 @@ func (d *DB) DeleteItems(ctx context.Context, guid []string) error {
@@ -2436,7 +2436,7 @@ index aad80a99..64ed2e0d 100644
  		rows, _, err := readSnapshotItems(ctx, d.SQL, query, append([]any{uid}, args...))
  		if err != nil && firstErr == nil {
  			firstErr = err
-@@ -901,16 +912,20 @@ func (d *DB) UpsertRodSetting(ctx context.Context, rodGUID, key, value string) e
+@@ -910,16 +921,20 @@ func upsertRodSetting(ctx context.Context, q dbtx, rodGUID, key, value string) (
  
  // ShopPrice 货架价（分）。
  type ShopPrice struct {
