@@ -90,7 +90,8 @@ func run() int {
 			}
 			return nil
 		},
-		Configure: func(ctx context.Context, srv *gameserver.Server) (func(), error) {
+		ConfigureRuntime: func(ctx context.Context, runtime gamehost.Runtime) (func(), error) {
+			srv := runtime.Server
 			srv.SetActionExecutor(ofcmgameserver.NewExecutor(srv))
 			var err error
 			sidecars, err = ofcmhost.StartSidecars(ctx, installed, os.Stderr)

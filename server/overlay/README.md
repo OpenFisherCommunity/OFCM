@@ -7,7 +7,7 @@ OFCM 不复制、不打包、也不维护 `rf4_server_simulator` 本体。服务
 `upstream.lock.json` 固定了已验证的上游提交、稳定版本、Go 版本和客户端版本。当前基线：
 
 ```text
-rf4_server_simulator main@c169a9520d1ecf653b721fa1c2fd54af59bd573e
+rf4_server_simulator main@241a5ef853d9cc645170be14b5a1c8cb421b0d
 stable v0.1.13
 RF4 4.0.25034
 Go 1.27.3
