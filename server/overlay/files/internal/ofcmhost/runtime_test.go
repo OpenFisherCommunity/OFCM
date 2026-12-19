@@ -87,15 +87,17 @@ func newItemRuntime(t *testing.T) (*Runtime, *store.DB, store.OfcmItemDef) {
 	}
 	srv := gameserver.NewServer(config.Game{}, logging.Discard(), nil)
 	srv.SetDB(db)
-	return &Runtime{server: srv}, db, item
+	rt := NewRuntime(t.Context(), srv, nil, nil)
+	t.Cleanup(rt.Close)
+	return rt, db, item
 }
 
-func TestExecuteServerRPCGrantsOnlyModOwnedContent(t *testing.T) {
+func TestExecuteRPCGrantsOnlyModOwnedContent(t *testing.T) {
 	ctx := context.Background()
 	const userID = itemTestUserID
 	rt, db, item := newItemRuntime(t)
 	payload, _ := json.Marshal(map[string]any{"itemId": item.ItemID, "count": 1, "container": "backpack"})
-	result, err := rt.ExecuteServerRPC(ctx, tunnel.RPCRequest{
+	result, err := rt.ExecuteRPC(ctx, tunnel.RPCRequest{
 		ID: "grant-1", UserID: userID, ModID: "community.example",
 		Method: "ofcm.items.grant", Payload: payload,
 	})
@@ -116,7 +118,7 @@ func TestExecuteServerRPCGrantsOnlyModOwnedContent(t *testing.T) {
 	if err := db.SQL.QueryRow(`SELECT COUNT(*) FROM item WHERE uid=? AND item_id=?`, userID, item.ItemID).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("granted rows=%d err=%v", count, err)
 	}
-	if _, err := rt.ExecuteServerRPC(ctx, tunnel.RPCRequest{
+	if _, err := rt.ExecuteRPC(ctx, tunnel.RPCRequest{
 		ID: "grant-2", UserID: userID, ModID: "community.other",
 		Method: "ofcm.items.grant", Payload: payload,
 	}); err == nil {
@@ -172,7 +174,7 @@ func TestShopBuyReplaysCommittedPurchase(t *testing.T) {
 	     VALUES(?,'gear','community.example','gear',?,0)`, item.ContentHash, rows)
 
 	buy := func(uid int64, id, row string) (string, error) {
-		data, err := rt.ExecuteServerRPC(ctx, tunnel.RPCRequest{
+		data, err := rt.ExecuteRPC(ctx, tunnel.RPCRequest{
 			UserID: uid, ID: id, Method: "ofcm.shop.buy", ModID: "community.example",
 			Payload: json.RawMessage(`{"shopId":"gear","itemId":"` + row + `"}`),
 		})
@@ -196,7 +198,9 @@ func TestShopBuyReplaysCommittedPurchase(t *testing.T) {
 	if err != nil || want == "" {
 		t.Fatalf("buy=%s err=%v", want, err)
 	}
-	rt = &Runtime{server: rt.server}
+	rt.Close()
+	rt = NewRuntime(t.Context(), rt.server, nil, nil)
+	t.Cleanup(rt.Close)
 	if got, err := buy(first, "same", "a"); err != nil || got != want {
 		t.Fatalf("replay=%s want=%s err=%v", got, want, err)
 	}

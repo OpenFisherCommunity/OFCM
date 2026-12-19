@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"rf4server/internal/config"
+	"rf4server/internal/gamehost"
 	"rf4server/internal/gameserver"
 	"rf4server/internal/gateway"
 	"rf4server/internal/logging"
@@ -17,7 +18,7 @@ import (
 	"rf4server/internal/tunnel"
 )
 
-// Exercise the startup wiring over the tunnel. Calling ExecuteServerRPC directly
+// Exercise the startup wiring over the tunnel. Calling ExecuteRPC directly
 // would skip the registration that declarative packs depend on.
 func TestBuiltinRPCWithoutSidecars(t *testing.T) {
 	db, err := store.Open(filepath.Join(t.TempDir(), "ofcm.db"))
@@ -36,7 +37,17 @@ func TestBuiltinRPCWithoutSidecars(t *testing.T) {
 	cfg := config.Game{Tunnel: config.Tunnel{PSK: "test-local-shop"}}
 	srv := gameserver.NewServer(cfg, log, nil)
 	srv.SetDB(db)
-	attachRuntime(srv, nil, log)
+	hooks := gameHooks(t.TempDir(), log)
+	runtime := gamehost.Runtime{Server: srv, DB: db}
+	for _, hook := range []func(context.Context, gamehost.Runtime) (func(), error){hooks.ConfigureRuntime, hooks.BeforeServe} {
+		cleanup, err := hook(t.Context(), runtime)
+		if cleanup != nil {
+			t.Cleanup(cleanup)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	tm := startRPCTunnel(t, srv, cfg)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -84,7 +95,7 @@ func startRPCTunnel(t *testing.T, srv *gameserver.Server, cfg config.Game) *gate
 
 type rpcAttempts chan chan json.RawMessage
 
-func (a rpcAttempts) ExecuteServerRPC(ctx context.Context, req tunnel.RPCRequest) (json.RawMessage, error) {
+func (a rpcAttempts) ExecuteRPC(ctx context.Context, req tunnel.RPCRequest) (json.RawMessage, error) {
 	if req.ID != "order-1" {
 		return json.RawMessage(`"unexpected order ID"`), nil
 	}

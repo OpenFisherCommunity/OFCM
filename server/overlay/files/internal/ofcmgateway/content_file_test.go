@@ -166,6 +166,26 @@ func TestHandshakePersistsPlayerScopedContent(t *testing.T) {
 	if response.StatusCode != http.StatusOK || !handshake.Accepted {
 		t.Fatalf("status=%d response=%+v", response.StatusCode, handshake)
 	}
+	admission, err := NewAdmission(config.OFCM{Enabled: true, Required: true}, persistence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, reconnect := range []bool{false, true} {
+		meta, reason, ok := admission.Admit(ctx, 1000001, reconnect)
+		if !ok || reason != "" || meta == nil || meta.ContentHash != contentHash || meta.ClientID != "test" || len(meta.ModIDs) != 1 || meta.ModIDs[0] != "community.example" {
+			t.Fatalf("admission after handshake (reconnect=%t): %+v reason=%q ok=%t", reconnect, meta, reason, ok)
+		}
+	}
+	if meta, reason, ok := admission.Admit(ctx, 2000002, false); ok || meta != nil || reason != "ofcm_handshake_required" {
+		t.Fatalf("another player reused the binding: %+v reason=%q ok=%t", meta, reason, ok)
+	}
+	optional, err := NewAdmission(config.OFCM{Enabled: true}, persistence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if meta, reason, ok := optional.Admit(ctx, 2000002, false); !ok || meta == nil || meta.ContentHash != "" || reason != "" {
+		t.Fatalf("optional admission needs a fresh login catalog: %+v reason=%q ok=%t", meta, reason, ok)
+	}
 	shop, found, err := db.ResolveOfcmShop(ctx, 1000001, "example.shop")
 	if err != nil || !found || shop.ModID != "community.example" {
 		t.Fatalf("shop=%+v found=%v err=%v", shop, found, err)

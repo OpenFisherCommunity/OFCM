@@ -4,22 +4,18 @@ OFCM 不复制、不打包、也不维护 `rf4_server_simulator` 本体。服务
 
 ## 版本锁定
 
-`upstream.lock.json` 固定了已验证的上游提交、稳定版本、Go 版本和客户端版本。当前基线：
+[upstream.lock.json](upstream.lock.json) 固定了已验证的上游提交、正式版参考、Go 版本和客户端版本。构建时读取其中的 `commit`，升级后请在干净检出中验证补丁。
 
-```text
-rf4_server_simulator main@e8007e5dfcb0ffbd0805ee729f8fc2322f395081
-stable v0.1.13
-RF4 4.0.25034
-Go 1.27.3
-```
+本版使用上游的 `ItemCatalog`、`ItemOrigin`、`gamehost`、`gatewayhost` 和 gameserver 生命周期接口。网关通过 `SetAdmissionHook` 绑定内容策略，主服通过 `SetRequestHook` 和 `SetSessionObserver` 绑定请求准入及会话观察，复用 RF4SS 的凭据校验、准入取消和会话信息传递。详见[扩展接口分工](../../docs/SERVER_OVERLAY.md#登录与实时会话)。
 
-本版需要上游的 `ItemCatalog` 和 `ItemOrigin` 接口。锁文件的 `commit` 决定实际检出版本，`ref` 记录来源。换用其他提交前，请重新生成补丁并在干净检出中跑完测试。详见[扩展接口分工](../../docs/SERVER_OVERLAY.md#物品扩展接口)。
+主服在 `ConfigureRuntime` 绑定动作执行器和装备规则。存档修复和隧道端口绑定完成后，`BeforeServe` 才启动 Server Mod 进程，一次性安装 RPC 和事件处理器。没有外部进程的声明式内容包仍可使用内建 RPC。启动失败时主服不接入会话，也不发布就绪。
 
 ## 应用
 
 ```powershell
 git clone https://github.com/OpenFisherCommunity/rf4_server_simulator.git D:\Code\rf4_server_simulator
-git -C D:\Code\rf4_server_simulator checkout e8007e5dfcb0ffbd0805ee729f8fc2322f395081
+$pin = (Get-Content -Raw .\server\overlay\upstream.lock.json | ConvertFrom-Json).commit
+git -C D:\Code\rf4_server_simulator checkout --detach $pin
 .\server\overlay\apply.ps1 -Target D:\Code\rf4_server_simulator
 ```
 
@@ -50,5 +46,5 @@ git -C D:\Code\rf4_server_simulator checkout e8007e5dfcb0ffbd0805ee729f8fc2322f3
 - 不包含上游源码、数据库、证书、日志或构建产物。
 
 事件动作通过 `Server.PublishServerEventContext` 复用 RF4SS 的共享隧道接桩。
-旧的 `PublishOfcmEvent` 入口仍然可用，Mod 动作取消时不会再无限占用事件写入，
+原有 `PublishServerEvent` 入口保持兼容，Mod 动作取消时不会再无限占用事件写入，
 也不会为 OFCM 额外打开端口。

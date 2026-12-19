@@ -4,22 +4,33 @@ OFCM 不包含、不打包，也不修改维护 `rf4_server_simulator` 本体。
 
 ## 版本锁定
 
-`server/overlay/upstream.lock.json`：
+以 [upstream.lock.json](../server/overlay/upstream.lock.json) 的 `commit` 为准。`ref` 记录该提交的来源，`stableRelease` 仅作正式版参考。升级时请使用干净的上游检出，同时重建 `cmd/ofcm-gateway` 和 `cmd/ofcm-gameserver`。
 
-```json
-{
-  "repository": "https://github.com/OpenFisherCommunity/rf4_server_simulator",
-  "ref": "main",
-  "commit": "0adceb8a5a983ab22a4d7a66ad0cb0ce4a37a06b",
-  "stableRelease": "v0.1.13",
-  "gameClientVersion": "4.0.25034",
-  "goVersion": "1.27.3"
-}
-```
+## 登录与实时会话
 
-请按 `commit` 检出上游。`ref` 记录该提交的来源，`stableRelease` 仅作正式版参考。此版本需要基于 `d569238e` 增加的物品目录和来源接口，单独检出 `d569238e` 或正式版不包含这些接口。
+网关在 RF4SS 的登录 HTTPS 端口处理内容协商，`ofcmgateway.Admission` 通过 `SetAdmissionHook` 校验已认证玩家的内容绑定。启用强制协商时，未完成协商的连接会在宽限期结束后被拒绝。可选模式仍允许没有 Mod 的玩家进入。
 
-从 `16bb187a` 或更早版本升级时，请准备干净的上游检出，应用同版 Overlay，重新构建并同时更新 `cmd/ofcm-gateway` 和 `cmd/ofcm-gameserver`。不要向已叠加旧版补丁的工作区重复应用。已有来源记录可继续使用，本次不增加迁移。
+RF4SS 负责签发同一批次的两枚凭据，在停服时取消并等待准入策略退出，通过原有内部隧道的 `OPEN` 向主服传递会话信息。OFCM 使用该登录批次关联物品目录，保留自己的内容校验和数据库迁移。无需单独开放端口。
+
+## 请求预检与会话事件
+
+只有运行了服务端 Mod 进程时，OFCM 才通过 `Server.SetRequestHook` 和 `Server.SetSessionObserver` 订阅事件。预检仅转发地图命令 `1/12`、`1/13`、`1/14`，且进程声明与清单授权都必须包含 `map.preflight`。预检可能随重试再次执行，须避免写操作，替换请求体必须是一个完整的协议值。
+
+`request` 携带实际执行的命令和请求体。拒绝、业务失败、处理器异常和回执重放都不发成功事件。`session.opened` 与 `session.closed` 按主服已接入的会话配对，重连时使用本次 OPEN 的内容哈希。事件不包含登录凭据。
+
+## 向玩家发送事件
+
+Mod 返回 `publishEvent` 动作后，OFCM 检查 `events.publish`、对应内容能力、事件名和 64 KiB 正文上限。宿主直接通过 RF4SS 的 `Server.PublishServerEvent` 发送。网关按玩家分发，同一玩家在同一网关有多个会话时只收到一条记录。目标离线时返回错误，多网关部分投递失败时不能假定所有网关都未收到。
+
+物品、聊天和状态动作的执行器也由 OFCM 运行时持有。主服不再保存专用动作执行器，overlay 无需操作会话的发送锁或连接。
+
+## 服务端 Mod 进程
+
+每个 sidecar 使用一条标准输入写入队列。请求的超时范围包括等待写入和等待回复。Mod 停止读取时，其他调用仍可按各自的截止时间返回，游戏服不会为每次写操作创建额外的后台任务。已经交给进程的请求仍可能执行，超时不代表操作已回滚。
+
+输出流损坏或关闭后，宿主结束该进程的待处理调用并拒绝新调用。停服时宿主最多等待 2 秒接收 `shutdown` 回复，然后回收进程并等待读写任务退出。
+
+事件、预检、动作和定时器都跟随主服运行上下文。关服时先停止接收任务，取消长定时器和在途调用，等待动作退出后再清理进程句柄和数据库。定时器只在本次运行中有效。普通事件等待 Mod 回复的时限为 2 秒，地图预检为 1.5 秒，每个获准的服务端动作单独计时，最多 5 秒。RPC 动作还受所属隧道的取消信号约束。
 
 ## 物品扩展接口
 
@@ -35,7 +46,7 @@ OFCM 不包含、不打包，也不修改维护 `rf4_server_simulator` 本体。
 
 事务内的查询复用传入的 `ItemQuery`。适配器不再开连接或自行提交。自动补饵对扩展饵料记录稳定的系统 ID，避免重绑后误用分配到旧编号的另一种饵。原版和旧补充记录仍按数字编号查找。
 
-登录协商、背包可见性、商店投放、地图和鱼群规则仍由 Overlay 管理。这些规则依赖内容包、会话或授权状态，不能由通用物品目录替代。配置校验、内部隧道消息和 OFCM 运行表清单分别维护在 `files/internal/config`、`files/internal/tunnel` 和 `files/internal/store`。
+登录协商、背包可见性、商店投放、地图和鱼群规则仍由 Overlay 管理。这些规则依赖内容包、会话或授权状态，不能由通用物品目录替代。配置校验和 OFCM 运行表清单分别维护在 `files/internal/config` 和 `files/internal/store`。内部隧道消息使用 RF4SS 提供的 `internal/tunnel`。
 
 ## 表归属检查
 
@@ -45,7 +56,8 @@ OFCM 不包含、不打包，也不修改维护 `rf4_server_simulator` 本体。
 
 ```powershell
 git clone https://github.com/OpenFisherCommunity/rf4_server_simulator.git D:\Code\rf4_server_simulator
-git -C D:\Code\rf4_server_simulator checkout 0adceb8a5a983ab22a4d7a66ad0cb0ce4a37a06b
+$pin = (Get-Content -Raw .\server\overlay\upstream.lock.json | ConvertFrom-Json).commit
+git -C D:\Code\rf4_server_simulator checkout --detach $pin
 .\server\overlay\apply.ps1 -Target D:\Code\rf4_server_simulator
 ```
 
@@ -55,7 +67,7 @@ git -C D:\Code\rf4_server_simulator checkout 0adceb8a5a983ab22a4d7a66ad0cb0ce4a3
 2. 检查 HEAD 等于锁文件提交。
 3. 拒绝有 tracked change 的工作区。
 4. 先执行 `git apply --check`。
-5. 用 `git apply --3way` 应用 `patches/core.patch`。
+5. 用 `git apply` 直接应用 `patches/core.patch`。
 6. 将 `files/` 下的独立模块复制到上游根目录。
 
 不会自动覆盖冲突，也不会在版本不匹配时强行应用。

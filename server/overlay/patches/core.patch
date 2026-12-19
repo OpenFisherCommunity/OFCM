@@ -1995,54 +1995,6 @@ index 32cd3c49..a9d7adfc 100644
  	fields, err := FieldsFromJSON(row.FieldsJSON)
  	if err != nil {
  		return 0
-diff --git a/internal/gameserver/request_receipts.go b/internal/gameserver/request_receipts.go
-index f753326f..da3db9cf 100644
---- a/internal/gameserver/request_receipts.go
-+++ b/internal/gameserver/request_receipts.go
-@@ -204,10 +204,25 @@ func (s *Server) dispatchRequest(ctx *Ctx) {
- 			ctx.cancelAfterResponse = nil
- 		}
- 	}()
-+	preflight := s.ofcmPreflight(ctx)
-+	if !preflight.Allow {
-+		ctx.ReplyFailure("System.InvalidOperationException", preflight.Reason)
-+		return
-+	}
-+	if len(preflight.Body) > 0 {
-+		ctx.Body = append([]byte(nil), preflight.Body...)
-+		if tree, _, err := proto.DecodeValue(ctx.Body, 0, s.table); err == nil {
-+			ctx.Tree = tree
-+			ctx.DecodeOK = true
-+		}
-+	}
- 	if s.DB == nil {
- 		// 无 DB 时仍统一拦截 Ctx.Reply，避免重复回包并保证无需回包的命令静默完成。
- 		result := s.dispatch.executeRequest(ctx, true)
- 		s.sendRequestResult(ctx, result)
-+		if !result.failed {
-+			s.emitOfcmRequest(ctx)
-+		}
- 		return
- 	}
- 
-@@ -215,6 +230,9 @@ func (s *Server) dispatchRequest(ctx *Ctx) {
- 		// 高频、无副作用命令：正常执行并应答，但不写回执表。
- 		result := s.dispatch.executeRequest(ctx, true)
- 		s.sendRequestResult(ctx, result)
-+		if !result.failed {
-+			s.emitOfcmRequest(ctx)
-+		}
- 		return
- 	}
- 
-@@ -295,6 +313,7 @@ func (s *Server) dispatchRequest(ctx *Ctx) {
- 		return
- 	}
- 	s.sendRequestResult(ctx, result)
-+	s.emitOfcmRequest(ctx)
- }
- 
- func (s *Server) replayRequestReceipt(ctx *Ctx, rec *store.RequestReceipt) {
 diff --git a/internal/gameserver/rigops.go b/internal/gameserver/rigops.go
 index 8c1f974e..8a3db490 100644
 --- a/internal/gameserver/rigops.go
@@ -2126,24 +2078,20 @@ index 8c1f974e..8a3db490 100644
  	body, err := proto.EncodeValue(
  		srv.buildRigSnapshotForParent(cctx, rodGUID, "", "", released), ctx.Sess.Table())
 diff --git a/internal/gameserver/server.go b/internal/gameserver/server.go
-index 89f6d956..a72d51fe 100644
+index df483849..24a23056 100644
 --- a/internal/gameserver/server.go
 +++ b/internal/gameserver/server.go
-@@ -53,6 +53,13 @@ type Server struct {
- 	// ItemCatalog 由宿主在启动前装配，运行中只读。nil 保持原版静态目录。
- 	ItemCatalog store.ItemCatalog
+@@ -37,6 +37,9 @@ type Server struct {
+ 	tunnelExtMu sync.RWMutex
+ 	rpcExecutor RPCExecutor
  
 +	ofcmWaters         sync.Map // uid -> current *Session; independent fishing only
-+	ofcmMu             sync.RWMutex
 +	ofcmEquipmentRules bool
-+	ofcmEvents         OfcmEventSink
-+	actionExecutor     ServerActionExecutor
-+	rpcExecutor        ServerRPCExecutor
 +
  	locationMu sync.Mutex // Serializes membership transitions; never held during socket or DB teardown.
  	mu         sync.Mutex
  	sessions   map[uint64]*Session // 网关 sid -> 会话
-@@ -198,6 +205,7 @@ func NewServer(cfg config.Game, log *slog.Logger, obs *metrics.Server) *Server {
+@@ -183,6 +186,7 @@ func NewServer(cfg config.Game, log *slog.Logger, obs *metrics.Server) *Server {
  		clearRandomWeatherSchedule()
  	}
  	s := &Server{
@@ -2151,25 +2099,7 @@ index 89f6d956..a72d51fe 100644
  		cfg:             cfg,
  		log:             log,
  		table:           wiregen.Table(),
-@@ -279,6 +287,9 @@ func (s *Server) handleTunnel(c *tunnel.Conn) {
- 			}
- 		case tunnel.TypePing:
- 			_ = c.WriteRecord(tunnel.TypePong, 0, nil)
-+		case tunnel.TypeRPCRequest:
-+			payloadCopy := append([]byte(nil), payload...)
-+			go s.handleTunnelRPC(c, sid, payloadCopy)
- 		}
- 	}
- }
-@@ -318,6 +329,7 @@ func (s *Server) openSession(c *tunnel.Conn, sid uint64, payload []byte) {
- 		return
- 	}
- 	sess := newSession(s, sid, op.Token, userid, c)
-+	sess.Metadata = op.Metadata
- 
- 	// 同 token 重连时替换原会话。原会话不能在持有 s.mu 时关闭，
- 	// 因为 Close 会经 removeSession 再次获取该锁；先更新映射，再在锁外关闭。
-@@ -342,7 +354,8 @@ func (s *Server) openSession(c *tunnel.Conn, sid uint64, payload []byte) {
+@@ -344,7 +348,8 @@ func (s *Server) openSession(c *tunnel.Conn, sid uint64, payload []byte) {
  		superseded.Close("superseded")
  	}
  
@@ -2179,43 +2109,21 @@ index 89f6d956..a72d51fe 100644
  	// 同步校验封禁：必须在发 0/1 引导包和启保活之前拦截，否则客户端收到 0/1 后
  	// 会停留在「载入个人资料」且无法被主服本地 Close 踢出。
  	if sess.Closed() || s.CheckBanned(sess) {
-@@ -385,6 +398,7 @@ func (s *Server) openSession(c *tunnel.Conn, sid uint64, payload []byte) {
- 	}
- 	sess.admitted.Store(admitted)
- 	sess.startKeepalive()
-+	s.emitOfcmSessionOpened(sess)
- }
- 
- // byID 取会话。
 diff --git a/internal/gameserver/session.go b/internal/gameserver/session.go
-index 1cccf2e3..32d39c52 100644
+index 3ff52858..b9d38d9a 100644
 --- a/internal/gameserver/session.go
 +++ b/internal/gameserver/session.go
-@@ -26,13 +26,16 @@ type Session struct {
- 	startedAt time.Time
- 	// playFlushedAt 上次把在线时长落库的时刻；Zero 表示本次会话还没落过。
- 	// 由 playMu 保护：保活循环与 Close 可能并发调用 flushPlaytime。
--	playMu        sync.Mutex
--	playFlushedAt time.Time
--	workshopClock atomic.Pointer[workshopClockAnchor] // 最近下发的档案游戏分钟及发送时刻
--	ID            uint64                              // 网关分配的会话号
--	Token         string
--	Userid        int64
--	Srv           *Server
-+	ofcmCatalogOnce sync.Once
-+	playMu          sync.Mutex
-+	visitMu         sync.Mutex // Serialize landing with the start of a cast.
-+	playFlushedAt   time.Time
-+	workshopClock   atomic.Pointer[workshopClockAnchor] // 最近下发的档案游戏分钟及发送时刻
-+	ID              uint64                              // 网关分配的会话号
-+	Token           string
-+	Userid          int64
-+	Metadata        *tunnel.SessionMetadata
-+	Srv             *Server
+@@ -35,6 +35,9 @@ type Session struct {
+ 	Metadata      *tunnel.SessionMetadata // OPEN 携带的只读扩展信息，原版为 nil。
+ 	Srv           *Server
  
++	ofcmCatalogOnce sync.Once
++	visitMu         sync.Mutex // Serialize landing with the start of a cast.
++
  	tunnel            *tunnel.Conn
  	sendMu            sync.Mutex
-@@ -374,6 +377,9 @@ func (s *Session) closeLocal(reason string) bool {
+ 	locationPushOnce  sync.Once
+@@ -376,6 +379,9 @@ func (s *Session) closeLocal(reason string) bool {
  	if !s.closed.CompareAndSwap(false, true) {
  		return false
  	}
@@ -2225,14 +2133,6 @@ index 1cccf2e3..32d39c52 100644
  	// 先把最后的在线时长落库，再走别的收尾（重连接管也走这里）。
  	s.flushPlaytime(time.Now())
  	s.updateHappyHour(time.Now(), true)
-@@ -391,6 +397,7 @@ func (s *Session) closeLocal(reason string) bool {
- 	}
- 	s.stopOnce.Do(func() { close(s.stopSignal()) })
- 	if s.Srv != nil {
-+		s.Srv.emitOfcmSessionClosed(s)
- 		s.Srv.removeSession(s)
- 	}
- 	return true
 diff --git a/internal/gameserver/shop.go b/internal/gameserver/shop.go
 index cddfaae7..8cb4c9b3 100644
 --- a/internal/gameserver/shop.go
@@ -2462,211 +2362,6 @@ index f474296d..207296aa 100644
  	if err != nil {
  		return nil, err
  	}
-diff --git a/internal/gateway/login.go b/internal/gateway/login.go
-index b2015d45..b4f8aa65 100644
---- a/internal/gateway/login.go
-+++ b/internal/gateway/login.go
-@@ -106,22 +106,22 @@ func ChainHTTPExtensions(extensions ...HTTPExtension) HTTPExtension {
- 
- // LoginServer 在专用路由以外保留客户端任意路径登录。
- type LoginServer struct {
--	cfg       config.Gateway
--	store     Store
--	log       *slog.Logger
--	handler   http.Handler
--	srv       *http.Server
--	ln        net.Listener
--	compatSrv *http.Server
--	compatLn  net.Listener
--	ipUID     *ipUIDTable
-+	httpExtension HTTPExtension
-+	cfg           config.Gateway
-+	store         Store
-+	log           *slog.Logger
-+	handler       http.Handler
-+	srv           *http.Server
-+	ln            net.Listener
-+	compatSrv     *http.Server
-+	compatLn      net.Listener
-+	ipUID         *ipUIDTable
- 
- 	// 一键加入 / 注册相关状态
- 	joinLoginLimiter *joinLoginRateLimiter
- 	joinConfigKey    ed25519.PrivateKey // 配置签名私钥
- 	joinConfigCert   []byte             // 当前 TLS 叶证书 PEM（下发给启动器）
--	httpExtension    HTTPExtension
--	portalHandler    *portal.Server // 个人中心（含注册），仅账号库可用时非 nil
-+	portalHandler    *portal.Server     // 个人中心（含注册），仅账号库可用时非 nil
- 	portalSrv        *http.Server
- 	portalLn         net.Listener
- }
-@@ -720,7 +720,7 @@ func (s *LoginServer) issueJoinLoginTokens(ctx context.Context, userid int64, re
- 	if ttl <= 0 {
- 		ttl = 24 * time.Hour
- 	}
--	info := TokenInfo{Userid: userid, IssuedAt: now.Unix(), Region: region}
-+	info := TokenInfo{Userid: userid, IssuedAt: now.Unix(), LoginEpoch: now.UnixNano(), Region: region}
- 	token := NewToken(userid)
- 	if err := s.store.SaveToken(ctx, token, info, ttl); err != nil {
- 		return "", "", 0, err
-@@ -896,7 +896,8 @@ func (s *LoginServer) handleLogin(w http.ResponseWriter, r *http.Request) {
- 		http.Error(w, "game locale unavailable", http.StatusInternalServerError)
- 		return
- 	}
--	info := TokenInfo{Userid: userid, IssuedAt: time.Now().Unix(), Region: region}
-+	now := time.Now()
-+	info := TokenInfo{Userid: userid, IssuedAt: now.Unix(), LoginEpoch: now.UnixNano(), Region: region}
- 	ttl := time.Duration(s.cfg.TokenTTL) * 24 * time.Hour
- 	expires := time.Now().Add(ttl).Unix()
- 	advHost := s.advertiseHostForRequest(r)
-diff --git a/internal/gateway/realtime.go b/internal/gateway/realtime.go
-index 4558adc6..1e6a2daf 100644
---- a/internal/gateway/realtime.go
-+++ b/internal/gateway/realtime.go
-@@ -52,14 +52,15 @@ func obsRegistry(obs *metrics.Server) *prometheus.Registry {
- 
- // RealtimeServer TCP :9341 realtime 接入服务。
- type RealtimeServer struct {
--	cfg    config.Gateway
--	store  Store
--	log    *slog.Logger
--	tm     *TunnelManager
--	ln     net.Listener
--	sem    chan struct{}
--	sids   sync.Map // sid -> *clientSession
--	sidSeq atomic.Uint64
-+	cfg       config.Gateway
-+	store     Store
-+	log       *slog.Logger
-+	tm        *TunnelManager
-+	admission AdmissionHook
-+	ln        net.Listener
-+	sem       chan struct{}
-+	sids      sync.Map // sid -> *clientSession
-+	sidSeq    atomic.Uint64
- 	// writers 只跟踪写者 goroutine。Close 必须等它归零，否则 main 里的
- 	// db.Close() 会先于 handoff 落库，承接状态直接丢失。这里刻意不跟踪
- 	// 整个会话 goroutine：会话收尾还要走隧道 sendClose，而 getConn 持全局
-@@ -86,6 +87,11 @@ type RealtimeServer struct {
- 	tokenSlots [tokenSlotCount]sync.Mutex
- }
- 
-+// SetAdmissionHook attaches an optional overlay-owned session admission policy.
-+func (s *RealtimeServer) SetAdmissionHook(hook AdmissionHook) {
-+	s.admission = hook
-+}
-+
- // tokenSlotCount 是所有权临界区的条纹数。取足够大的 2 的幂，让 hash 分布均匀。
- const tokenSlotCount = 64
- 
-@@ -320,6 +326,20 @@ func (s *RealtimeServer) handleConn(nc net.Conn) {
- 		}
- 		return
- 	}
-+	var sessionMetadata *tunnel.SessionMetadata
-+	if s.admission != nil {
-+		metadata, reason, ok := s.admission.Admit(context.Background(), info.Userid, reconnect)
-+		if !ok {
-+			rtAuthFailures.Inc()
-+			log.Warn("会话扩展准入拒绝", "reason", reason, "reconnect", reconnect)
-+			return
-+		}
-+		if metadata != nil {
-+			metadata.LoginEpoch = info.LoginEpoch
-+		}
-+		sessionMetadata = metadata
-+	}
-+
- 	log = log.With("userid", info.Userid)
- 	log.Info("认证通过",
- 		"token_len", len(token), "reconnect", reconnect)
-@@ -431,7 +451,7 @@ func (s *RealtimeServer) handleConn(nc net.Conn) {
- 	defer s.sids.Delete(sess.id)
- 
- 	// 通知主服开新会话
--	if err := s.tm.sendOpen(sess.id, token, sess.userid, reconnect, remoteIP(remote)); err != nil {
-+	if err := s.tm.sendOpen(sess.id, token, sess.userid, reconnect, remoteIP(remote), sessionMetadata); err != nil {
- 		log.Error("隧道 OPEN 失败，断开客户端", "err", err)
- 		return
- 	}
-diff --git a/internal/gateway/store.go b/internal/gateway/store.go
-index b85512cf..a121b888 100644
---- a/internal/gateway/store.go
-+++ b/internal/gateway/store.go
-@@ -21,9 +21,10 @@ import (
- 
- // TokenInfo 登录签发的会话凭据信息。
- type TokenInfo struct {
--	Userid   int64  `json:"userid"`
--	IssuedAt int64  `json:"issued_at"`
--	Region   string `json:"region"`
-+	LoginEpoch int64  `json:"login_epoch,omitempty"`
-+	Userid     int64  `json:"userid"`
-+	IssuedAt   int64  `json:"issued_at"`
-+	Region     string `json:"region"`
- }
- 
- // Handoff 重连接管状态：RC4 双向流 + 出帧 wire_id 计数。
-diff --git a/internal/gateway/tunnelclient.go b/internal/gateway/tunnelclient.go
-index 0d192fb1..9d82ea5a 100644
---- a/internal/gateway/tunnelclient.go
-+++ b/internal/gateway/tunnelclient.go
-@@ -88,7 +88,12 @@ type TunnelManager struct {
- 	// 但别人已经换上新连接」。只看 m.conn 指针不够：send() 写失败时会先把
- 	// m.conn 清成 nil 再关连接，此时读循环看到 nil 既可能是「没有新连接」，
- 	// 也可能是「新连接刚被别处换走」，两种情形处理方式相反。
--	gen uint64
-+	gen       uint64
-+	rpcMu     sync.Mutex
-+	eventMu   sync.RWMutex
-+	eventSink func(tunnel.ServerEvent)
-+	rpcSeq    uint64
-+	rpcCalls  map[string]map[uint64]chan tunnel.RPCResponse
- 
- 	// tl 是本实例持有的隧道指标句柄：构造时确定，之后只由本实例的拨号路径、
- 	// 读循环与 send 访问。同一观测注册表下多个实例共用同一份句柄，句柄本身
-@@ -103,7 +108,11 @@ var errTunnelClosed = errors.New("隧道已关闭")
- func NewTunnelManager(addr, psk string, log *slog.Logger, obs *metrics.Server, onState func(up bool)) *TunnelManager {
- 	tl := tunnelMetricsFor(tunnelRegistryOf(obs))
- 	tl.up.Set(0)
--	return &TunnelManager{addr: addr, psk: psk, log: log, onState: onState, tl: tl}
-+	return &TunnelManager{
-+		addr: addr, psk: psk, log: log, onState: onState,
-+		rpcCalls: make(map[string]map[uint64]chan tunnel.RPCResponse),
-+		tl:       tl,
-+	}
- }
- 
- // SetGateway 绑定 realtime 服务（收下行记录时派发）。
-@@ -261,15 +270,24 @@ func (m *TunnelManager) readLoop(c *tunnel.Conn, gen uint64) {
- 			}
- 		case tunnel.TypePing:
- 			_ = c.WriteRecord(tunnel.TypePong, 0, nil)
--		case tunnel.TypeOpen, tunnel.TypePong:
--			// 网关不收 OPEN；PONG 忽略
-+		case tunnel.TypeRPCResponse:
-+			var response tunnel.RPCResponse
-+			if json.Unmarshal(payload, &response) == nil {
-+				if channel := m.takeRPC(response.ID, sid); channel != nil {
-+					channel <- response
-+				}
-+			}
-+		case tunnel.TypeServerEvent:
-+			m.dispatchServerEvent(payload)
-+		case tunnel.TypeOpen, tunnel.TypePong, tunnel.TypeRPCRequest:
-+			// 网关不处理 server-originated OPEN/RPC request。
- 		}
- 	}
- }
- 
- // sendOpen 发送 OPEN。
--func (m *TunnelManager) sendOpen(sid uint64, token string, userid int64, reconnect bool, clientIP string) error {
--	op := tunnel.OpenPayload{Token: token, Userid: userid, Reconnect: reconnect, ClientIP: clientIP}
-+func (m *TunnelManager) sendOpen(sid uint64, token string, userid int64, reconnect bool, clientIP string, metadata *tunnel.SessionMetadata) error {
-+	op := tunnel.OpenPayload{Token: token, Userid: userid, Reconnect: reconnect, ClientIP: clientIP, Metadata: metadata}
- 	b, err := json.Marshal(op)
- 	if err != nil {
- 		return err
 diff --git a/internal/store/repos2.go b/internal/store/repos2.go
 index aad80a99..64ed2e0d 100644
 --- a/internal/store/repos2.go
@@ -2811,18 +2506,10 @@ index 3f335c64..f74af619 100644
  	if err != nil {
  		return nil, err
 diff --git a/internal/tunnel/tunnel.go b/internal/tunnel/tunnel.go
-index d8a63f2b..485ea1a1 100644
+index af129e23..9d04f6aa 100644
 --- a/internal/tunnel/tunnel.go
 +++ b/internal/tunnel/tunnel.go
-@@ -19,6 +19,7 @@
- package tunnel
- 
- import (
-+	"context"
- 	"crypto/hmac"
- 	"crypto/sha256"
- 	"encoding/binary"
-@@ -36,17 +37,21 @@ const (
+@@ -37,6 +37,7 @@ const (
  
  	maxRecordPayload = 32 << 20 // 32MB（1/4 LZMA 大包 ~2.3MB，留余量）
  	handshakeTimeout = 5 * time.Second
@@ -2830,55 +2517,7 @@ index d8a63f2b..485ea1a1 100644
  )
  
  // RecordType 记录类型。
- type RecordType uint8
- 
- const (
--	TypeOpen  RecordType = 0x01
--	TypeData  RecordType = 0x02
--	TypeClose RecordType = 0x03
--	TypePing  RecordType = 0x04
--	TypePong  RecordType = 0x05
-+	TypeOpen        RecordType = 0x01
-+	TypeData        RecordType = 0x02
-+	TypeClose       RecordType = 0x03
-+	TypePing        RecordType = 0x04
-+	TypePong        RecordType = 0x05
-+	TypeRPCRequest  RecordType = 0x06
-+	TypeRPCResponse RecordType = 0x07
-+	TypeServerEvent RecordType = 0x08
- )
- 
- func (t RecordType) String() string {
-@@ -61,6 +66,12 @@ func (t RecordType) String() string {
- 		return "PING"
- 	case TypePong:
- 		return "PONG"
-+	case TypeRPCRequest:
-+		return "RPC_REQUEST"
-+	case TypeRPCResponse:
-+		return "RPC_RESPONSE"
-+	case TypeServerEvent:
-+		return "SERVER_EVENT"
- 	}
- 	return fmt.Sprintf("0x%02x", uint8(t))
- }
-@@ -71,10 +82,11 @@ const BanNoticePrefix = "banned\x00"
- 
- // OpenPayload OPEN 记录的 payload。
- type OpenPayload struct {
--	Token     string `json:"token"`
--	Userid    int64  `json:"userid"`
--	Reconnect bool   `json:"reconnect"`
--	ClientIP  string `json:"client_ip"`
-+	Token     string           `json:"token"`
-+	Userid    int64            `json:"userid"`
-+	Reconnect bool             `json:"reconnect"`
-+	ClientIP  string           `json:"client_ip"`
-+	Metadata  *SessionMetadata `json:"metadata,omitempty"`
- }
- 
- var ErrClosed = errors.New("tunnel: connection closed")
-@@ -153,29 +165,72 @@ func newConn(nc net.Conn, name string) *Conn {
+@@ -164,29 +165,72 @@ func newConn(nc net.Conn, name string) *Conn {
  
  // WriteRecord 写一条记录（并发安全）。
  func (c *Conn) WriteRecord(t RecordType, sessionID uint64, payload []byte) error {
