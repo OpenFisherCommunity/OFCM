@@ -4,6 +4,8 @@
 
 ## 使用
 
+1.0.1 适用于 RF4 4.0.25034。书签只在本次水域访问中有效，切图、退出或更换角色时清除。先前打开的传送确认框随之失效。
+
 | 操作 | 效果 |
 |---|---|
 | 打开纸图，鼠标悬停 | 游戏按内置公式实时计算悬停处坐标（左下角 `x:y` 显示） |
@@ -24,7 +26,7 @@
    "x:y" 显示但不落盘，mod 按同款公式自行计算：
    `RUIRoot.giaimnofkod(Input.mousePosition, m_texture)`
    → `(局部 - texturePapermapOffset) / texturePapermapScale / 5`
-2. **点击判定**：右键松开帧（`GetMouseButtonUp(1)`）取 150ms 内的最近悬停坐标。
+2. **点击判定**：右键松开帧（`GetMouseButtonUp(1)`）取 600ms 内的最近悬停坐标。
    左键不触发，避免与界面操作冲突。
 3. **世界换算**：`世界 = (地图X × 5, 地图Z × 5)`——已实测校准：物理 (-25, 30)
    显示为 "-5:06"；反编译佐证 `deghjmihlcf.imbonfobidc`（地图空间）与

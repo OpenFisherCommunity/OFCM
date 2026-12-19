@@ -81,6 +81,13 @@ public sealed class MapClickHook
         _context.Ui.Notify("地图点击传送未启用：运行 !tp-probe 探测后在 settings 钉名，或改用 !tp 命令", 10);
     }
 
+    internal void ResetHover()
+    {
+        _lastConverted = null;
+        _lastLabelScanAt = float.NegativeInfinity;
+        _labelScanFailed = false;
+    }
+
     public void Uninstall()
     {
         if (!Installed)
@@ -263,7 +270,7 @@ public sealed class MapClickHook
         {
             return ctor.Invoke(new object[] { x, y });
         }
-        var vector = Activator.CreateInstance(vectorType);
+        var vector = Activator.CreateInstance(vectorType) ?? throw new InvalidOperationException($"无法创建 {vectorType.Name}");
         foreach (var (name, value) in new[] { ("x", x), ("y", y) })
         {
             vectorType.GetField(name)?.SetValue(vector, value);

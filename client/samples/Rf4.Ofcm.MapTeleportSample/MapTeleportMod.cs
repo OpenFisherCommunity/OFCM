@@ -24,6 +24,28 @@ public sealed class MapTeleportMod : Rf4ModBase
     private MapClickHook? _clickHook;
     private readonly Dictionary<string, (double X, double Y, double Z)> _bookmarks =
         new(StringComparer.OrdinalIgnoreCase);
+    private bool _inSession;
+    private int _visit;
+
+    private void ResetVisit()
+    {
+        _visit++;
+        _bookmarks.Clear();
+        _clickHook?.ResetHover();
+    }
+
+    public override void OnSessionStarted(ISessionContext session)
+    {
+        ResetVisit();
+        _inSession = session.IsPrivateServer;
+        if (_inSession) _clickHook?.TryInstall();
+    }
+
+    public override void OnSessionEnded(ISessionContext session)
+    {
+        _inSession = false;
+        ResetVisit();
+    }
 
     public override void OnLoad(IModContext context)
     {
@@ -34,17 +56,22 @@ public sealed class MapTeleportMod : Rf4ModBase
             description: "OFCM map teleport: save/current-position bookmarks and paper-map click teleport.",
             usage: "!tp save <名字> · !tp <名字> · !tp list · !tp del <名字>");
         _clickHook = new MapClickHook(context, OnWorldClicked);
-        _clickHook.TryInstall();
+        context.Events.Subscribe<SceneChangedEvent>(_ => ResetVisit());
+        context.Chat.Register("tp-probe", _ =>
+        {
+            MapClickHook.RunProbe(context);
+            return ChatCommandResult.HandledLocal();
+        }, description: "List available paper map widgets.");
         context.Logger.Info("Map teleport sample loaded (Fisher.oaihfdcbafc placement).");
     }
 
     public override void OnShutdown()
     {
+        _inSession = false;
+        ResetVisit();
         _clickHook?.Uninstall();
-        if (_context is not null)
-        {
-            _context.Logger.Info("Map teleport sample shutting down.");
-        }
+        _clickHook = null;
+        _context = null;
     }
 
     // ---- 聊天命令（主线程同步段：位置写入在这里直接执行）----
@@ -55,6 +82,8 @@ public sealed class MapTeleportMod : Rf4ModBase
         {
             return ChatCommandResult.NotHandled;
         }
+        if (!_inSession)
+            return ChatCommandResult.HandledLocal("请先进入单机水域，再使用地图传送。");
         var args = command.Arguments;
         if (args.Count == 0 || args[0].Equals("list", StringComparison.OrdinalIgnoreCase))
         {
@@ -103,7 +132,8 @@ public sealed class MapTeleportMod : Rf4ModBase
 
     private ChatCommandResult SaveBookmark(string name)
     {
-        var current = PlayerPositionWriter.ReadCurrentPosition(_context!, out var error);
+        if (_context is null) return ChatCommandResult.NotHandled;
+        var current = PlayerPositionWriter.ReadCurrentPosition(_context, out var error);
         if (current is null)
         {
             _context.Logger.Warn($"读取当前位置失败: {error}");
@@ -131,10 +161,8 @@ public sealed class MapTeleportMod : Rf4ModBase
 
     private void OnWorldClicked(double mapX, double mapZ)
     {
-        if (_context is null)
-        {
-            return;
-        }
+        if (!_inSession || _context is null) return;
+        var visit = _visit;
         // 地图坐标 → 物理（世界）坐标换算：物理 (x, z) 在地图上显示为
         // (x/5, z/5)——实测传送物理 (-25, 30) 时小地图显示 "-5:06"，
         // 实测点 (90, 116) 落地物理 (450, 580) 后显示 "90:116"，两例一致：
@@ -148,6 +176,7 @@ public sealed class MapTeleportMod : Rf4ModBase
             $"传送到点击位置？\n地图 ({mapX:F0}, {mapZ:F0}) → 世界 ({worldX:F1}, {worldZ:F1})",
             () =>
             {
+                if (!_inSession || _visit != visit || _context is null) return;
                 // 落地高度 = max(当前高度, 目标地形高度 + 0.5)：
                 //   - 传到高处：站在目标地面之上；
                 //   - 传到低处/水面：悬空（不拒绝任何位置，游戏允许悬停）；

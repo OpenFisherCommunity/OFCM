@@ -1,9 +1,9 @@
 {
   "id": "community.ofcm.map-teleport",
   "name": "OFCM Map Teleport Sample",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "apiVersion": "0.8.0",
-  "gameVersion": "*",
+  "gameVersion": "4.0.25034",
   "scope": "player",
   "enabled": true,
   "dependencies": [],
@@ -17,6 +17,7 @@
       "content/maps.json"
     ],
     "capabilities": [
+      "chat.commands",
       "content.maps",
       "ui.native-panels"
     ],
@@ -39,6 +40,6 @@
     "clickTypeName": "RF4.Client.UI.RUIPaperMapWidget",
     "clickMethodName": "ogigapphnhg",
     "playerTypeName": "",
-    "debug": "true"
+    "debug": "false"
   }
 }
