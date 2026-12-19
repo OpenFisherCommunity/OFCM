@@ -6,6 +6,8 @@ OFCM 不包含、不打包，也不修改维护 `rf4_server_simulator` 本体。
 
 以 [upstream.lock.json](../server/overlay/upstream.lock.json) 的 `commit` 为准。`ref` 记录该提交的来源，`stableRelease` 仅作正式版参考。升级时请使用干净的上游检出，同时重建 `cmd/ofcm-gateway` 和 `cmd/ofcm-gameserver`。
 
+Hub 构建增强版时，四个程序共用同一组 `rf4server/internal/buildinfo` 链接参数。`Version` 和 `GitCommit` 对应 RF4SS 基线版本与实际模拟器提交，`OverlayCommit` 和 `OverlayAPI` 对应 OFCM 提交与客户端 API。网关和主服的启动日志分别记录这两组信息。三个常驻服务通过已有观测端口的 `GET /buildinfo` 报告进程名、PID 和构建信息。未注入的增强层字段会省略，不能从启动器版本推断。就绪状态仍由 `/readyz` 提供。
+
 ## 登录与实时会话
 
 网关在 RF4SS 的登录 HTTPS 端口处理内容协商，`ofcmgateway.Admission` 通过 `SetAdmissionHook` 校验已认证玩家的内容绑定。启用强制协商时，未完成协商的连接会在宽限期结束后被拒绝。可选模式仍允许没有 Mod 的玩家进入。
@@ -20,7 +22,7 @@ RF4SS 负责签发同一批次的两枚凭据，在停服时取消并等待准�
 
 ## 向玩家发送事件
 
-Mod 返回 `publishEvent` 动作后，OFCM 检查 `events.publish`、对应内容能力、事件名和 64 KiB 正文上限。宿主直接通过 RF4SS 的 `Server.PublishServerEvent` 发送。网关按玩家分发，同一玩家在同一网关有多个会话时只收到一条记录。目标离线时返回错误，多网关部分投递失败时不能假定所有网关都未收到。
+Mod 返回 `publishEvent` 动作后，OFCM 检查 `events.publish`、对应内容能力、事件名和 64 KiB 正文上限。宿主通过 RF4SS 的 `Server.PublishServerEventContext` 发送，等待共享隧道写入时可随运行时取消。网关按玩家分发，同一玩家在同一网关有多个会话时只收到一条记录。目标离线时返回错误，多网关部分投递失败时不能假定所有网关都未收到。
 
 物品、聊天和状态动作的执行器也由 OFCM 运行时持有。主服不再保存专用动作执行器，overlay 无需操作会话的发送锁或连接。
 

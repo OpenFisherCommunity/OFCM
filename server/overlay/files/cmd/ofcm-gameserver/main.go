@@ -50,6 +50,7 @@ func run() int {
 	log := logging.New(cfg.Log.Level, cfg.Log.Format)
 	log.Info("gameserver 启动",
 		"version", buildinfo.Version, "commit", buildinfo.GitCommit,
+		"overlay_commit", buildinfo.OverlayCommit, "overlay_api", buildinfo.OverlayAPI,
 		"env", cfg.Env, "tunnel", cfg.Game.Tunnel.Addr)
 	wireStatus, err := gameserver.ConfigureConfigWire(cfg.Gateway.OFCM.ModsDirectory)
 	if err != nil {
