@@ -2110,7 +2110,7 @@ index df483849..24a23056 100644
  	// 会停留在「载入个人资料」且无法被主服本地 Close 踢出。
  	if sess.Closed() || s.CheckBanned(sess) {
 diff --git a/internal/gameserver/session.go b/internal/gameserver/session.go
-index 04d533f7..ff53bbf4 100644
+index 3ff52858..b9d38d9a 100644
 --- a/internal/gameserver/session.go
 +++ b/internal/gameserver/session.go
 @@ -35,6 +35,9 @@ type Session struct {
@@ -2123,7 +2123,7 @@ index 04d533f7..ff53bbf4 100644
  	tunnel            *tunnel.Conn
  	sendMu            sync.Mutex
  	locationPushOnce  sync.Once
-@@ -375,6 +378,9 @@ func (s *Session) closeLocal(reason string) bool {
+@@ -376,6 +379,9 @@ func (s *Session) closeLocal(reason string) bool {
  	if !s.closed.CompareAndSwap(false, true) {
  		return false
  	}
@@ -2505,3 +2505,100 @@ index 3f335c64..f74af619 100644
  	rows, err := d.SQL.QueryContext(ctx, q, args...)
  	if err != nil {
  		return nil, err
+diff --git a/internal/tunnel/tunnel.go b/internal/tunnel/tunnel.go
+index af129e23..9d04f6aa 100644
+--- a/internal/tunnel/tunnel.go
++++ b/internal/tunnel/tunnel.go
+@@ -37,6 +37,7 @@ const (
+ 
+ 	maxRecordPayload = 32 << 20 // 32MB（1/4 LZMA 大包 ~2.3MB，留余量）
+ 	handshakeTimeout = 5 * time.Second
++	rpcWriteTimeout  = 30 * time.Second
+ )
+ 
+ // RecordType 记录类型。
+@@ -164,29 +165,72 @@ func newConn(nc net.Conn, name string) *Conn {
+ 
+ // WriteRecord 写一条记录（并发安全）。
+ func (c *Conn) WriteRecord(t RecordType, sessionID uint64, payload []byte) error {
+-	select {
+-	case <-c.closed:
+-		return ErrClosed
+-	default:
++	return c.WriteRecordContext(context.Background(), t, sessionID, payload)
++}
++
++// WriteRecordContext 在共享写锁上提供可取消的记录写入。RPC 保持已开始帧
++// 完整写出的语义，服务事件允许动作上下文取消阻塞写入。
++func (c *Conn) WriteRecordContext(ctx context.Context, t RecordType, sessionID uint64, payload []byte) error {
++	if ctx == nil {
++		ctx = context.Background()
+ 	}
+ 	if len(payload) > maxRecordPayload {
+ 		return fmt.Errorf("tunnel: payload 过大 %d", len(payload))
+ 	}
+ 	c.wmu.Lock()
+ 	defer c.wmu.Unlock()
+-	head := make([]byte, 0, 13)
+-	head = binary.LittleEndian.AppendUint32(head, uint32(9+len(payload)))
+-	head = append(head, byte(t))
+-	head = binary.LittleEndian.AppendUint64(head, sessionID)
+-	if _, err := c.nc.Write(head); err != nil {
++	select {
++	case <-c.closed:
++		return ErrClosed
++	default:
++	}
++	if err := ctx.Err(); err != nil {
+ 		return err
+ 	}
+-	if len(payload) > 0 {
+-		if _, err := c.nc.Write(payload); err != nil {
++	stopCancel := func() bool { return true }
++	if t == TypeServerEvent {
++		stopCancel = context.AfterFunc(ctx, func() { _ = c.nc.SetWriteDeadline(time.Now()) })
++	}
++	defer func() {
++		stopCancel()
++		if err := c.nc.SetWriteDeadline(time.Time{}); err != nil {
++			_ = c.Close()
++		}
++	}()
++	deadline, hasDeadline := ctx.Deadline()
++	if t == TypeRPCRequest || t == TypeRPCResponse {
++		if !hasDeadline {
++			deadline, hasDeadline = time.Now().Add(rpcWriteTimeout), true
++		}
++	}
++	if hasDeadline {
++		if err := c.nc.SetWriteDeadline(deadline); err != nil {
++			_ = c.Close()
+ 			return err
+ 		}
+ 	}
+-	return nil
++	var head [13]byte
++	binary.LittleEndian.PutUint32(head[:4], uint32(9+len(payload)))
++	head[4] = byte(t)
++	binary.LittleEndian.PutUint64(head[5:], sessionID)
++	n, err := c.nc.Write(head[:])
++	if err == nil && n != len(head) {
++		err = io.ErrShortWrite
++	}
++	if err == nil && len(payload) > 0 {
++		n, err = c.nc.Write(payload)
++		if err == nil && n != len(payload) {
++			err = io.ErrShortWrite
++		}
++	}
++	if err == nil {
++		return nil
++	}
++	_ = c.Close()
++	if ctxErr := ctx.Err(); ctxErr != nil {
++		return ctxErr
++	}
++	return err
+ }
+ 
+ // ReadRecord 读一条记录（阻塞）。并发读不安全：每条连接约定单读 goroutine。

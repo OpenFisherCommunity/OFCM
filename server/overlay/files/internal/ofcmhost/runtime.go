@@ -436,7 +436,7 @@ func (r *Runtime) executeActions(ctx context.Context, sidecar Sidecar, eventName
 		}
 		actionType := strings.ToLower(strings.TrimSpace(action.Type))
 		if actionType == "publishevent" {
-			if err := r.publishEvent(sidecar, action); err != nil && r.log != nil {
+			if err := r.publishEventContext(ctx, sidecar, action); err != nil && r.log != nil {
 				r.log.Warn("OFCM sidecar publishEvent 失败", "mod", sidecar.ModID, "err", err)
 			}
 			continue
@@ -492,6 +492,10 @@ func (r *Runtime) scheduleTimer(sidecar Sidecar, action ofcmplugin.Action) {
 }
 
 func (r *Runtime) publishEvent(sidecar Sidecar, action ofcmplugin.Action) error {
+	return r.publishEventContext(r.ctx, sidecar, action)
+}
+
+func (r *Runtime) publishEventContext(ctx context.Context, sidecar Sidecar, action ofcmplugin.Action) error {
 	if !sidecar.HasCapability("events.publish") {
 		return fmt.Errorf("sidecar lacks events.publish capability")
 	}
@@ -512,7 +516,7 @@ func (r *Runtime) publishEvent(sidecar Sidecar, action ofcmplugin.Action) error 
 	if len(payload.Payload) > 64<<10 {
 		return fmt.Errorf("OFCM event payload too large")
 	}
-	err := r.server.PublishServerEvent(tunnel.ServerEvent{
+	err := r.server.PublishServerEventContext(ctx, tunnel.ServerEvent{
 		UserID: payload.UserID, ModID: modID, Event: name, Payload: payload.Payload,
 	})
 	if err == nil && r.log != nil {
