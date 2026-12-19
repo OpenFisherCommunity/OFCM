@@ -1,7 +1,7 @@
 #Requires -Version 7.2
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('Client','Sdk','Staging')][string]$Target,
+    [Parameter(Mandatory)][ValidateSet('Client','Sdk','Staging','Interop')][string]$Target,
     [ValidateSet('Debug','Release')][string]$Configuration = 'Release',
     [string]$ArtifactName,
     [string]$UnityInteropRoot,
@@ -21,9 +21,9 @@ $api = [regex]::Match((Get-Content "$client\src\Rf4.Ofcm.Api\OfcmApi.cs" -Raw), 
 if (!$api) { throw 'Cannot determine API version' }
 $requirements = Get-Content "$client\tools\Rf4.Ofcm.Cli\runtime-requirements.json" -Raw | ConvertFrom-Json
 $game = $requirements.gameVersion
-$Target = 'Client','Sdk','Staging' | Where-Object { $_ -eq $Target }
+$Target = 'Client','Sdk','Staging','Interop' | Where-Object { $_ -eq $Target }
 $loaderVersion = '6.0.0-be.793+dbc82f0'
-if (!$ArtifactName) { $ArtifactName = "OFCM-$Target-win-x64-$api" }
+if (!$ArtifactName) { $ArtifactName = if ($Target -eq 'Interop') { "ofcm-interop-win-x64-$game" } else { "OFCM-$Target-win-x64-$api" } }
 if ($ArtifactName -notmatch '^[a-z0-9][a-z0-9._-]+$') { throw 'Invalid artifact name' }
 if ($Target -ne 'Staging' -and ($IncludeSampleMod -or $SkipInterop -or $IncludeMetadata -or $MetadataSource)) {
     throw 'Private options require -Target Staging'
@@ -33,6 +33,7 @@ if ($CompileContracts -and ($Target -ne 'Client' -or $UnityInteropRoot)) {
     throw 'Use -CompileContracts only for Client without -UnityInteropRoot.'
 }
 if (!$UnityInteropRoot) { $UnityInteropRoot = "$client\.deps\interop-rf4-$game" }
+if ($Target -eq 'Interop' -and !(Test-Path -LiteralPath $UnityInteropRoot -PathType Container)) { throw "Interop root not found: $UnityInteropRoot" }
 $dist = "$repo\artifacts\$ArtifactName"
 if ((Test-Path $dist) -or (Test-Path "$dist.zip")) { throw "Artifact exists: $dist. Choose another -ArtifactName." }
 $dotnet = "$env:ProgramW6432\dotnet\dotnet.exe"
@@ -194,7 +195,41 @@ function Build-Client {
     }
 }
 
+function Build-Interop {
+    if ($IncludeMetadata -or $IncludeSampleMod -or $CompileContracts -or $SkipInterop) {
+        throw 'Interop packages accept only -UnityInteropRoot.'
+    }
+    $source = (Resolve-Path -LiteralPath $UnityInteropRoot).Path
+    if ((Get-Item -LiteralPath $source).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw 'Interop root must not be a link.'
+    }
+    $required = @($requirements.requiredInterop)
+    if ($required.Count -ne 13 -or ($required | Where-Object { $_ -notmatch '^[A-Za-z0-9_.-]+\.dll$' }).Count) {
+        throw 'Invalid required interop contract.'
+    }
+    $target = New-PackageDirectory "$dist\BepInEx\interop"
+    foreach ($name in $required) {
+        $input = Join-Path $source $name
+        if (!(Test-Path -LiteralPath $input -PathType Leaf)) { throw "Missing interop assembly: $name" }
+        $item = Get-Item -LiteralPath $input -Force
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint -or $item.Length -le 0 -or $item.Length -gt 128MB) {
+            throw "Invalid interop assembly: $name"
+        }
+        try {
+            $assembly = [Reflection.AssemblyName]::GetAssemblyName($item.FullName)
+            if ($assembly.Name -cne [IO.Path]::GetFileNameWithoutExtension($name)) {
+                throw "Assembly identity mismatch: $name"
+            }
+        } catch {
+            throw "Cannot read interop assembly metadata: $name"
+        }
+        Copy-Item -LiteralPath $item.FullName -Destination (Join-Path $target $name)
+    }
+    Copy-Item -LiteralPath "$repo\LICENSE" -Destination "$dist\LICENSE"
+}
+
 function Get-PackageComponent([string]$Path) {
+    if ($Target -eq 'Interop') { return 'interop' }
     if ($Target -eq 'Sdk') { return 'sdk' }
     switch -Regex ($Path) {
         '^(winhttp\.dll|doorstop_config\.ini|\.doorstop_version)$' { return 'framework' }
@@ -211,12 +246,12 @@ function Get-PackageComponent([string]$Path) {
 }
 
 $null = New-PackageDirectory $dist
-if ($Target -eq 'Sdk') { Build-Sdk } else { Build-Client }
+if ($Target -eq 'Sdk') { Build-Sdk } elseif ($Target -eq 'Interop') { Build-Interop } else { Build-Client }
 Copy-Item "$repo\LICENSE" $dist
 $files = foreach ($file in Get-ChildItem $dist -File -Recurse -Force | Sort-Object FullName) {
     $path = [IO.Path]::GetRelativePath($dist,$file.FullName).Replace('\','/')
     if ($file.Name -match '^(GameAssembly\.dll|config\.yaml|\.ofcm-trust\.json)$|\.(pem|key|pfx|p12|db|sqlite3?|log|pyc)$' -or
-        ($Target -ne 'Staging' -and $path -match '^(BepInEx/interop/|BepInEx/unity-libs/|rf4_x64_Data/)|global-metadata.*\.dat$')) {
+        ($Target -notin @('Staging','Interop') -and $path -match '^(BepInEx/interop/|BepInEx/unity-libs/|rf4_x64_Data/)|global-metadata.*\.dat$')) {
         throw "Unexpected package file: $path"
     }
     [ordered]@{
@@ -224,8 +259,8 @@ $files = foreach ($file in Get-ChildItem $dist -File -Recurse -Force | Sort-Obje
         sha256=(Get-FileHash -LiteralPath $file.FullName).Hash.ToLowerInvariant()
     }
 }
-$manifest = [ordered]@{ schema=1; target=$Target; apiVersion=$api; nativeAbi=1; gameVersion=$game; platform='win-x64' }
-if ($Target -ne 'Sdk') {
+$manifest = [ordered]@{ schema=1; target=$Target; component=if ($Target -eq 'Interop') {'ofcm-interop'} else {'ofcm'}; apiVersion=$api; nativeAbi=1; gameVersion=$game; platform='win-x64' }
+if ($Target -notin @('Sdk','Interop')) {
     # Query only our freshly built CLI. Installers can plan offline without executing the archive.
     $report = & "$dist\tools\ofcm\ofcm.exe" validate "$dist\Mods\OFCM" --json | ConvertFrom-Json
     if ($LASTEXITCODE -or !$report.ok -or $report.runtime.apiVersion -cne $api -or
@@ -236,6 +271,16 @@ if ($Target -ne 'Sdk') {
         requiredInterop=$requirements.requiredInterop
         interop=if ($files.component -contains 'interop') { 'bundled' } else { 'local' }
     }
+}
+if ($Target -eq 'Interop') {
+    $manifest.unityVersion = '2022.3.62f3'
+    $manifest.bepInExVersion = $loaderVersion
+    $manifest.requiredInterop = @($requirements.requiredInterop)
+    $manifest.files = $files
+    $manifest | ConvertTo-Json -Depth 7 | Set-Content "$dist\ofcm-interop.json" -Encoding utf8NoBOM
+    [IO.Compression.ZipFile]::CreateFromDirectory($dist, "$dist.zip")
+    Write-Host "Created $dist.zip"
+    return
 }
 # Keep the reproduction baseline for older Hub builds. New clients negotiate by contract.
 $lock = Get-Content -LiteralPath (Join-Path $repo 'server/overlay/upstream.lock.json') -Raw | ConvertFrom-Json
