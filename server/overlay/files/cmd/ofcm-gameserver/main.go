@@ -27,7 +27,6 @@ import (
 )
 
 func attachRuntime(srv *gameserver.Server, sidecars []ofcmhost.Sidecar, log *slog.Logger) {
-	srv.EnableOfcmEquipmentRules()
 	// Built-in RPCs such as shop.buy also serve declarative packs with no sidecar.
 	runtime := ofcmhost.NewRuntime(srv, sidecars, log)
 	srv.SetRPCExecutor(runtime)
@@ -69,15 +68,23 @@ func run() int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	if err := gamehost.Run(ctx, cfg, log, gameHooks(cfg.Gateway.OFCM.ModsDirectory, log)); err != nil {
+		log.Error("gameserver 异常退出", "err", err)
+		return 1
+	}
+	log.Info("gameserver 已退出")
+	return 0
+}
+
+func gameHooks(modsDirectory string, log *slog.Logger) gamehost.Hooks {
 	var installed []ofcmmod.Package
-	var sidecars []ofcmhost.Sidecar
-	hooks := gamehost.Hooks{
+	return gamehost.Hooks{
 		AfterMigrate: func(ctx context.Context, db *store.DB) error {
 			if err := ofcmschema.Apply(ctx, db.SQL); err != nil {
 				return fmt.Errorf("OFCM 迁移失败: %w", err)
 			}
 			var err error
-			installed, err = ofcmhost.InstallServerMods(ctx, db, cfg.Gateway.OFCM.ModsDirectory, ofcmmod.ScanOptions{})
+			installed, err = ofcmhost.InstallServerMods(ctx, db, modsDirectory, ofcmmod.ScanOptions{})
 			if err != nil {
 				return fmt.Errorf("OFCM Server Mod 安装失败: %w", err)
 			}
@@ -90,15 +97,18 @@ func run() int {
 			}
 			return nil
 		},
-		ConfigureRuntime: func(ctx context.Context, runtime gamehost.Runtime) (func(), error) {
+		ConfigureRuntime: func(_ context.Context, runtime gamehost.Runtime) (func(), error) {
 			srv := runtime.Server
 			srv.SetActionExecutor(ofcmgameserver.NewExecutor(srv))
-			var err error
-			sidecars, err = ofcmhost.StartSidecars(ctx, installed, os.Stderr)
+			srv.EnableOfcmEquipmentRules()
+			return nil, nil
+		},
+		BeforeServe: func(ctx context.Context, runtime gamehost.Runtime) (func(), error) {
+			sidecars, err := ofcmhost.StartSidecars(ctx, installed, os.Stderr)
 			if err != nil {
 				return nil, fmt.Errorf("OFCM Server Mod sidecar 启动失败: %w", err)
 			}
-			attachRuntime(srv, sidecars, log)
+			attachRuntime(runtime.Server, sidecars, log)
 			if len(sidecars) > 0 {
 				ids := make([]string, 0, len(sidecars))
 				for _, sidecar := range sidecars {
@@ -109,11 +119,4 @@ func run() int {
 			return func() { ofcmhost.CloseSidecars(sidecars) }, nil
 		},
 	}
-
-	if err := gamehost.Run(ctx, cfg, log, hooks); err != nil {
-		log.Error("gameserver 异常退出", "err", err)
-		return 1
-	}
-	log.Info("gameserver 已退出")
-	return 0
 }
