@@ -1,5 +1,5 @@
 diff --git a/config.example.yaml b/config.example.yaml
-index 4bf7607..ea3881a 100644
+index 4bf76076..ea3881af 100644
 --- a/config.example.yaml
 +++ b/config.example.yaml
 @@ -36,6 +36,22 @@ gateway:
@@ -36,7 +36,7 @@ index 4bf7607..ea3881a 100644
 +# RF4_GATEWAY_OFCM_HANDSHAKE_GRACE_SEC、RF4_GATEWAY_OFCM_MAX_REQUEST_BYTES、
 +# RF4_GATEWAY_OFCM_API_VERSION、RF4_GATEWAY_OFCM_GAME_VERSION。
 diff --git a/internal/admin/features.go b/internal/admin/features.go
-index a3c8257..b98ee81 100644
+index a3c82572..b98ee811 100644
 --- a/internal/admin/features.go
 +++ b/internal/admin/features.go
 @@ -35,6 +35,15 @@ type catalogGroup struct {
@@ -109,7 +109,7 @@ index a3c8257..b98ee81 100644
  		WHERE ` + strings.Join(conditions, " AND ") + `
  		GROUP BY d.item_id,d.numeric_id
 diff --git a/internal/config/config.go b/internal/config/config.go
-index 0a8fe50..3f12ac6 100644
+index 0a8fe509..3f12ac67 100644
 --- a/internal/config/config.go
 +++ b/internal/config/config.go
 @@ -63,6 +63,7 @@ type Gateway struct {
@@ -177,7 +177,7 @@ index 0a8fe50..3f12ac6 100644
  
  // CheckMaxConns 校验 realtime 最大并发连接数。
 diff --git a/internal/gameserver/cast_distance.go b/internal/gameserver/cast_distance.go
-index b69d8a8..2e69e69 100644
+index b69d8a8f..2e69e69f 100644
 --- a/internal/gameserver/cast_distance.go
 +++ b/internal/gameserver/cast_distance.go
 @@ -653,7 +653,7 @@ func (s *Server) castDistanceForRig(ctx context.Context, uid int64, rodGUID stri
@@ -190,7 +190,7 @@ index b69d8a8..2e69e69 100644
  	p.PlayerPrimary, p.PlayerSecondary = s.castPlayerCondition(ctx, uid)
  	if p.SpoolCapacityM > 0 && p.LineLengthM > 0 {
 diff --git a/internal/gameserver/cast_distance_inputs.go b/internal/gameserver/cast_distance_inputs.go
-index 33cc456..05fbeba 100644
+index 33cc4567..05fbeba0 100644
 --- a/internal/gameserver/cast_distance_inputs.go
 +++ b/internal/gameserver/cast_distance_inputs.go
 @@ -101,8 +101,9 @@ func (s *Server) castLineStats(ctx context.Context, rodGUID, lineItemID string)
@@ -247,7 +247,7 @@ index 33cc456..05fbeba 100644
  	}
  	// 容量公式见 reelSpoolCapacityM；旧的 0.093 拟合式仅适用于部分细线。
 diff --git a/internal/gameserver/craft_ops.go b/internal/gameserver/craft_ops.go
-index 4b301b6..682ad93 100644
+index 4b301b61..682ad937 100644
 --- a/internal/gameserver/craft_ops.go
 +++ b/internal/gameserver/craft_ops.go
 @@ -947,6 +947,7 @@ func (r *craftRun) consumeExplicitTx(tx *sql.Tx) bool {
@@ -295,7 +295,7 @@ index 4b301b6..682ad93 100644
  					realCat, ok := effectiveCategoryTx(cctx, tx, it.ItemID)
  					match = ok && cats[realCat]
 diff --git a/internal/gameserver/drink_use.go b/internal/gameserver/drink_use.go
-index 60c4ff1..1604fee 100644
+index 60c4ff17..1604feeb 100644
 --- a/internal/gameserver/drink_use.go
 +++ b/internal/gameserver/drink_use.go
 @@ -98,10 +98,14 @@ func (s *Server) useAlcoholDrink(ctx *Ctx) ([]byte, bool) {
@@ -316,7 +316,7 @@ index 60c4ff1..1604fee 100644
  		if isConsumable && !cond.Enabled {
  			isConsumable = false
 diff --git a/internal/gameserver/ecology_baitfirst.go b/internal/gameserver/ecology_baitfirst.go
-index 49d4a7a..30e50b7 100644
+index 49d4a7a3..30e50b75 100644
 --- a/internal/gameserver/ecology_baitfirst.go
 +++ b/internal/gameserver/ecology_baitfirst.go
 @@ -107,6 +107,16 @@ func (s *Server) baitFirstTier(fishKey, baitID string, c fishRollContext) int {
@@ -337,7 +337,7 @@ index 49d4a7a..30e50b7 100644
  	best, found := baitfirst.TierBad, false
  	for _, e := range ev {
 diff --git a/internal/gameserver/econ_market.go b/internal/gameserver/econ_market.go
-index 47f4da6..460f5a4 100644
+index 47f4da62..460f5a4d 100644
 --- a/internal/gameserver/econ_market.go
 +++ b/internal/gameserver/econ_market.go
 @@ -322,7 +322,13 @@ func hMarketRate(ctx *Ctx) ([]byte, bool) {
@@ -515,7 +515,7 @@ index 47f4da6..460f5a4 100644
  			return nil, false // 交给兜底链
  		}
 diff --git a/internal/gameserver/fish_bite_environment.go b/internal/gameserver/fish_bite_environment.go
-index f17fdeb..03facf2 100644
+index f17fdeb4..03facf2c 100644
 --- a/internal/gameserver/fish_bite_environment.go
 +++ b/internal/gameserver/fish_bite_environment.go
 @@ -79,9 +79,13 @@ func (s *Server) prepareFishRollRuntime(ctx context.Context, c *fishRollContext,
@@ -549,7 +549,7 @@ index f17fdeb..03facf2 100644
  		if c.hasPos && !c.playerPosOnly && (c.query == nil || !c.query.regional) {
  			// 只在真源命中时覆盖：真源 miss 时 measured 保持 0（未知），
 diff --git a/internal/gameserver/fish_hunt.go b/internal/gameserver/fish_hunt.go
-index b249016..15f56a2 100644
+index b249016f..15f56a22 100644
 --- a/internal/gameserver/fish_hunt.go
 +++ b/internal/gameserver/fish_hunt.go
 @@ -899,6 +899,13 @@ func (s *Server) sampleHuntBand(ctx context.Context, key string, grade int64, mo
@@ -567,7 +567,7 @@ index b249016..15f56a2 100644
  	if w < 1 {
  		w = 1
 diff --git a/internal/gameserver/fish_query_weight.go b/internal/gameserver/fish_query_weight.go
-index 5b72447..abddf12 100644
+index 5b724472..abddf12d 100644
 --- a/internal/gameserver/fish_query_weight.go
 +++ b/internal/gameserver/fish_query_weight.go
 @@ -143,16 +143,19 @@ func (s *Server) weightModelDB(ctx context.Context, key string, modeMult, scale,
@@ -593,7 +593,7 @@ index 5b72447..abddf12 100644
  			return fishWeightLaw{scale: scale, capG: capG, roundedSurvival: model.survival}
  		}
 diff --git a/internal/gameserver/fish_zone.go b/internal/gameserver/fish_zone.go
-index 3abdbbe..c1ee3d7 100644
+index 3abdbbe8..c1ee3d7d 100644
 --- a/internal/gameserver/fish_zone.go
 +++ b/internal/gameserver/fish_zone.go
 @@ -186,13 +186,20 @@ func fishZoneFactorForPoint(zones []store.FishZone, x, z float64, key string) fl
@@ -620,7 +620,7 @@ index 3abdbbe..c1ee3d7 100644
  	var excl, boost []store.FishZone
  	for _, z := range hits {
 diff --git a/internal/gameserver/fishing.go b/internal/gameserver/fishing.go
-index baa8f4f..02ec5d5 100644
+index baa8f4fb..02ec5d5f 100644
 --- a/internal/gameserver/fishing.go
 +++ b/internal/gameserver/fishing.go
 @@ -27,6 +27,7 @@ type FishState struct {
@@ -718,7 +718,7 @@ index baa8f4f..02ec5d5 100644
  	}
  	return spawnLevelKey
 diff --git a/internal/gameserver/fishing_bait_rules.go b/internal/gameserver/fishing_bait_rules.go
-index b35f688..d023b69 100644
+index b35f6882..d023b69f 100644
 --- a/internal/gameserver/fishing_bait_rules.go
 +++ b/internal/gameserver/fishing_bait_rules.go
 @@ -609,6 +609,18 @@ func (s *Server) filterFishBaitSet(loc string, ids []string, keys []string, weig
@@ -741,7 +741,7 @@ index b35f688..d023b69 100644
  			// 长短名的严格清单和动作条件可能不同，内置规则沿用全局选名。
  			r, ok := lookupStrictFishBaitRule(names.global[key])
 diff --git a/internal/gameserver/fishing_persist.go b/internal/gameserver/fishing_persist.go
-index 07b141c..30b5538 100644
+index 07b141c1..30b5538d 100644
 --- a/internal/gameserver/fishing_persist.go
 +++ b/internal/gameserver/fishing_persist.go
 @@ -125,16 +125,24 @@ func fishingStateSnapshot(st *FishState) *store.FishingState {
@@ -801,7 +801,7 @@ index 07b141c..30b5538 100644
  			st.persist.recoverPending = true
  		}
 diff --git a/internal/gameserver/fishing_rods.go b/internal/gameserver/fishing_rods.go
-index 0e99426..d23329f 100644
+index 0e99426f..d23329fd 100644
 --- a/internal/gameserver/fishing_rods.go
 +++ b/internal/gameserver/fishing_rods.go
 @@ -86,6 +86,7 @@ func (s *Server) fishingStateForRod(uid int64, guid string) *FishState {
@@ -813,7 +813,7 @@ index 0e99426..d23329f 100644
  		st.PosSessionID, st.PosLevel = current.PosSessionID, current.PosLevel
  		st.BoatUntil, st.BoatBoardAt, st.BoatOffAt = current.BoatUntil, current.BoatBoardAt, current.BoatOffAt
 diff --git a/internal/gameserver/fishing_roll_cache.go b/internal/gameserver/fishing_roll_cache.go
-index 8091b0f..4434dba 100644
+index 8091b0f9..4434dba9 100644
 --- a/internal/gameserver/fishing_roll_cache.go
 +++ b/internal/gameserver/fishing_roll_cache.go
 @@ -8,6 +8,7 @@ import (
@@ -1024,7 +1024,7 @@ index 8091b0f..4434dba 100644
  	cache.fishEcology[key] = profile
  	cache.fishEcologyLoaded[key] = true
 diff --git a/internal/gameserver/fishing_weather_context.go b/internal/gameserver/fishing_weather_context.go
-index 20302b7..88ebcb7 100644
+index 20302b7c..88ebcb7e 100644
 --- a/internal/gameserver/fishing_weather_context.go
 +++ b/internal/gameserver/fishing_weather_context.go
 @@ -1,7 +1,6 @@
@@ -1091,7 +1091,7 @@ index 20302b7..88ebcb7 100644
  	if !ok {
  		return fishingWeather{kind: -1}
 diff --git a/internal/gameserver/gear_physics.go b/internal/gameserver/gear_physics.go
-index 9914ad6..1c890e2 100644
+index 9914ad6b..1c890e2c 100644
 --- a/internal/gameserver/gear_physics.go
 +++ b/internal/gameserver/gear_physics.go
 @@ -70,9 +70,11 @@ const (
@@ -1197,7 +1197,7 @@ index 9914ad6..1c890e2 100644
  	out.Leader, out.LeaderDurability = s.itemSystemIDDurabilityByGUID(ctx, out.LeaderGUID)
  	if out.Leader == "" {
 diff --git a/internal/gameserver/handlers.go b/internal/gameserver/handlers.go
-index c3aaae2..bacb5c7 100644
+index c3aaae2b..bacb5c7e 100644
 --- a/internal/gameserver/handlers.go
 +++ b/internal/gameserver/handlers.go
 @@ -95,6 +95,9 @@ func hGameConfigsVersion(ctx *Ctx) ([]byte, bool) {
@@ -1221,7 +1221,7 @@ index c3aaae2..bacb5c7 100644
  	if err != nil {
  		return nil, err
 diff --git a/internal/gameserver/handlers_game.go b/internal/gameserver/handlers_game.go
-index a457b37..f1b6547 100644
+index a457b372..f1b6547f 100644
 --- a/internal/gameserver/handlers_game.go
 +++ b/internal/gameserver/handlers_game.go
 @@ -81,6 +81,7 @@ func hItemCount(ctx *Ctx) ([]byte, bool) {
@@ -1711,7 +1711,7 @@ index a457b37..f1b6547 100644
  			}
  			changed := anim != st.LastAnim
 diff --git a/internal/gameserver/items.go b/internal/gameserver/items.go
-index dd34659..2a795eb 100644
+index 1b22fcc3..7bbfa851 100644
 --- a/internal/gameserver/items.go
 +++ b/internal/gameserver/items.go
 @@ -118,6 +118,11 @@ var categoryWireClass = map[int64]wireClassEntry{
@@ -1763,7 +1763,7 @@ index dd34659..2a795eb 100644
  		stateFlagsZeroFill(class, obj, def)
  		// 先补齐嵌套子配置，再按定义+条件统一投影物理字段。这里不是“零值兜底”：
  		// 强度、曳力、成色、容器枚举都由权威数据推导，保证发给客户端的树一致。
-@@ -508,6 +525,7 @@ func (s *Server) ItemToTree(ctx context.Context, it *store.Item) (*proto.Value,
+@@ -519,6 +536,7 @@ func (s *Server) ItemToTree(ctx context.Context, it *store.Item) (*proto.Value,
  		// 已迁到独立 KV，启动迁移负责把存量 f1 归位到 lureRetrieveSinkF1。
  		// 这里是纯投影路径，不再改写 wire，也不落库。
  	}
@@ -1771,7 +1771,7 @@ index dd34659..2a795eb 100644
  	ensureFeedMixQty(it, obj.Fields)
  	if it.WireClass == "cddbbllbjim" {
  		s.projectPVAStringer(ctx, it.ItemID, obj.Fields)
-@@ -546,6 +564,10 @@ func (s *Server) materializeInto(ctx context.Context, class string, def *store.I
+@@ -557,6 +575,10 @@ func (s *Server) materializeInto(ctx context.Context, class string, def *store.I
  	switch class {
  	case "dgjinoebdop": // 渔轮 f2..f14
  		fill(reelPartKeys, false)
@@ -1782,7 +1782,7 @@ index dd34659..2a795eb 100644
  	case "oldfpclaabo": // 前导 f1 前导线、f2 连接件、f3 普通主线
  		fill(leaderPartKeys, false)
  		if idx := fieldIdxByCS(class, gearAttrLeaderIn); idx >= 0 && idx < len(obj.Fields) {
-@@ -601,7 +623,7 @@ func normalizeLeaderInnerWire(old *proto.Value) (*proto.Value, bool) {
+@@ -612,7 +634,7 @@ func normalizeLeaderInnerWire(old *proto.Value) (*proto.Value, bool) {
  	if err != nil {
  		return old, false
  	}
@@ -1791,22 +1791,20 @@ index dd34659..2a795eb 100644
  		sourceIdx := fieldIdxByCS(old.Class, targetField.Name)
  		if sourceIdx >= 0 && sourceIdx < len(old.Fields) {
  			obj.Fields[targetField.Idx] = old.Fields[sourceIdx]
-@@ -769,12 +791,8 @@ func (s *Server) canonicalizeNestedItemPhysicalFields(ctx context.Context, class
- 		if setWireFloat(obj.Fields, obj.Class, fieldIdxByCS(obj.Class, csWorkmanship), workmanship) {
- 			changed = true
+@@ -813,6 +835,12 @@ func (s *Server) canonicalizeNestedItemPhysicalFields(ctx context.Context, class
+ 			// 定义查询，不让一个坏的静态行丢掉整棵物品树。
+ 			def, _ = s.DB.GetItemDef(ctx, entry.id)
  		}
--		ni := fieldIdxByCS(obj.Class, csNumericID)
--		if ni < 0 || ni >= len(obj.Fields) || obj.Fields[ni].Num == nil {
--			continue
--		}
--		def, err := s.DB.GetItemDef(ctx, int64(u64Of(obj.Fields[ni].Num)))
--		if err != nil || def == nil {
-+		def := s.nestedItemDef(ctx, obj)
-+		if def == nil {
++		// OFCM factory parts retain their owner's catalog identity in the
++		// parent field. Resolve those entries through the overlay catalog while
++		// keeping the RF4SS batch path for ordinary static parts.
++		if pi := fieldIdxByCS(entry.obj.Class, csParent); pi >= 0 && pi < len(entry.obj.Fields) && entry.obj.Fields[pi].Hex != "" {
++			def = s.nestedItemDef(ctx, entry.obj)
++		}
+ 		if def == nil {
  			continue
  		}
- 		// 手把节与轴承的显式 0 表示已经磨尽，只有字段缺失才按满耐久初始化；
-@@ -858,7 +876,7 @@ func (s *Server) canonicalizeReelStrength(ctx context.Context, it *store.Item, f
+@@ -898,7 +926,7 @@ func (s *Server) canonicalizeReelStrength(ctx context.Context, it *store.Item, f
  	if it == nil || it.WireClass != "dgjinoebdop" {
  		return false
  	}
@@ -1815,7 +1813,7 @@ index dd34659..2a795eb 100644
  		reelRootMissOnce(func(msg string, keys ...any) { s.log.Warn(msg, keys...) }, it.ItemID)
  	}
  	strength, ok := s.reelBreakStrength(ctx, it, fields)
-@@ -1379,7 +1397,7 @@ func (s *Server) reclassifyStoredItem(ctx context.Context, it *store.Item, def *
+@@ -1448,7 +1476,7 @@ func (s *Server) reclassifyStoredItem(ctx context.Context, it *store.Item, def *
  			return false, err
  		}
  		// 换实例类型时保留已挂载铃铛的父引用和共同状态字段。
@@ -1824,7 +1822,7 @@ index dd34659..2a795eb 100644
  			idx := fieldIdxByCS(it.WireClass, field.Name)
  			if idx >= 0 && idx < len(old) && old[idx].Op == obj.Fields[field.Idx].Op {
  				obj.Fields[field.Idx] = old[idx]
-@@ -1561,6 +1579,9 @@ func (s *Server) buildItemInstance(ctx context.Context, uid int64, def *store.It
+@@ -1630,6 +1658,9 @@ func (s *Server) buildItemInstance(ctx context.Context, uid int64, def *store.It
  		return nil, err
  	}
  	it.FieldsJSON = fieldsJSON
@@ -1835,10 +1833,10 @@ index dd34659..2a795eb 100644
  }
  
 diff --git a/internal/gameserver/profilebuild.go b/internal/gameserver/profilebuild.go
-index 113a788..c790c3b 100644
+index 0ce7a0be..e52b838c 100644
 --- a/internal/gameserver/profilebuild.go
 +++ b/internal/gameserver/profilebuild.go
-@@ -1026,3 +1026,16 @@ func (s *Session) newPushContext() (context.Context, context.CancelFunc) {
+@@ -1067,3 +1067,16 @@ func (s *Session) newPushContext() (context.Context, context.CancelFunc) {
  	ctx, cancel := newDBContext()
  	return s.Srv.itemContext(ctx, s.Userid), cancel
  }
@@ -1856,7 +1854,7 @@ index 113a788..c790c3b 100644
 +	return s.Srv.itemContext(ctx, s.Userid)
 +}
 diff --git a/internal/gameserver/progress_ops.go b/internal/gameserver/progress_ops.go
-index e6f4f22..1bd3c8c 100644
+index e6f4f22a..1bd3c8c3 100644
 --- a/internal/gameserver/progress_ops.go
 +++ b/internal/gameserver/progress_ops.go
 @@ -255,6 +255,11 @@ func (s *Server) settleStatics(ctx context.Context, species string) [6]int64 {
@@ -1881,7 +1879,7 @@ index e6f4f22..1bd3c8c 100644
  	// 813.f7 是该鱼银价（分），由单位重量价格计算。
  	silverRate := silverRateFor(f.Species, f.Grade)
 diff --git a/internal/gameserver/reel_fight_wear.go b/internal/gameserver/reel_fight_wear.go
-index 9132a16..b85d6e8 100644
+index 9132a16b..b85d6e8b 100644
 --- a/internal/gameserver/reel_fight_wear.go
 +++ b/internal/gameserver/reel_fight_wear.go
 @@ -235,8 +235,12 @@ func (s *Server) fightReelCache(ctx context.Context, uid int64, rodGUID string,
@@ -1907,7 +1905,7 @@ index 9132a16..b85d6e8 100644
  	}
  }
 diff --git a/internal/gameserver/reel_part_fallback.go b/internal/gameserver/reel_part_fallback.go
-index 7e19f5c..49e49fa 100644
+index 7e19f5cf..49e49fa0 100644
 --- a/internal/gameserver/reel_part_fallback.go
 +++ b/internal/gameserver/reel_part_fallback.go
 @@ -79,7 +79,7 @@ func (s *Server) reelPartFallbackCandidates(ctx context.Context) []reelDonor {
@@ -1945,7 +1943,7 @@ index 7e19f5c..49e49fa 100644
  	var best *store.ItemDef
  	bestScore := int64(math.MaxInt64)
 diff --git a/internal/gameserver/reel_performance.go b/internal/gameserver/reel_performance.go
-index 32cd3c4..a9d7adf 100644
+index 32cd3c49..a9d7adfc 100644
 --- a/internal/gameserver/reel_performance.go
 +++ b/internal/gameserver/reel_performance.go
 @@ -183,7 +183,7 @@ func (s *Server) reelEffectiveLockedDragInFields(ctx context.Context, row *store
@@ -1998,7 +1996,7 @@ index 32cd3c4..a9d7adf 100644
  	if err != nil {
  		return 0
 diff --git a/internal/gameserver/request_receipts.go b/internal/gameserver/request_receipts.go
-index f753326..da3db9c 100644
+index f753326f..da3db9cf 100644
 --- a/internal/gameserver/request_receipts.go
 +++ b/internal/gameserver/request_receipts.go
 @@ -204,10 +204,25 @@ func (s *Server) dispatchRequest(ctx *Ctx) {
@@ -2046,10 +2044,10 @@ index f753326..da3db9c 100644
  
  func (s *Server) replayRequestReceipt(ctx *Ctx, rec *store.RequestReceipt) {
 diff --git a/internal/gameserver/rigops.go b/internal/gameserver/rigops.go
-index add87c8..e8647c8 100644
+index 8c1f974e..8a3db490 100644
 --- a/internal/gameserver/rigops.go
 +++ b/internal/gameserver/rigops.go
-@@ -1495,6 +1495,10 @@ func (s *Server) setPlayerRigType(ctx context.Context, uid int64, rodGUID string
+@@ -1500,6 +1500,10 @@ func (s *Server) setPlayerRigType(ctx context.Context, uid int64, rodGUID string
  	if def == nil || def.Category != gearCatRod {
  		return nil, false, nil
  	}
@@ -2060,7 +2058,7 @@ index add87c8..e8647c8 100644
  	if allowed, known := rodRigAllowed[rodDefRodType(def)]; known && len(allowed) > 0 && !allowedContains(allowed, rigType) {
  		return nil, false, nil
  	}
-@@ -2376,7 +2380,7 @@ func hRodSetComp(ctx *Ctx) ([]byte, bool) {
+@@ -2381,7 +2385,7 @@ func hRodSetComp(ctx *Ctx) ([]byte, bool) {
  		// 参数缺失时记录原始 body，便于核对请求形状。
  		ctx.Log.Warn("17/2 guid 不足", "guids", len(guids), "ints", len(ints),
  			"tree_nil", ctx.Tree == nil, "body", hexHead(ctx.Body, 64))
@@ -2069,7 +2067,7 @@ index add87c8..e8647c8 100644
  	}
  	parentGUID, itemGUID := guids[0], guids[1]
  	extra := int64(0)
-@@ -2385,8 +2389,11 @@ func hRodSetComp(ctx *Ctx) ([]byte, bool) {
+@@ -2390,8 +2394,11 @@ func hRodSetComp(ctx *Ctx) ([]byte, bool) {
  	} else if len(ints) > 1 {
  		extra = int64(ints[1])
  	}
@@ -2083,7 +2081,7 @@ index add87c8..e8647c8 100644
  	// 注意：官服允许装配限制渔轮（>6000 型在铜壶可装但不可抛），
  	// 这里不做水域装备校验；拦截统一放在 14/2 抛竿入口。
  	res := srv.rigSetComponent(cctx, ctx.Sess.Userid, parentGUID, 0, itemGUID, extra,
-@@ -2394,6 +2401,9 @@ func hRodSetComp(ctx *Ctx) ([]byte, bool) {
+@@ -2399,6 +2406,9 @@ func hRodSetComp(ctx *Ctx) ([]byte, bool) {
  	if res.Err != nil {
  		return replyMountFailure(ctx)
  	}
@@ -2093,7 +2091,7 @@ index add87c8..e8647c8 100644
  	var snap *proto.Value
  	if res.hasMaterials() {
  		snap = buildRigSnapshot800(res.AddedTrees, res.UpdatedTrees, res.RemovedGUIDs)
-@@ -2540,25 +2550,23 @@ func hRigSetType(ctx *Ctx) ([]byte, bool) {
+@@ -2545,25 +2555,23 @@ func hRigSetType(ctx *Ctx) ([]byte, bool) {
  	}
  	guids, ints := rigCompArgs(ctx.Tree)
  	if len(guids) < 1 {
@@ -2128,7 +2126,7 @@ index add87c8..e8647c8 100644
  	body, err := proto.EncodeValue(
  		srv.buildRigSnapshotForParent(cctx, rodGUID, "", "", released), ctx.Sess.Table())
 diff --git a/internal/gameserver/server.go b/internal/gameserver/server.go
-index 89f6d95..a72d51f 100644
+index 89f6d956..a72d51fe 100644
 --- a/internal/gameserver/server.go
 +++ b/internal/gameserver/server.go
 @@ -53,6 +53,13 @@ type Server struct {
@@ -2190,7 +2188,7 @@ index 89f6d95..a72d51f 100644
  
  // byID 取会话。
 diff --git a/internal/gameserver/session.go b/internal/gameserver/session.go
-index 1cccf2e..32d39c5 100644
+index 1cccf2e3..32d39c52 100644
 --- a/internal/gameserver/session.go
 +++ b/internal/gameserver/session.go
 @@ -26,13 +26,16 @@ type Session struct {
@@ -2236,7 +2234,7 @@ index 1cccf2e..32d39c5 100644
  	}
  	return true
 diff --git a/internal/gameserver/shop.go b/internal/gameserver/shop.go
-index cddfaae..8cb4c9b 100644
+index cddfaae7..8cb4c9b3 100644
 --- a/internal/gameserver/shop.go
 +++ b/internal/gameserver/shop.go
 @@ -32,20 +32,37 @@ func hStoreList(ctx *Ctx) ([]byte, bool) {
@@ -2348,7 +2346,7 @@ index cddfaae..8cb4c9b 100644
  		silverDelta, goldDelta := -int64(price), int64(0)
  		if goldCol {
 diff --git a/internal/gameserver/spawn.go b/internal/gameserver/spawn.go
-index f474296..207296a 100644
+index f474296d..207296aa 100644
 --- a/internal/gameserver/spawn.go
 +++ b/internal/gameserver/spawn.go
 @@ -3,20 +3,16 @@ package gameserver
@@ -2465,41 +2463,11 @@ index f474296..207296a 100644
  		return nil, err
  	}
 diff --git a/internal/gateway/login.go b/internal/gateway/login.go
-index 65f73d3..5cfff75 100644
+index b2015d45..b4f8aa65 100644
 --- a/internal/gateway/login.go
 +++ b/internal/gateway/login.go
-@@ -74,24 +74,52 @@ type HTTPExtension interface {
- 	HandleHTTP(http.ResponseWriter, *http.Request) bool
- }
+@@ -106,22 +106,22 @@ func ChainHTTPExtensions(extensions ...HTTPExtension) HTTPExtension {
  
-+// HTTPExtensionFunc adapts a route function to HTTPExtension.
-+type HTTPExtensionFunc func(http.ResponseWriter, *http.Request) bool
-+
-+func (f HTTPExtensionFunc) HandleHTTP(w http.ResponseWriter, r *http.Request) bool {
-+	if f == nil {
-+		return false
-+	}
-+	return f(w, r)
-+}
-+
-+// ChainHTTPExtensions composes independent extensions on the shared login TLS port.
-+func ChainHTTPExtensions(extensions ...HTTPExtension) HTTPExtension {
-+	filtered := make([]HTTPExtension, 0, len(extensions))
-+	for _, extension := range extensions {
-+		if extension != nil {
-+			filtered = append(filtered, extension)
-+		}
-+	}
-+	return HTTPExtensionFunc(func(w http.ResponseWriter, r *http.Request) bool {
-+		for _, extension := range filtered {
-+			if extension.HandleHTTP(w, r) {
-+				return true
-+			}
-+		}
-+		return false
-+	})
-+}
-+
  // LoginServer 在专用路由以外保留客户端任意路径登录。
  type LoginServer struct {
 -	cfg       config.Gateway
@@ -2532,7 +2500,7 @@ index 65f73d3..5cfff75 100644
  	portalSrv        *http.Server
  	portalLn         net.Listener
  }
-@@ -690,7 +718,7 @@ func (s *LoginServer) issueJoinLoginTokens(ctx context.Context, userid int64, re
+@@ -720,7 +720,7 @@ func (s *LoginServer) issueJoinLoginTokens(ctx context.Context, userid int64, re
  	if ttl <= 0 {
  		ttl = 24 * time.Hour
  	}
@@ -2541,7 +2509,7 @@ index 65f73d3..5cfff75 100644
  	token := NewToken(userid)
  	if err := s.store.SaveToken(ctx, token, info, ttl); err != nil {
  		return "", "", 0, err
-@@ -866,7 +894,8 @@ func (s *LoginServer) handleLogin(w http.ResponseWriter, r *http.Request) {
+@@ -896,7 +896,8 @@ func (s *LoginServer) handleLogin(w http.ResponseWriter, r *http.Request) {
  		http.Error(w, "game locale unavailable", http.StatusInternalServerError)
  		return
  	}
@@ -2552,7 +2520,7 @@ index 65f73d3..5cfff75 100644
  	expires := time.Now().Add(ttl).Unix()
  	advHost := s.advertiseHostForRequest(r)
 diff --git a/internal/gateway/realtime.go b/internal/gateway/realtime.go
-index 4558adc..1e6a2da 100644
+index 4558adc6..1e6a2daf 100644
 --- a/internal/gateway/realtime.go
 +++ b/internal/gateway/realtime.go
 @@ -52,14 +52,15 @@ func obsRegistry(obs *metrics.Server) *prometheus.Registry {
@@ -2622,7 +2590,7 @@ index 4558adc..1e6a2da 100644
  		return
  	}
 diff --git a/internal/gateway/store.go b/internal/gateway/store.go
-index b85512c..a121b88 100644
+index b85512cf..a121b888 100644
 --- a/internal/gateway/store.go
 +++ b/internal/gateway/store.go
 @@ -21,9 +21,10 @@ import (
@@ -2640,7 +2608,7 @@ index b85512c..a121b88 100644
  
  // Handoff 重连接管状态：RC4 双向流 + 出帧 wire_id 计数。
 diff --git a/internal/gateway/tunnelclient.go b/internal/gateway/tunnelclient.go
-index 0d192fb..9d82ea5 100644
+index 0d192fb1..9d82ea5a 100644
 --- a/internal/gateway/tunnelclient.go
 +++ b/internal/gateway/tunnelclient.go
 @@ -88,7 +88,12 @@ type TunnelManager struct {
@@ -2700,7 +2668,7 @@ index 0d192fb..9d82ea5 100644
  	if err != nil {
  		return err
 diff --git a/internal/store/repos2.go b/internal/store/repos2.go
-index 4464096..5d565c1 100644
+index aad80a99..64ed2e0d 100644
 --- a/internal/store/repos2.go
 +++ b/internal/store/repos2.go
 @@ -432,31 +432,41 @@ func (d *DB) DeleteItems(ctx context.Context, guid []string) error {
@@ -2773,7 +2741,7 @@ index 4464096..5d565c1 100644
  		rows, _, err := readSnapshotItems(ctx, d.SQL, query, append([]any{uid}, args...))
  		if err != nil && firstErr == nil {
  			firstErr = err
-@@ -773,16 +784,20 @@ func (d *DB) UpsertRodSetting(ctx context.Context, rodGUID, key, value string) e
+@@ -901,16 +912,20 @@ func (d *DB) UpsertRodSetting(ctx context.Context, rodGUID, key, value string) e
  
  // ShopPrice 货架价（分）。
  type ShopPrice struct {
@@ -2799,7 +2767,7 @@ index 4464096..5d565c1 100644
  	if err != nil {
  		return nil, err
 diff --git a/internal/store/repos_integrity.go b/internal/store/repos_integrity.go
-index 8ca75ed..88eb86a 100644
+index 8ca75ed5..88eb86a1 100644
 --- a/internal/store/repos_integrity.go
 +++ b/internal/store/repos_integrity.go
 @@ -33,7 +33,7 @@ var PlayerTables = []string{
@@ -2830,7 +2798,7 @@ index 8ca75ed..88eb86a 100644
  		}
  	}
 diff --git a/internal/store/repos_skills.go b/internal/store/repos_skills.go
-index 3f335c6..f74af61 100644
+index 3f335c64..f74af619 100644
 --- a/internal/store/repos_skills.go
 +++ b/internal/store/repos_skills.go
 @@ -221,7 +221,7 @@ func (d *DB) ListItemsByContainers(ctx context.Context, uid int64, containers []
@@ -2843,7 +2811,7 @@ index 3f335c6..f74af61 100644
  	if err != nil {
  		return nil, err
 diff --git a/internal/tunnel/tunnel.go b/internal/tunnel/tunnel.go
-index d8a63f2..caecdac 100644
+index d8a63f2b..caecdac1 100644
 --- a/internal/tunnel/tunnel.go
 +++ b/internal/tunnel/tunnel.go
 @@ -42,11 +42,14 @@ const (
