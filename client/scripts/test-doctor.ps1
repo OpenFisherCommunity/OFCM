@@ -28,6 +28,8 @@ try {
     $null = [IO.Directory]::CreateDirectory("$root/Mods/OFCM")
     $empty = Read-Report 1
     if ($empty.issues.code -notcontains 'config.missing' -or
+        $empty.issues.path -notcontains 'BepInEx/interop/UnityEngine.InputLegacyModule.dll' -or
+        $empty.issues.path -notcontains 'BepInEx/interop/Il2CppSystem.Xml.dll' -or
         $empty.issues.path -notcontains 'BepInEx/interop/UnityEngine.AudioModule.dll' -or
         $empty.issues.path -notcontains 'BepInEx/interop/UnityEngine.UI.dll' -or
         $empty.issues.path -notcontains 'BepInEx/interop/Il2Cppmscorlib.dll') { throw 'Missing files not reported' }

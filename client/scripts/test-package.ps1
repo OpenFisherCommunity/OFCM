@@ -234,8 +234,9 @@ try {
         $runtime = (Invoke-PackageTest "$root\tools\ofcm\ofcm.exe" @('validate',"$root\Mods\OFCM",'--json') | ConvertFrom-Json).runtime
         if ($runtime.apiVersion -cne $info.apiVersion -or $fw.features -cnotcontains 'map.primary@1' -or
             ($fw.features -join ',') -cne ($runtime.client -join ',')) { throw 'Runtime features differ from the packaged CLI' }
-        if ($fw.schema -ne 1 -or !$fw.bepInExVersion -or !$fw.unityVersion -or
-            ($fw.requiredInterop -join ',') -cne 'UnityEngine.CoreModule.dll,Assembly-CSharp.dll,Il2Cppmscorlib.dll,UnityEngine.AudioModule.dll,UnityEngine.UI.dll,UnityEngine.UIModule.dll,UnityEngine.TextRenderingModule.dll,UnityEngine.AnimationModule.dll,UnityEngine.PhysicsModule.dll,UnityEngine.TerrainModule.dll,Unity.InputSystem.dll,Crest.dll,CrestOldRF4.dll' -or
+        $contract = Get-Content -LiteralPath "$PSScriptRoot/../tools/Rf4.Ofcm.Cli/runtime-requirements.json" -Raw | ConvertFrom-Json
+        if ($fw.schema -ne 1 -or $fw.bepInExVersion -cne $contract.bepInExVersion -or $fw.unityVersion -cne $contract.unityVersion -or
+            ($fw.requiredInterop -join ',') -cne ($contract.requiredInterop -join ',') -or
             $fw.interop -cnotin 'local','bundled') { throw 'Invalid framework contract' }
         foreach ($path in 'winhttp.dll','doorstop_config.ini','dotnet/coreclr.dll','BepInEx/core/BepInEx.Unity.IL2CPP.dll',
             'BepInEx/plugins/OFCM/Rf4.Ofcm.Api.dll','BepInEx/plugins/OFCM/Rf4.Ofcm.Core.dll','BepInEx/plugins/OFCM/Rf4.Ofcm.BepInEx.dll') {

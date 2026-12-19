@@ -43,7 +43,11 @@ $env:UnityInteropRoot = 'D:\path\to\interop-rf4-4.0.25034'
 .\client\scripts\test-interop-package.ps1 .\artifacts\ofcm-interop-win-x64-4.0.25034.zip
 ```
 
-包内的 `ofcm-interop.json` 固定游戏版本、Unity/BepInEx 版本、13 个必需程序集及逐文件 SHA-256。它只能安装到匹配游戏版本的 `BepInEx/interop/`，不能替代 BepInEx Client，也不会自动生成互操作程序集。未确认再分发范围时请只在本地生成并交给有权发布的人审核。
+包内的 `ofcm-interop.json` 固定游戏版本、Unity/BepInEx 版本、程序集清单及逐文件 SHA-256。`runtime-requirements.json` 记录 13 个直接引用和包含传递依赖的 57 个运行程序集。打包器只复制清单中的 DLL。验证脚本逐个读取 PE 元数据，检查名称和引用，另外三个依赖由 Client 提供。客户端清单与 `doctor` 使用同一份运行清单。升级目标游戏时需重新检查依赖和再分发范围。
+
+预览发布使用已审核的 ZIP，不需要给 CI 提供游戏目录。维护者应使用完整的 Unity 基础库生成程序集，运行 `test-interop-rejections.ps1 <ZIP>`，再分别用解压后的程序集和 `-CompileContracts` 构建插件并核对结果。仅通过文件清单检查不足以确认 Unity 接口完整。
+
+在 OFCM 建立标为预发布的草稿，标签用 `interop-source-<游戏版本>-<小写 SHA-256 前12位>`，只上传对应的 `ofcm-interop-win-x64-<游戏版本>.zip`，保留草稿状态。将版本、字节数和 SHA-256 写入 [preview-interop.json](../scripts/preview-interop.json)。更换内容时另建草稿和摘要，保留旧来源以便复验。预览发布任务检查游戏版本、远端大小和摘要，下载后再次验算，将独立包写入公开预览的 `SHA256SUMS.txt`。校验失败时保留上一个公开预览。正式标签不会自动携带此预览组件。
 
 工具源码在 `client/tools/Rf4.Ofcm.InteropGen`：
 
@@ -56,7 +60,7 @@ dotnet run --project .\client\tools\Rf4.Ofcm.InteropGen\Rf4.Ofcm.InteropGen.cspr
   2022.3.62f3
 ```
 
-生成物只用于本地构建，不要提交。
+原始生成目录只用于本地构建。不要提交生成物，分发时使用上面的独立打包与验收流程。
 
 ## 自动发布
 
@@ -85,6 +89,7 @@ node --test scripts/publish-release.test.cjs
 |---|---|---|
 | Client | 本机 interop 或 `-CompileContracts`、Python 3.11 x64 和 pip | BepInEx、三枚宿主 DLL、玩家 CLI、私有场景运行环境、默认配置。排除游戏与 interop |
 | Sdk | Go 1.27.3，构建签名程序和静态检查程序 | net6.0 API 引用、`build/Ofcm.Mod.props`、模板、Native 示例、作者 CLI、资源工具和文档。无需游戏副本 |
+| Interop | 已审核的本地生成目录 | 对应游戏、Unity 和 BepInEx 的独立运行程序集、许可和逐文件清单 |
 | Staging | 同 Client | 从本地补充 interop，可选示例。只用于本机，禁止上传 |
 
 ```powershell
