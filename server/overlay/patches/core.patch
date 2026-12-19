@@ -1,3 +1,245 @@
+diff --git a/internal/admin/api.go b/internal/admin/api.go
+index 6023daf1..1c0a6f5a 100644
+--- a/internal/admin/api.go
++++ b/internal/admin/api.go
+@@ -118,6 +118,7 @@ func NewServer(cfg config.Admin, db *store.DB, log logger, webFS fs.FS) *Server
+ 	mux.HandleFunc("GET /api/stores/items", s.handleStoreItems)      // 匿名只读：不登录也能看
+ 	mux.HandleFunc("POST /api/stores/items/update", auth(s.handleStoreItemUpdate))
+ 	mux.HandleFunc("POST /api/stores/items/reset", auth(s.handleStoreItemReset))
++	mux.HandleFunc("GET /api/fish/ofcm-chart", s.handleOFCMChart)
+ 	mux.HandleFunc("GET /api/fish/areas", s.handleFishAreas)   // 匿名只读：不登录也能看
+ 	mux.HandleFunc("GET /api/fish/config", s.handleFishConfig) // 匿名只读：不登录也能看
+ 	mux.HandleFunc("POST /api/fish/config", auth(s.handleFishConfigSave))
+diff --git a/internal/admin/web/app/pages/waters.js b/internal/admin/web/app/pages/waters.js
+index 7ed3f8c5..2abff5a7 100644
+--- a/internal/admin/web/app/pages/waters.js
++++ b/internal/admin/web/app/pages/waters.js
+@@ -42,7 +42,7 @@ export default async function waters(params, scope) {
+   const area = list.find(a => a.loc === loc);
+   const seg = h('div', { class: 'seg areas' }, list.map(a => h('button', {
+     type: 'button', class: a.loc === loc ? 'on' : '', onclick: () => { if (a.loc !== loc) navigate('waters', a.loc, tab); },
+-  }, tr(a.loc))));
++  }, (a.display_name || tr(a.loc)))));
+   if (!area) return [head, work([empty(params[0] ? t('admin.waters.invalid_area', { v0: tr(loc) }) : t('admin.waters.waters_6')), seg, btn(t('admin.waters.t1339'), render)])];
+   const query = encodeURIComponent(loc);
+   const [cfg, prefs] = await Promise.all([
+@@ -53,7 +53,7 @@ export default async function waters(params, scope) {
+   const settingKeys = ['bite_probability', 'bite_delay_fixed', 'bite_delay_scale', 'bite_delay_max', 'bite_delay_lure_max'];
+   const validRoster = Array.isArray(cfg?.fish) && cfg.fish.every(f => typeof f?.fish_key === 'string' && f.fish_key.trim() && Number.isFinite(f.weight) && typeof f.enabled === 'boolean');
+   if (cfg?.area !== loc || !validRoster || (tab === 'fish' && !settingKeys.every(k => Number.isFinite(cfg.setting?.[k])))) {
+-    return [head, tabsEl, work([h2s(tr(loc)), seg, empty(t('admin.waters.waters_7'), t('admin.waters.waters_8')), btn(t('admin.waters.t1334'), render)])];
++    return [head, tabsEl, work([h2s(area.display_name || tr(loc)), seg, empty(t('admin.waters.waters_7'), t('admin.waters.waters_8')), btn(t('admin.waters.t1334'), render)])];
+   }
+   if (tab === 'eco') {
+     const paintEditor = await loadPaintEditor();
+@@ -71,7 +71,7 @@ export default async function waters(params, scope) {
+   const aside = [
+     ib(t('admin.waters.save'), saved.length ? null : cfg.fish.length ? t('admin.waters.none') : t('admin.waters.fish_2'), saved.length ? h('dl', {},
+       ...saved.slice(0, 10).map((f) => h('div', {}, h('dt', { text: fishLabel(f.fish_key, f.name_zh) }), h('dd', { text: `${fmt(f.weight)} · ${(Number(f.weight) / sum * 100).toFixed(1)}%` })))) : null,
+-      h3s(t('admin.waters.waters_9')), h('div', { class: 'pills' }, ...list.slice(0, 8).map((a) => h('span', { class: 'pill', text: tr(a.loc) + (Number.isInteger(a.fish_count) ? t('admin.waters.species_suffix', { v0: a.fish_count }) : '') })))),
++      h3s(t('admin.waters.waters_9')), h('div', { class: 'pills' }, ...list.slice(0, 8).map((a) => h('span', { class: 'pill', text: (a.display_name || tr(a.loc)) + (Number.isInteger(a.fish_count) ? t('admin.waters.species_suffix', { v0: a.fish_count }) : '') })))),
+     ib(t('admin.waters.t1350'), t('admin.waters.waters_10'), bullets([
+       t('admin.waters.cancel'),
+       t('admin.waters.weight'),
+@@ -82,7 +82,7 @@ export default async function waters(params, scope) {
+   return [
+     pageHead(t('admin.waters.waters'), t('admin.ecology.waters_description')),
+     tabsEl,
+-    work([h2s(tr(loc)), hint(t('admin.waters.species_count', { v0: cfg.fish.length })), seg, !prefs ? hint(t('admin.waters.bait_2')) : null, fishView(cfg, baitByKey, scope)], aside),
++    work([h2s(area.display_name || tr(loc)), hint(t('admin.waters.species_count', { v0: cfg.fish.length })), seg, !prefs ? hint(t('admin.waters.bait_2')) : null, fishView(cfg, baitByKey, scope)], aside),
+   ];
+ }
+
+@@ -191,7 +191,7 @@ function fishView(cfg, baitByKey, scope) {
+ function addFish(fish, done) {
+   const results = h('div', { class: 'card', style: { maxHeight: '400px', overflow: 'auto' } }, empty(t('admin.waters.start')));
+   const search = debounce(async (q) => {
+-    const list = await apiList('/api/fish/pool?limit=80&q=' + encodeURIComponent(q)).catch(() => []);
++    const list = await apiList('/api/fish/pool?limit=1000&q=' + encodeURIComponent(q)).catch(() => []);
+     results.replaceChildren(list.length ? h('div', { class: 'list' }, list.map((x) => {
+       const has = fish.some((f) => f.fish_key === x.fish_key);
+       return h('div', { class: 'list-item' + (has ? '' : ' clickable'), style: { opacity: has ? 0.5 : 1 }, onclick: has ? null : () => {
+@@ -216,7 +216,7 @@ export function waterPicker({ list, loc, onPick }) {
+     'aria-label': t('admin.waters.select'), title: t('admin.waters.select'), onclick: () => open(),
+   },
+     h('span', { class: 'map-pick-cap', text: t('admin.shop.t974') }),
+-    h('b', { class: 'map-pick-name', text: cur ? tr(cur.loc) : '' }),
++    h('b', { class: 'map-pick-name', text: cur ? (cur.display_name || tr(cur.loc)) : '' }),
+     cur && cur.map_kind === 'sea' ? h('span', { class: 'map-pick-tag', text: t('admin.waters.t1344') }) : null,
+     svg('<path d="m6 9 6 6 6-6"/>', 16));
+   let layer = null;
+@@ -238,7 +238,7 @@ export function waterPicker({ list, loc, onPick }) {
+           class: 'map-pick-opt' + (on ? ' on' : ''), role: 'option', tabindex: '-1',
+           'aria-selected': String(on), dataset: { loc: a.loc }, onclick: () => pick(a),
+         },
+-          h('span', { class: 'grow', text: tr(a.loc) }),
++          h('span', { class: 'grow', text: (a.display_name || tr(a.loc)) }),
+           a.map_kind === 'sea' ? h('span', { class: 'map-pick-tag', text: t('admin.waters.t1344') }) : null,
+           on ? svg('<path d="m5 13 4 4L19 7"/>', 16) : null),
+       };
+@@ -282,7 +282,7 @@ export function waterPicker({ list, loc, onPick }) {
+     const visible = () => rows.filter((r) => !r.el.hidden);
+     search.addEventListener('input', () => {
+       const q = search.value.trim().toLowerCase();
+-      for (const r of rows) r.el.hidden = !!q && ![r.a.loc, tr(r.a.loc)].some(value => value.toLowerCase().includes(q));
++      for (const r of rows) r.el.hidden = !!q && ![r.a.loc, r.a.display_name || tr(r.a.loc)].some(value => value.toLowerCase().includes(q));
+       const n = visible().length;
+       box.hidden = n === 0;
+       emptyBox.hidden = n > 0;
+diff --git a/internal/ecology/paint/web/paint.js b/internal/ecology/paint/web/paint.js
+index d81f7740..477378b7 100644
+--- a/internal/ecology/paint/web/paint.js
++++ b/internal/ecology/paint/web/paint.js
+@@ -2762,7 +2762,7 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
+       fishSlot.replaceChildren();
+       fishCol.replaceChildren(fishSlot);
+       side.replaceChildren(
+-        h('div', { class: 'zside-head' }, h('b', { class: 'grow', text: t('admin.ecology.text_258') }), badge(tr(loc))),
++        h('div', { class: 'zside-head' }, h('b', { class: 'grow', text: t('admin.ecology.text_258') }), badge(area.display_name || tr(loc))),
+         h('div', { class: 'zside-body' }, waterPanel,
+           h('div', { style: { marginTop: '8px', display: 'flex', gap: '8px' } }, exportBtn, importBtn, fileInput),
+           noteBlock(t('admin.ecology.note_label'), h('div', { class: 'help', text: t('admin.ecology.text_259') }), 'waterReadonly', S.noteOpen),
+@@ -2833,7 +2833,7 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
+         rightTabBtn('bait', t('admin.ecology.text_270'), SVG.bait, t('admin.ecology.text_271')));
+       paintRightTabs();
+       side.replaceChildren(
+-        h('div', { class: 'zside-head' }, h('b', { class: 'grow', text: t('admin.players.fish_2') }), badge(tr(loc))),
++        h('div', { class: 'zside-head' }, h('b', { class: 'grow', text: t('admin.players.fish_2') }), badge(area.display_name || tr(loc))),
+         rightTabs, fishPane, baitPane);
+     }
+   }
+diff --git a/internal/store/repos_fish_paint.go b/internal/store/repos_fish_paint.go
+index 070cbc9b..4d0ed724 100644
+--- a/internal/store/repos_fish_paint.go
++++ b/internal/store/repos_fish_paint.go
+@@ -71,6 +71,13 @@ func (d *DB) FishPaintPresetWeight(ctx context.Context, loc, fishKey string) (in
+ 			}
+ 		}
+ 	}
++	if water, _ := d.ofcmAdminRoster(ctx, loc); water != nil {
++		for _, f := range water.Roster {
++			if f.FishKey == fishKey {
++				return fishPresetWeightValue(f.Catches), true
++			}
++		}
++	}
+ 	return 0, false
+ }
+
+@@ -118,6 +125,13 @@ func (d *DB) FishPaintPresets(ctx context.Context, loc string) map[string]int {
+ 	load(`SELECT fish_key, weight FROM fish_weight_override WHERE loc=? AND enabled=1 AND weight>0`, loc)
+ 	load(`SELECT fish_key, weight FROM fish_weight_base WHERE loc=? AND weight>0`, loc)
+ 	load(`SELECT fish_key, catches FROM loc_fish WHERE loc=? AND catches>0`, loc)
++	if water, _ := d.ofcmAdminRoster(ctx, loc); water != nil {
++		for _, f := range water.Roster {
++			if _, ok := out[f.FishKey]; !ok {
++				out[f.FishKey] = fishPresetWeightValue(f.Catches)
++			}
++		}
++	}
+ 	return out
+ }
+
+diff --git a/internal/store/repos_admin_panel.go b/internal/store/repos_admin_panel.go
+index ce2a6a42..c0c00fdb 100644
+--- a/internal/store/repos_admin_panel.go
++++ b/internal/store/repos_admin_panel.go
+@@ -600,7 +600,16 @@ func (d *DB) tunableFloat(ctx context.Context, key string, def float64) float64
+ }
+
+ func (d *DB) GetAdminFishConfig(ctx context.Context, loc string) (*AdminFishConfig, error) {
+-	roster, err := d.LocRoster(ctx, loc)
++	water, err := d.ofcmAdminRoster(ctx, loc)
++	if err != nil {
++		return nil, err
++	}
++	var roster []*FishRosterRow
++	if water != nil {
++		roster = water.Roster
++	} else {
++		roster, err = d.LocRoster(ctx, loc)
++	}
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -638,6 +647,9 @@ func (d *DB) GetAdminFishConfig(ctx context.Context, loc string) (*AdminFishConf
+ 		}
+ 		_ = rows.Close()
+ 	}
++	if water != nil {
++		names = d.ofcmRosterNames(ctx, water)
++	}
+ 	cfg := &AdminFishConfig{Area: loc, Setting: *setting, Fish: make([]FishConfigRow, 0, len(roster))}
+ 	cfg.FishPool = make([]string, 0, len(roster))
+ 	seen := make(map[string]bool, len(roster))
+@@ -660,7 +672,7 @@ func (d *DB) GetAdminFishConfig(ctx context.Context, loc string) (*AdminFishConf
+ 		cfg.FishPool = append(cfg.FishPool, r.FishKey)
+ 	}
+ 	for key, ov := range ovs {
+-		if seen[key] {
++		if seen[key] || water != nil {
+ 			continue
+ 		}
+ 		name := names[key]
+@@ -697,6 +709,23 @@ func (d *DB) SaveAdminFishConfig(ctx context.Context, in FishConfigSave, updated
+ 	if strings.TrimSpace(in.Area) == "" {
+ 		return validationError("zone_loc", "水域不能为空")
+ 	}
++	water, err := d.ofcmAdminRoster(ctx, in.Area)
++	if err != nil {
++		return err
++	}
++	if water != nil {
++		for _, f := range in.Fish {
++			if _, ok := water.Names[f.FishKey]; !ok {
++				var valid bool
++				if err := d.SQL.QueryRowContext(ctx, NativeWeightLookup, f.FishKey).Scan(&valid); err != nil {
++					return err
++				}
++				if !valid {
++					return validationError("ofcm_roster", "鱼种不在原生目录或已安装的地图中: %s", f.FishKey)
++				}
++			}
++		}
++	}
+ 	now := float64(time.Now().UnixNano()) / 1e9
+ 	tx, err := d.SQL.BeginTx(ctx, nil)
+ 	if err != nil {
+@@ -786,6 +815,10 @@ func (d *DB) ResetAdminFishConfig(ctx context.Context, loc string) error {
+ 	if strings.TrimSpace(loc) == "" {
+ 		return validationError("zone_loc", "水域不能为空")
+ 	}
++	water, err := d.ofcmAdminRoster(ctx, loc)
++	if err != nil {
++		return err
++	}
+ 	tx, err := d.SQL.BeginTx(ctx, nil)
+ 	if err != nil {
+ 		return err
+@@ -811,6 +844,23 @@ func (d *DB) ResetAdminFishConfig(ctx context.Context, loc string) error {
+ 	if err := d.syncFishPaintWeightsFromOverridesTx(ctx, tx, loc, "rf4info"); err != nil {
+ 		return err
+ 	}
++	if water != nil {
++		for _, f := range water.Roster {
++			if f.Catches <= 0 {
++				continue
++			}
++			weight := fishPresetWeightValue(f.Catches)
++			result, err := tx.ExecContext(ctx, `UPDATE fish_paint SET weight=?,updated_ts=?,updated_by='ofcm' WHERE loc=? AND fish_key=? AND weight<>?`, weight, float64(time.Now().Unix()), loc, f.FishKey, weight)
++			if err != nil {
++				return err
++			}
++			if n, _ := result.RowsAffected(); n > 0 {
++				if err = d.refreshAutoFishActiveBoostTx(ctx, tx, loc, f.FishKey, float64(weight)); err != nil {
++					return err
++				}
++			}
++		}
++	}
+ 	return tx.Commit()
+ }
+
 diff --git a/config.example.yaml b/config.example.yaml
 index 4bf76076..ea3881af 100644
 --- a/config.example.yaml
@@ -36,12 +278,12 @@ index 4bf76076..ea3881af 100644
 +# RF4_GATEWAY_OFCM_HANDSHAKE_GRACE_SEC、RF4_GATEWAY_OFCM_MAX_REQUEST_BYTES、
 +# RF4_GATEWAY_OFCM_API_VERSION、RF4_GATEWAY_OFCM_GAME_VERSION。
 diff --git a/internal/admin/features.go b/internal/admin/features.go
-index a3c82572..b98ee811 100644
+index a3c82572..6484c7c7 100644
 --- a/internal/admin/features.go
 +++ b/internal/admin/features.go
 @@ -35,6 +35,15 @@ type catalogGroup struct {
  }
- 
+
  const catalogKindExpr = `COALESCE(NULLIF(c.kind,''),NULLIF(d.kind,''),'')`
 +const catalogItemSource = `(
 +	SELECT numeric_id,item_id,category,kind,brand,'' AS display_name FROM item_def
@@ -52,13 +294,13 @@ index a3c82572..b98ee811 100644
 +const catalogItemSourceCore = `(
 +	SELECT numeric_id,item_id,category,kind,brand,'' AS display_name FROM item_def
 +)`
- 
+
  func catalogGroupFor(kind string, category int64) (key, name string, order int) {
  	switch {
 @@ -92,6 +101,15 @@ func catalogGroupCondition(key string) (string, bool) {
  	}
  }
- 
+
 +func (s *Server) catalogSource(ctx context.Context) string {
 +	var count int
 +	if err := s.db.SQL.QueryRowContext(ctx,
@@ -108,6 +350,31 @@ index a3c82572..b98ee811 100644
  		LEFT JOIN item_catalog c ON c.item_id=d.item_id` + catalogJoins(r) + `
  		WHERE ` + strings.Join(conditions, " AND ") + `
  		GROUP BY d.item_id,d.numeric_id
+@@ -297,6 +317,7 @@ type fishAreaCalibration struct {
+ // map_kind: grid=可拖拽画矩形（有纸地图标定）；sea=海图区号（有图无标定）；
+ // none=无图（保留手填兜底）。calibration 为 nil 表示无网格标定。
+ type fishAreaRow struct {
++	DisplayName string               `json:"display_name,omitempty"`
+ 	Loc         string               `json:"loc"`
+ 	FishCount   int64                `json:"fish_count"`
+ 	Level       string               `json:"level"`
+@@ -384,7 +405,15 @@ func (s *Server) handleFishAreas(w http.ResponseWriter, r *http.Request) {
+ 		httpError(w, 500, err)
+ 		return
+ 	}
+-	out := make([]*fishAreaRow, 0, len(rows))
++	waters, err := s.db.OFCMAdminWaters(r.Context(), "")
++	if err != nil {
++		httpError(w, 500, err)
++		return
++	}
++	out := make([]*fishAreaRow, 0, len(rows)+len(waters))
++	for _, water := range waters {
++		out = append(out, installedArea(water))
++	}
+ 	for _, row := range rows {
+ 		item := &fishAreaRow{Loc: row.Loc, FishCount: row.FishCount, MapKind: "none"}
+ 		if level := s.db.ResolveLevelKeyByName(r.Context(), row.Loc); level != "" {
 diff --git a/internal/config/config.go b/internal/config/config.go
 index 0a8fe509..3f12ac67 100644
 --- a/internal/config/config.go
@@ -316,7 +583,7 @@ index 60c4ff17..1604feeb 100644
  		if isConsumable && !cond.Enabled {
  			isConsumable = false
 diff --git a/internal/gameserver/ecology_baitfirst.go b/internal/gameserver/ecology_baitfirst.go
-index 49d4a7a3..30e50b75 100644
+index 49d4a7a3..f4b5f954 100644
 --- a/internal/gameserver/ecology_baitfirst.go
 +++ b/internal/gameserver/ecology_baitfirst.go
 @@ -107,6 +107,16 @@ func (s *Server) baitFirstTier(fishKey, baitID string, c fishRollContext) int {
@@ -336,6 +603,15 @@ index 49d4a7a3..30e50b75 100644
  	// ① companion 证据等级优先；旧 id/新 id 都命中时取最好的一档。
  	best, found := baitfirst.TierBad, false
  	for _, e := range ev {
+@@ -208,7 +218,7 @@ func (s *Server) baitFirstCandidateTable(ctx context.Context, c fishRollContext,
+ 	keys, wts := fishRosterWeights(roster)
+ 	strict := s.tunableF("fish_bait_rules_enabled", 0) == 1
+ 	distributionEnabled := s.tunableF("fish_distribution_enabled", 0) == 1
+-	keys, wts = s.applyFishWeightOverrides(ctx, statLoc, keys, wts, strict, distributionEnabled)
++	keys, wts = s.applyFishWeightOverrides(ctx, c.uid, statLoc, keys, wts, strict, distributionEnabled)
+ 	keys, wts, denomBase := s.baitFirstPointWeights(ctx, c, statLoc, keys, wts)
+ 	if len(keys) == 0 {
+ 		return nil, nil, map[string]baitfirst.Candidate{}, 0, true
 diff --git a/internal/gameserver/econ_market.go b/internal/gameserver/econ_market.go
 index fc7beac0..6d8a24d3 100644
 --- a/internal/gameserver/econ_market.go
@@ -620,7 +896,7 @@ index 3abdbbe8..c1ee3d7d 100644
  	var excl, boost []store.FishZone
  	for _, z := range hits {
 diff --git a/internal/gameserver/fishing.go b/internal/gameserver/fishing.go
-index baa8f4fb..02ec5d5f 100644
+index baa8f4fb..d745bbff 100644
 --- a/internal/gameserver/fishing.go
 +++ b/internal/gameserver/fishing.go
 @@ -27,6 +27,7 @@ type FishState struct {
@@ -645,6 +921,33 @@ index baa8f4fb..02ec5d5f 100644
  	if s.tunableF("fish_bait_rules_enabled", 0) == 1 {
  		if s.DB == nil {
  			return nil
+@@ -1773,7 +1781,7 @@ func (r *dbFishRoll) loadRoster(cctx context.Context, loc string) []*store.FishR
+
+ func (r *dbFishRoll) buildCandidates(cctx context.Context, roster []*store.FishRosterRow) {
+ 	keys, wts := fishRosterWeights(roster)
+-	r.keys, r.wts = r.s.applyFishWeightOverrides(cctx, r.statLoc, keys, wts, r.strict, r.distribution)
++	r.keys, r.wts = r.s.applyFishWeightOverrides(cctx, r.c.uid, r.statLoc, keys, wts, r.strict, r.distribution)
+ }
+
+ // 按静态名册顺序构建本轮独立的候选切片，后续调权不修改缓存。
+@@ -1787,7 +1795,7 @@ func fishRosterWeights(roster []*store.FishRosterRow) ([]string, []float64) {
+ 	return keys, wts
+ }
+
+-func (s *Server) applyFishWeightOverrides(ctx context.Context, statLoc string, keys []string, wts []float64, strict, distribution bool) ([]string, []float64) {
++func (s *Server) applyFishWeightOverrides(ctx context.Context, uid int64, statLoc string, keys []string, wts []float64, strict, distribution bool) ([]string, []float64) {
+ 	if s.DB == nil {
+ 		return keys, wts
+ 	}
+@@ -1798,7 +1806,7 @@ func (s *Server) applyFishWeightOverrides(ctx context.Context, statLoc string, k
+ 	base := append([]float64(nil), wts...)
+ 	keys, wts, hasPositive := mergeFishWeightOverrides(keys, wts, ovs)
+ 	// 仅在三个开关均关闭且覆盖本身没有正权重时，恢复原权重并移除追加鱼种。
+-	if !hasPositive && !strict && !distribution && s.tunableF("fish_weather_enabled", 0) != 1 {
++	if !hasPositive && s.ofcmWaterFor(uid, statLoc) == nil && !strict && !distribution && s.tunableF("fish_weather_enabled", 0) != 1 {
+ 		copy(wts, base)
+ 		keys = keys[:len(base)]
+ 		wts = wts[:len(base)]
 @@ -2034,7 +2042,7 @@ func (r *dbFishRoll) sampleFish(cctx context.Context, bonus fishingSkillBonus) *
  			r.markEmpty("逐鱼吃口骰未过")
  			return nil

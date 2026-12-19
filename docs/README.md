@@ -5,6 +5,7 @@
 ## 用户与部署者
 
 - [安装与运行](INSTALL.md)
+- [地图安装与联动验收](INDEPENDENT_WATERS.md#地图安装与联动验收)
 - [服务端 Overlay](SERVER_OVERLAY.md)
 - [Mod Manager](MOD_MANAGER.md)
 - [安全边界](SECURITY.md)

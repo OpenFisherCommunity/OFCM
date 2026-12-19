@@ -33,8 +33,9 @@ const (
 
 	// Map data can contain dense water masks and points of interest. Keep a
 	// larger, still bounded payload for maps while ordinary content remains small.
-	maxContentDataBytes     = 64 * 1024
-	maxMapContentDataBytes  = 1024 * 1024
+	maxContentDataBytes = 64 * 1024
+	// MaxMapContentDataBytes bounds the same map JSON at handshake, visit and admin discovery.
+	MaxMapContentDataBytes  = 1024 * 1024
 	maxShopContentDataBytes = 8 * 1024 * 1024
 )
 
@@ -484,7 +485,7 @@ func normalizeContent(values []ContentDefinition, completePackage bool) ([]Conte
 		dataLimit := maxContentDataBytes
 		switch {
 		case strings.EqualFold(kind, "map"):
-			dataLimit = maxMapContentDataBytes
+			dataLimit = MaxMapContentDataBytes
 		case strings.EqualFold(kind, "shop"):
 			dataLimit = maxShopContentDataBytes
 		}

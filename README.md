@@ -61,6 +61,7 @@ if ($LASTEXITCODE) { throw '请先修正检查报告中的错误' }
 | RF4 / Unity / BepInEx | `4.0.25034` / `2022.3.62f3` / `6.0.0-be.793+dbc82f0` |
 | OFCM API | `0.9.0`，兼容满足能力要求的 0.8 清单。独立水域需 0.9 双端支持。 |
 | 服务端增强 | 按[接口范围、游戏版本和能力](server/overlay/compatibility.json)选择 RF4SS，构建时用 Go `1.27.3`。[模拟器与 OFCM 分开报告版本](docs/SERVER_OVERLAY.md#版本锁定)。 |
+| 独立水域后台 | 与游戏服配套构建，参见[地图安装与联动验收](docs/INDEPENDENT_WATERS.md#地图安装与联动验收)。 |
 | 工具链 | .NET 10 SDK x64 · PowerShell 7.2+。BepInEx 适配器目标为 `net6.0`。 |
 
 宿主根据 `mod.json` 解析依赖并确定加载顺序。某个 Mod 加载失败时，宿主会隔离故障并记录日志。包可以只在一端运行，也可以在两端共享契约。双端连接时会核对内容哈希和能力，物品按玩家和内容来源匹配，库存、价格、鱼获及结算由模拟器确认。切换内容组合前请备份存档，详见[版本检查](docs/SERVER_OVERLAY.md#双端内容包的版本检查)与[背包物品编号](docs/SERVER_OVERLAY.md#背包物品编号)。

@@ -205,3 +205,7 @@ SDK 和安装器调用 `ofcmmod.LoadContent` 读完同一 Mod 的全部服务端
 3. 解决上游行为变化，保留上游新逻辑。
 4. 在干净 checkout 中运行 `verify.ps1`。
 5. 更新 `upstream.lock.json`、文档兼容表和发布说明。
+
+## 独立水域后台
+
+请从同一份已应用 Overlay 的源码构建后台和游戏服务端，确保二者连接同一世界。后台从启用记录和当前合同摘要读取水域定义，不读取客户端握手历史和 Unity 文件。水域列表沿用 `GET /api/fish/areas`，提供格网的水域可通过返回的 `texture` 读取生态底图。详见[地图安装与联动验收](INDEPENDENT_WATERS.md#地图安装与联动验收)。

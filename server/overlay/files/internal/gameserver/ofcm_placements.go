@@ -47,19 +47,26 @@ func (w *islandWater) withPlacements(ctx context.Context, db *store.DB, uid int6
 	if err != nil {
 		return nil, err
 	}
-	if slices.Equal(links, w.links) {
+	var route waterRoute
+	_ = json.Unmarshal([]byte(m.PropertiesJSON), &route)
+	keys, err := db.OFCMNativeOverrides(ctx, route.Location, true)
+	if err != nil {
+		return nil, err
+	}
+	if slices.Equal(links, w.links) && slices.Equal(keys, w.adminKeys) {
 		return w, nil
 	}
 	base := w
 	if w.base != nil {
 		base = w.base
 	}
-	if len(links) == 0 {
+	if len(links) == 0 && len(keys) == 0 {
 		return base, nil
 	}
 	next := *base
 	next.base = base
 	next.links = links
+	next.adminKeys = keys
 	next.roster = slices.Clone(base.roster)
 	next.Zones = slices.Clone(base.Zones)
 	for i, z := range next.Zones {
@@ -103,6 +110,25 @@ func (w *islandWater) withPlacements(ctx context.Context, db *store.DB, uid int6
 			}
 		}
 		next.Zones[i].Weights[p.Key] = float64(p.Amount)
+	}
+	// An explicit admin addition is lake-wide. Authored species keep their
+	// original habitats and zero-weight exclusions. Manual paint/zone rules
+	// still run on the merged roster, with the override weight applied once.
+	for _, key := range keys {
+		if original[key] {
+			continue
+		}
+		if !slices.ContainsFunc(next.roster, func(row store.FishRosterRow) bool { return row.FishKey == key }) {
+			if len(next.roster) >= 256 {
+				continue
+			}
+			next.roster = append(next.roster, store.FishRosterRow{FishKey: key, Catches: 1})
+		}
+		for i := range next.Zones {
+			if _, exists := next.Zones[i].Weights[key]; !exists {
+				next.Zones[i].Weights[key] = 1
+			}
+		}
 	}
 	return &next, nil
 }

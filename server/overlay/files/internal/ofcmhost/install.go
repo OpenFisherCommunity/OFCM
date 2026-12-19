@@ -4,6 +4,7 @@ package ofcmhost
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -60,6 +61,26 @@ func InstallServerMods(
 			return nil, fmt.Errorf("install %s: %w", pkg.Manifest.ID, err)
 		}
 		installed = append(installed, pkg)
+	}
+	// Only a successful full scan is authoritative. An explicit single-package
+	// import must not disable neighbouring maps. Keep saves, purchases and overrides.
+	if _, statErr := os.Stat(filepath.Join(modsDirectory, "mod.json")); os.IsNotExist(statErr) {
+		ids := make([]string, 0, len(installed))
+		for _, pkg := range installed {
+			ids = append(ids, pkg.Manifest.ID)
+		}
+		raw, err := json.Marshal(ids)
+		if err != nil {
+			return nil, err
+		}
+		_, err = db.SQL.ExecContext(ctx, `UPDATE ofcm_mod_install AS mi SET enabled=0
+   WHERE mi.enabled=1 AND mi.mod_id NOT IN (SELECT value FROM json_each(?))
+   AND EXISTS(SELECT 1 FROM ofcm_content_definition d WHERE d.mod_id=mi.mod_id
+      AND d.content_hash=COALESCE(NULLIF(mi.contract_hash,''),mi.server_hash)
+      AND d.kind='map' AND json_extract(d.properties_json,'$.travelMode')='independent')`, string(raw))
+		if err != nil {
+			return nil, fmt.Errorf("reconcile OFCM water directory: %w", err)
+		}
 	}
 	return installed, nil
 }
