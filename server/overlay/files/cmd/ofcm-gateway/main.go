@@ -38,6 +38,7 @@ func run() int {
 	log := logging.New(cfg.Log.Level, cfg.Log.Format)
 	log.Info("gateway 启动",
 		"version", buildinfo.Version, "commit", buildinfo.GitCommit,
+		"overlay_commit", buildinfo.OverlayCommit, "overlay_api", buildinfo.OverlayAPI,
 		"env", cfg.Env,
 		"login", cfg.Gateway.LoginAddr, "login_compat", cfg.Gateway.LoginCompatAddr,
 		"realtime", cfg.Gateway.RealtimeAddr,
