@@ -46,6 +46,9 @@ jobs:
       commit: ${{ needs.upstream.outputs.commit }}
 
   packages:
+    concurrency:
+      group: ofcm-package-${{ github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/main' }}
     needs: upstream
     if: ${{ !github.event.release.prerelease && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v')) }}
     runs-on: windows-latest
@@ -60,7 +63,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: '1.27.3'
-          cache: false
+          cache-dependency-path: server/overlay/upstream.lock.json
       - uses: actions/setup-python@v7
         with:
           python-version: '3.11'

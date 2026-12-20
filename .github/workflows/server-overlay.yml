@@ -1,8 +1,7 @@
 name: server-overlay
 
 on:
-  push:
-    branches-ignore: [main]
+  workflow_dispatch:
   pull_request:
   workflow_call:
     inputs:
@@ -10,54 +9,101 @@ on:
         type: string
         required: true
 
+concurrency:
+  group: ofcm-overlay-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/main' }}
+
 permissions:
   contents: read
 
 jobs:
-  overlay:
+  select:
     runs-on: ubuntu-latest
+    outputs:
+      commits: ${{ steps.plan.outputs.commits }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v7
-        with:
-          go-version: '1.27.3'
-          cache: false
-      - name: Verify contract and apply to selected RF4SS
+      - id: plan
+        name: Select RF4SS commits for full regression
         shell: pwsh
         env:
           RF4SS_COMMIT: ${{ inputs.commit }}
         run: |
           ./scripts/test-compatibility.ps1
+          $selected = $env:RF4SS_COMMIT
+          if (!$selected) {
+            $ref = git ls-remote --exit-code https://github.com/OpenFisherCommunity/rf4_server_simulator.git refs/heads/main
+            if ($LASTEXITCODE) { throw 'Cannot resolve RF4SS main' }
+            $selected = ($ref -split '\s+')[0]
+          }
+          $commits = @($selected)
+          if ($env:GITHUB_EVENT_NAME -eq 'pull_request') {
+            $baseline = (Get-Content server/overlay/upstream.lock.json -Raw | ConvertFrom-Json).commit
+            if ($baseline -cne $selected) { $commits += $baseline }
+          }
+          foreach ($sha in $commits) {
+            if ($sha -cnotmatch '^[0-9a-f]{40}$') { throw 'Invalid RF4SS commit' }
+          }
+          "commits=$(ConvertTo-Json -Compress -InputObject $commits)" >> $env:GITHUB_OUTPUT
+
+  suites:
+    needs: select
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        commit: ${{ fromJSON(needs.select.outputs.commits) }}
+        suite: [gameserver, store, other]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Apply overlay to selected RF4SS
+        shell: pwsh
+        env:
+          COMMIT: ${{ matrix.commit }}
+        run: |
           . ./server/overlay/checkout.ps1
-          $commit = $env:RF4SS_COMMIT
-          if (!$commit) { $commit = 'main' }
-          New-OfcmCheckout 'https://github.com/OpenFisherCommunity/rf4_server_simulator' $commit '/tmp/rf4_server_simulator'
+          New-OfcmCheckout 'https://github.com/OpenFisherCommunity/rf4_server_simulator' $env:COMMIT "$env:GITHUB_WORKSPACE/rf4ss"
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.3'
+          cache-dependency-path: rf4ss/go.sum
       - name: Download pinned Go dependencies
-        working-directory: /tmp/rf4_server_simulator
+        working-directory: rf4ss
         shell: bash
         run: |
-          # A failed module transfer can be retried without re-running any tests.
           for attempt in 1 2 3; do
-            if timeout 180s go mod download; then
-              exit 0
-            fi
-            if (( attempt == 3 )); then
-              exit 1
-            fi
-            echo "::warning::Go dependency download failed on attempt $attempt. Retrying."
+            if timeout 180s go mod download; then exit 0; fi
+            if (( attempt == 3 )); then exit 1; fi
             sleep "$((attempt * 5))"
           done
-      - name: Run all Go tests
-        working-directory: /tmp/rf4_server_simulator
-        # Several suites start temporary SQLite stores at once on shared runners.
-        run: go test -count=1 -p 2 -parallel 2 ./...
-      - name: Verify reproducible baseline when distinct
-        if: github.event_name == 'pull_request'
-        shell: pwsh
+      - name: Run Go suite
+        working-directory: rf4ss
+        env:
+          SUITE: ${{ matrix.suite }}
         run: |
-          $pin = Get-Content server/overlay/upstream.lock.json -Raw | ConvertFrom-Json
-          if ((git -C /tmp/rf4_server_simulator rev-parse HEAD) -cne $pin.commit) {
-            ./server/overlay/verify.ps1 -Commit $pin.commit
-          }
+          set -euo pipefail
+          case "$SUITE" in
+            gameserver|store) go test -count=1 -p 2 -parallel 2 "./internal/$SUITE" ;;
+            other)
+              go list ./... > "$RUNNER_TEMP/packages"
+              grep -vxF -e rf4server/internal/gameserver -e rf4server/internal/store "$RUNNER_TEMP/packages" > "$RUNNER_TEMP/other"
+              mapfile -t packages < "$RUNNER_TEMP/other"
+              go test -count=1 -p 2 -parallel 2 "${packages[@]}"
+              ;;
+            *) exit 1 ;;
+          esac
+
+  overlay:
+    needs: [select, suites]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every selected commit and suite
+        env:
+          PLAN: ${{ needs.select.result }}
+          TESTS: ${{ needs.suites.result }}
+        run: test "$PLAN" = success && test "$TESTS" = success
