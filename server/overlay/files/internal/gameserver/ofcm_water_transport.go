@@ -57,24 +57,28 @@ func (sess *Session) changeDrive(current ofcmVisit, result VisitResult, action, 
 	if !result.Active || current.Water == nil || current.Water.Transport == nil {
 		return result, errors.New("visit_unavailable")
 	}
-	found := false
+	kind := ""
 	for _, v := range current.Water.Transport.Vehicles {
 		if v.Node == node {
-			found = true
+			kind = v.Kind
 			break
 		}
 	}
-	if !found {
+	if kind == "" {
 		return result, errors.New("unknown_water_vehicle")
 	}
 	if current.driving() && current.drive.node != node {
 		return result, errWaterDriving
 	}
-	if action == "drive" {
-		if sess.Srv.busyOnWater(sess.Userid) {
+	if action == "renew" && (!current.driving() || current.drive.node != node) {
+		return result, errors.New("water_vehicle_inactive")
+	}
+	if action == "drive" || action == "renew" {
+		if sess.Srv.waterDriveBlocked(sess.Userid, kind, current.Key, action == "renew" && current.driving()) {
 			return result, errors.New("retrieve_rig_first")
 		}
-		current.drive = waterDrive{node, time.Now().Add(16 * time.Second)}
+		until := time.Now().Add(16 * time.Second)
+		current.drive = waterDrive{node, until}
 		result.Vehicle = node
 	} else {
 		current.drive = waterDrive{}
@@ -84,14 +88,62 @@ func (sess *Session) changeDrive(current ofcmVisit, result VisitResult, action, 
 	return result, nil
 }
 
+func (v ofcmVisit) atHelm() bool {
+	if !v.driving() || v.Water == nil || v.Water.Transport == nil {
+		return false
+	}
+	for _, m := range v.Water.Transport.Vehicles {
+		if m.Node == v.drive.node {
+			return m.Kind == "skiff"
+		}
+	}
+	return false
+}
+
 func (s *Server) busyOnWater(uid int64) bool {
+	return s.waterDriveBlocked(uid, "", "", false)
+}
+
+// The server tracks 17/8 put-away via the current hand. A line in the water
+// is not itself a reason to evict a driver. Keep the lease alive on a bite.
+func (s *Server) waterDriveBlocked(uid int64, kind, key string, renewing bool) bool {
+	if kind == "skiff" && renewing {
+		return false
+	}
+	rods := 0
 	for _, st := range s.fishingStatesFor(uid) {
 		st.mu.Lock()
-		busy := st.pushing != nil || st.Pending != nil || st.CastActive && !st.Resolved
+		fish := st.Pending
+		busy := st.pushing != nil || fish != nil || st.Hooked && !st.Resolved
+		if st.CastActive && !st.Resolved {
+			rods++
+			racked := kind == "skiff" && rods <= 2 && key != "" && st.Loc == key &&
+				st.GearGuid != ""
+			// Reconnect restores the fight but not the transient InWater flag.
+			// Only a matching, already delivered fish on a released rod may
+			// substitute for that flag. Never consume or re-roll the catch.
+			if racked && st.pushing == nil && fish != nil && st.PushSent &&
+				fish.FishGUID != "" && fish.LocLevel == key && strings.EqualFold(fish.GearGUID, st.GearGuid) &&
+				(st.InWater || st.Hooked) {
+				busy = false
+			} else if !racked || !st.InWater {
+				busy = true
+			}
+		}
 		st.mu.Unlock()
 		if busy {
 			return true
 		}
+	}
+	// Missing hand data must not count as a confirmed 17/8 put-away.
+	if rods > 0 {
+		if s.DB == nil {
+			return true
+		}
+		ctx, cancel := newDBContext()
+		defer cancel()
+		held, known, err := s.DB.KVGet(ctx, skillHandKey(uid))
+		return err != nil || !known || held != ""
 	}
 	return false
 }

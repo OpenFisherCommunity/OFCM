@@ -121,6 +121,49 @@ namespace Ofcm.Authoring
             if (!Water.WaterLanding.TryExit(root, craft, true, out _) ||
                 Water.WaterLanding.TryExit(root, craft, false, out _))
                 throw new Exception("Reboarding radius ignored");
+            Object.DestroyImmediate(pillar.gameObject);
+            var marker = new GameObject("BowDeck").transform;
+            marker.SetParent(craft, false);
+            marker.localPosition = new Vector3(0, .345f, 1.29f);
+            craft.position -= Vector3.up * .2f;
+            craft.rotation = Quaternion.Euler(4, 32, -2);
+            var course = Quaternion.Euler(0, 32, 0);
+            var walk = Solid(0, 0, 4, .2f, 1.5f);
+            walk.transform.rotation = course;
+            Vector3 At(float x, float y, float z) =>
+                new Vector3(30, 0, 0) + course * new Vector3(x, y, z);
+            void Aim(Vector3 direction, bool expected, string scenario)
+            {
+                Physics.SyncTransforms();
+                bool found = Water.WaterLanding.TryExit(root, craft, true, marker.position,
+                    course * direction, out var at);
+                if (found != expected || (found &&
+                    (!Water.WaterLanding.InReach(craft, true, at) || Mathf.Abs(at.y - 1.25f) > .005f)))
+                    throw new Exception($"Deck exit {scenario}: found={found} at={at}");
+            }
+            walk.transform.position = At(0, 1.06f, 4.42f);
+            Aim(Vector3.forward, true, "bow");
+            Aim(-Vector3.forward, false, "quay behind observer");
+            var railing = Solid(0, 0, 5, 1.12f, .08f);
+            railing.transform.rotation = course;
+            railing.transform.position = At(0, 1.72f, 3.69f);
+            Aim(Vector3.forward, false, "railing across bow");
+            railing.isTrigger = true;
+            Aim(Vector3.forward, true, "water trigger");
+            walk.transform.position = At(0, 1.06f, -4.74f);
+            Aim(-Vector3.forward, true, "stern");
+            walk.size = new Vector3(1.5f, .2f, 6);
+            walk.transform.position = At(-2.13f, 1.06f, 0);
+            Aim(-Vector3.right, true, "port");
+            walk.transform.position = At(2.13f, 1.06f, 0);
+            Aim(Vector3.right, true, "starboard");
+            walk.transform.position = At(4, 1.06f, 0);
+            Aim(Vector3.right, false, "out of range");
+            walk.transform.position = At(2.13f, 1.86f, 0);
+            Aim(Vector3.right, false, "high deck");
+            Object.DestroyImmediate(walk.gameObject);
+            Aim(Vector3.right, false, "open water");
+            Debug.Log("WATER_DISEMBARK_OK bearings=4 trigger=ignored rejects=5");
             var lamps = new GameObject(Water.WaterFixtures.Vehicle);
             lamps.SetActive(false);
             lamps.transform.SetParent(craft, false);

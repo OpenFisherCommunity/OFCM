@@ -1,4 +1,11 @@
 // Compile-time signatures only. Never included in OFCM packages.
+public class ikmhlbappih : Il2CppSystem.Object
+{
+    public ikmhlbappih(System.IntPtr ptr) : base(ptr) { }
+    public UnityEngine.Animator ongdjjhbila { get => throw null; }
+}
+public enum jmabnfadkdi { }
+public enum gaimmofgcop { }
 public class TweenAlpha : UITweener
 {
     public float from { get => throw null; set => throw null; }
@@ -6,6 +13,13 @@ public class TweenAlpha : UITweener
     public float value { get => throw null; set => throw null; }
 }
 public class UIBasicSprite : UIWidget { }
+public class UICamera : UnityEngine.MonoBehaviour
+{
+    public bool useMouse { get => throw null; set => throw null; }
+    public bool useKeyboard { get => throw null; set => throw null; }
+    public bool useController { get => throw null; set => throw null; }
+    public static bool inputHasFocus { get => throw null; }
+}
 public class UIDrawCall : UnityEngine.MonoBehaviour
 {
     public UnityEngine.Material baseMaterial { get => throw null; set => throw null; }
@@ -407,6 +421,10 @@ public class ppgiolofcoo : ioljdcfikja<string, kaeddljglhl, fnnjdejhppp> { }
 
 namespace RF4.Client
 {
+    public class IKController : UnityEngine.MonoBehaviour
+    {
+        public void pknppenmpkl(UnityEngine.Transform target, float weight) => throw null;
+    }
     public class GameBehaviour : UnityEngine.MonoBehaviour { }
     public class GameLevelLoader : UnityEngine.MonoBehaviour
     {
@@ -485,6 +503,19 @@ namespace RF4.Client.BodyPhysics
 
 namespace RF4.Client.FishingScene
 {
+    public class FisherExIKController : UnityEngine.MonoBehaviour
+    {
+        public RF4.Client.IKController leftHandIK { get => throw null; }
+        public RF4.Client.IKController rightHandIK { get => throw null; }
+    }
+    public class RodRestController : UnityEngine.MonoBehaviour
+    {
+        public bool deleteAfterDisconnect { get => throw null; set => throw null; }
+        public bool externalByteAlarm { get => throw null; set => throw null; }
+        public oljcomcodha gkdfppajgip { get => throw null; }
+        public phmgbolhlai eaacbfpjnjb { get => throw null; set => throw null; }
+    }
+    public class BoatRodRest : RF4.Client.FishingScene.RodRestController { }
     public class Administration : RF4.Client.FishingScene.Shop { }
     public class BoatBody : RF4.Client.BodyPhysics.BodyComplex
     {
@@ -497,11 +528,15 @@ namespace RF4.Client.FishingScene
     }
     public class BoatController : UnityEngine.MonoBehaviour
     {
+        public Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppReferenceArray<RF4.Client.FishingScene.RodRestController> hcjcjihfpmc { get => throw null; set => throw null; }
         public void FixedUpdate() => throw null;
         public bool allowMotor { get => throw null; set => throw null; }
         public bool allowStandUp { get => throw null; set => throw null; }
         public RF4.Client.FishingScene.BoatEngineV2 boatEngine { get => throw null; set => throw null; }
         public float engineForce { get => throw null; set => throw null; }
+        public float engineTrollingForce { get => throw null; set => throw null; }
+        public float engineTrollingRotationAngleFactor { get => throw null; set => throw null; }
+        public float engineTrollingRotationForceFactor { get => throw null; set => throw null; }
         public float engineForwardTorqueScale { get => throw null; set => throw null; }
         public float engineLeftRightTorqueScale { get => throw null; set => throw null; }
         public float engineMaxRotation { get => throw null; set => throw null; }
@@ -516,6 +551,9 @@ namespace RF4.Client.FishingScene
     }
     public class BoatPlaceController : UnityEngine.MonoBehaviour
     {
+        public UnityEngine.GameObject leftPalm { get => throw null; set => throw null; }
+        public UnityEngine.GameObject rightPalm { get => throw null; set => throw null; }
+        public jmabnfadkdi boatPose { get => throw null; set => throw null; }
         public bool allowBoatControl { get => throw null; set => throw null; }
         public string cameraLimitKey { get => throw null; set => throw null; }
     }
@@ -529,6 +567,12 @@ namespace RF4.Client.FishingScene
     }
     public class Fisher : RF4.Client.FishingScene.FishingSceneBehaviour
     {
+        public ikmhlbappih hkpjkkacgol { get => throw null; }
+        public UnityEngine.Transform cicmhgacljm { get => throw null; }
+        public RF4.Client.FishingScene.FisherExIKController gjchlhklald { get => throw null; }
+        public bool bkogjoccamj(bool confirm) => throw null;
+        public void dbbehfcnblj(gaimmofgcop state) => throw null;
+        public void jlapbmhjhoh(jmabnfadkdi pose) => throw null;
         public void bbbipabfdcl(UnityEngine.Vector3 kjdkllkenmp, bool hoonpahcmmb) => throw null;
         public phmgbolhlai eaacbfpjnjb { get => throw null; set => throw null; }
         public UnityEngine.Vector3 hakkalidinh { get => throw null; set => throw null; }
@@ -549,7 +593,19 @@ namespace RF4.Client.FishingScene
         public WheelsSystem.VehicleInput molnpfpfikc { get => throw null; set => throw null; }
     }
     public class Reel : RF4.Client.GameBehaviour { }
-    public class Rod : UnityEngine.MonoBehaviour { }
+    public class Rod : UnityEngine.MonoBehaviour
+    {
+        public Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppReferenceArray<UnityEngine.Transform> ammlbapcccj { get => throw null; }
+        public Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<UnityEngine.Vector3> cafdpipcaho { get => throw null; }
+        public int jgokodknpnk { get => throw null; }
+        public int jpoaegcooca { get => throw null; }
+    }
+    public class FishingSet : RF4.Client.GameBehaviour { }
+    public class RodRigFishingSet : RF4.Client.FishingScene.FishingSet { }
+    public class RodReelRigFishingSet : RF4.Client.FishingScene.RodRigFishingSet
+    {
+        public UnityEngine.LineRenderer cdclcibllhf { get => throw null; }
+    }
     public class Shop : RF4.Client.FishingScene.FishingBaseObject
     {
         public bool disableReturns { get => throw null; set => throw null; }

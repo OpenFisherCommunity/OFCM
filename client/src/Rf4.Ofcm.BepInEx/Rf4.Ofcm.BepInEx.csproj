@@ -11,6 +11,7 @@
     <DefineConstants Condition="'$(EnableNative25034)' == 'true'">$(DefineConstants);OFCM_RF4_25034</DefineConstants>
   </PropertyGroup>
   <ItemGroup Condition="'$(EnableNative25034)' == 'true'">
+    <Compile Include="../../../sdk/unity/Shared/WaterHelmPose.cs" Link="WaterHelmPose.cs" />
     <Compile Include="../../../sdk/unity/Shared/WaterLanding.cs" Link="Native25034/WaterLanding.cs" />
     <Compile Include="../../../sdk/unity/Shared/WaterFixtures.cs" Link="Native25034/WaterFixtures.cs" />
     <Reference Include="CrestOldRF4" HintPath="$(UnityInteropRoot)/CrestOldRF4.dll" Private="false" />

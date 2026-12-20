@@ -75,7 +75,7 @@ internal sealed class NativeBoardingPrompt : IDisposable
         return slot;
     }
 
-    internal bool Show(string name, bool boat)
+    internal bool Show(string name, bool boat, string? action = null, string? iconOverride = null)
     {
         try
         {
@@ -93,10 +93,12 @@ internal sealed class NativeBoardingPrompt : IDisposable
                 _name = Slot(hud._description, _prompt);
                 _legend = Slot(hud._legend, _prompt);
             }
-            var text = boat ? "E - 上船" : "E - 上车";
+            var text = action ?? (boat ? "E - 上船" : "E - 上车");
             if (_prompt!.activeSelf && _legend!.text == text && _name!.text == name) return true;
-            var sprite = boat ? "icon_boat" : "icon_car";
-            _icon!.spriteName = _icon.GetSprite(sprite) != null ? sprite : "icon_door";
+            var sprite = iconOverride ?? (boat ? "icon_boat" : "icon_car");
+            _icon!.spriteName = _icon.GetSprite(sprite) != null
+                ? sprite
+                : (_icon.GetSprite("icon_door") != null ? "icon_door" : "icon_car");
             _name!.text = name;
             _legend!.text = text;
             _prompt.SetActive(true);
@@ -163,8 +165,10 @@ internal sealed class NativeBoardingPrompt : IDisposable
             var reading = Mathf.RoundToInt(kmh).ToString();
             if (_speed!.text != reading) _speed.text = reading;
             _gear!.text = gear < -.1f ? "R" : gear > .1f ? "D" : "N";
-            _action!.text = rig.Speed > WaterFleet.ExitSpeed ? "空格 - 减速" :
-                rig.Spec.IsBoat ? "E - 离开驾驶位" : "E - 下车";
+            var stop=rig.Speed>WaterFleet.ExitSpeed;
+            _action!.text=rig.Spec.IsBoat
+                ? (rig.Trolling ? "J 结束拖钓" : "J 慢速拖钓")+(stop ? "   空格 减速" : "   E 起身")
+                : stop ? "空格 - 减速" : "E - 下车";
             // NGUI copies the material when building a draw call. Keep the
             // source current for rebuilds and update only our own live copy.
             var amount = 42f * Mathf.Clamp01(kmh / 60f);

@@ -2,6 +2,7 @@
 
 namespace UnityEngine
 {
+    public class Animator : UnityEngine.Behaviour { }
     public class Animation : UnityEngine.Behaviour
     {
         public UnityEngine.AnimationClip GetClip(string name) => throw null;

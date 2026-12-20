@@ -111,6 +111,7 @@ namespace UnityEngine
     public enum LightType { }
     public class Material : UnityEngine.Object
     {
+        public Material(UnityEngine.Shader shader) => throw null;
         protected Material() { }
         public Material(UnityEngine.Material source) => throw null;
         public UnityEngine.Color GetColor(string name) => throw null;
@@ -170,6 +171,13 @@ namespace UnityEngine
         public UnityEngine.Mesh sharedMesh { get => throw null; set => throw null; }
     }
     public class MeshRenderer : UnityEngine.Renderer { }
+    public class LineRenderer : UnityEngine.Renderer
+    {
+        public bool useWorldSpace { get => throw null; }
+        public int positionCount { get => throw null; }
+        public UnityEngine.Vector3 GetPosition(int index) => throw null;
+        public void SetPosition(int index, UnityEngine.Vector3 position) => throw null;
+    }
     public class MonoBehaviour : UnityEngine.Behaviour { }
     public class Object : Il2CppSystem.Object
     {
@@ -190,6 +198,12 @@ namespace UnityEngine
     }
     public struct Quaternion
     {
+        public Quaternion(float x, float y, float z, float w) => throw null;
+        public UnityEngine.Quaternion normalized { get => throw null; }
+        public static UnityEngine.Quaternion Inverse(UnityEngine.Quaternion q) => throw null;
+        public static UnityEngine.Quaternion FromToRotation(UnityEngine.Vector3 a, UnityEngine.Vector3 b) => throw null;
+        public float x, y, z, w;
+        public static UnityEngine.Quaternion LookRotation(UnityEngine.Vector3 forward, UnityEngine.Vector3 upwards) => throw null;
         public static UnityEngine.Quaternion AngleAxis(float angle, UnityEngine.Vector3 axis) => throw null;
         public static UnityEngine.Quaternion Euler(float x, float y, float z) => throw null;
         public static UnityEngine.Quaternion identity { get => throw null; }
@@ -263,6 +277,7 @@ namespace UnityEngine
     }
     public class Shader : UnityEngine.Object
     {
+        public static UnityEngine.Shader Find(string name) => throw null;
         public static int PropertyToID(string name) => throw null;
         public bool isSupported { get => throw null; }
     }
@@ -293,6 +308,7 @@ namespace UnityEngine
     public enum TextureWrapMode { }
     public class Time : Il2CppSystem.Object
     {
+        public static float fixedDeltaTime { get => throw null; }
         public static int frameCount { get => throw null; }
         public static float realtimeSinceStartup { get => throw null; }
         public static float unscaledDeltaTime { get => throw null; }
