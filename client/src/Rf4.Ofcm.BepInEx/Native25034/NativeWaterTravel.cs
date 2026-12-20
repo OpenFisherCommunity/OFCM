@@ -19,6 +19,7 @@ internal sealed partial class NativeWaterTravel : IDisposable
     private readonly Action<string> _log, _say;
     private readonly IAssetService _assets;
     private readonly FishingVisit _visit;
+    private readonly OfcmOverlayUi? _stopMenu;
     private readonly MapContentDefinition[] _routes;
     private readonly Dictionary<string, MapContentDefinition> _byKey;
     private readonly HashSet<string> _errors = new();
@@ -32,8 +33,9 @@ internal sealed partial class NativeWaterTravel : IDisposable
     private bool _installed;
 
     internal NativeWaterTravel(IContentCatalog catalog, BepInExAssetService assets, IModRpcTransport rpc,
-        Action<string> say, Action<string> log)
+        OfcmOverlayUi? stopMenu, Action<string> say, Action<string> log)
     {
+        _stopMenu = stopMenu;
         _assets = assets;
         _visit = new FishingVisit(catalog, assets, rpc, say, log);
         _log = log;
@@ -239,6 +241,8 @@ internal sealed partial class NativeWaterTravel : IDisposable
             var level = map.Properties.GetValueOrDefault("minLevel", "1");
             var fare = WaterRoutes.IsIndependent(map) ? "免费前往" : "免费往返";
             label.text = level + " 级起  ·  " + fare + "\n" + intro;
+            if (WaterStopLayout.Enabled(map))
+                label.text += "\n走近并看向救生圈或车站牌，按 F 选择目的地。";
             label.ProcessText();
         }
         catch (Exception ex) { _current?.Report("description", ex); }
@@ -377,6 +381,32 @@ internal sealed partial class NativeWaterTravel : IDisposable
         return false;
     }
 
+    // Independent waters use the native loader for entry. In-water stops
+    // move only the current Fisher, never requesting a second scene load or
+    // sending a cross-map teleport RPC to the independent visit endpoint.
+    internal static string MoveToStop(MapContentDefinition map, uint spot)
+    {
+        if (_current is not { } self || self._visit.Active != map.Id ||
+            self._visit.World is not { } world || world.Handle != SceneManager.GetActiveScene().handle)
+            return "请等当前水域加载完成后再选择传送点。";
+        if (world.Driving) return "请停稳车船，按 E 离开驾驶位后再传送。";
+        if (self._visit.Busy || !MapRoutes.SpotSpawns(map).TryGetValue(spot, out var spawn))
+            return "当前传送点不可用，请重新选择。";
+        try
+        {
+            var player = WaterPlayer.Capture();
+            player.Move(new Vector3(spawn.X, spawn.Y, spawn.Z), new Vector3(0, spawn.Yaw, 0));
+            var label = map.PointsOfInterest.First(p => p.Id == spawn.PoiId).DisplayName;
+            self._log($"Water stop: {map.Id} spot={spot} poi={spawn.PoiId} x={spawn.X} y={spawn.Y} z={spawn.Z}.");
+            return $"已到达 {spot + 1:00}  {label}";
+        }
+        catch (Exception ex)
+        {
+            self.Report("stop", ex);
+            return "无法移动到该传送点，请检查当前人物状态。";
+        }
+    }
+
     // 25034 takes (terrain-local XZ * texturePapermapScale + offset) / texture size.
     // lghohhdipje refreshes both the texture and its cached dimensions.
     private static void ChartUpdate(RUIMinimapWidget __instance)
@@ -424,6 +454,8 @@ internal sealed partial class NativeWaterTravel : IDisposable
             catch (Exception ex) { ReleaseLoadingPhoto(); Report("loading image", ex); }
         var previous = _visit.Active;
         _visit.Tick(ready);
+        try { _visit.World?.TickStops(ready && !_visit.Busy, _stopMenu, _say); }
+        catch (Exception ex) { Report("stop interaction",ex); }
         if (previous != _visit.Active && _locationTile)
             try { _locationTile!.dokidihnaoo(); }
             catch (Exception ex) { Report("refresh location", ex); }

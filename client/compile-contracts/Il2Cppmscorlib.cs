@@ -2,6 +2,7 @@
 
 namespace Il2CppSystem
 {
+    public class Action<T1,T2> : Il2CppSystem.MulticastDelegate { }
     public class Action<T> : Il2CppSystem.MulticastDelegate
     {
         public void Invoke(T obj) => throw null;

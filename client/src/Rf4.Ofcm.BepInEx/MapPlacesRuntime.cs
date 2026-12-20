@@ -17,6 +17,10 @@ internal sealed partial class BepInExContentRuntime
         var map = CurrentMap(SceneManager.GetActiveScene());
         if (map == null) return "Enter an independent OFCM map first.";
         var places = MapPlace.List(map);
+#if OFCM_RF4_25034
+        if (WaterStopLayout.Enabled(map))
+            places = places.Where(place => !place.Spot.HasValue).ToArray();
+#endif
         if (places.Count == 0) return "No places declared on this map.";
         if (args.Count > 1)
         {

@@ -111,6 +111,7 @@ namespace UnityEngine
     public enum LightType { }
     public class Material : UnityEngine.Object
     {
+        public Material(UnityEngine.Shader shader) => throw null;
         protected Material() { }
         public Material(UnityEngine.Material source) => throw null;
         public UnityEngine.Color GetColor(string name) => throw null;
@@ -155,6 +156,7 @@ namespace UnityEngine
     }
     public class Mesh : UnityEngine.Object
     {
+        public Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<UnityEngine.Vector3> normals { get => throw null; set => throw null; }
         public Mesh() => throw null;
         public void RecalculateBounds() => throw null;
         public void RecalculateNormals() => throw null;
@@ -190,6 +192,7 @@ namespace UnityEngine
     }
     public struct Quaternion
     {
+        public static UnityEngine.Quaternion LookRotation(UnityEngine.Vector3 forward, UnityEngine.Vector3 upwards) => throw null;
         public static UnityEngine.Quaternion AngleAxis(float angle, UnityEngine.Vector3 axis) => throw null;
         public static UnityEngine.Quaternion Euler(float x, float y, float z) => throw null;
         public static UnityEngine.Quaternion identity { get => throw null; }
@@ -263,6 +266,7 @@ namespace UnityEngine
     }
     public class Shader : UnityEngine.Object
     {
+        public static UnityEngine.Shader Find(string name) => throw null;
         public static int PropertyToID(string name) => throw null;
         public bool isSupported { get => throw null; }
     }

@@ -51,6 +51,7 @@ var tests = new (string Name, Action Run)[]
     ("scene media restores only owned values across visits and unload", SceneMediaLifecycle),
     ("scene media preflights same-name packages, migration and rollback", SceneMediaMigration),
     ("map environment validates scoped water and render overrides", MapEnvironmentSettings),
+    ("water stops gate travel by distance, focus and active visit", Lifebuoys),
     ("map places select exact spots and page server shops", MapPlacesAndShops),
     ("map thumbnails reject audio but retain sprites, textures and paper maps", MapThumbnailReferences),
     ("map views reject incompatible local and shared asset types", MapViewTextureReferences),
@@ -699,6 +700,56 @@ static void MapEnvironmentSettings()
     try { MapEnvironment.ForMap(new MapContentDefinition("author.b", "b", "B", "b", dataJson: """{"environment":{"fog":true}}""")); }
     catch (InvalidDataException) { return; }
     throw new Exception("Allowed render overrides for a built-in scene.");
+}
+
+static void Lifebuoys()
+{
+    bool Enabled(int count, bool marked, bool independent)
+    {
+        var points = Enumerable.Range(0, count).ToArray();
+        var data = JsonSerializer.Serialize(new {
+            travel = independent ? (object)new { mode="independent" } : new { templateLevelKey="sample_lake" },
+            waterRuntime = new {},
+            pointsOfInterest = points.Select(i => new { id="dock"+i, kind="spawn", position=new[]{i,1,0} }),
+            spotSpawns = points.Select(i => new { spot=i, poiId="dock"+i })
+        });
+        var props = new Dictionary<string,string>();
+        if (marked) props["waterStopMarkers"] = "lifebuoy";
+        return WaterStopLayout.Enabled(new MapContentDefinition("sample.port","level_port","Port",
+            "level_port","port.bundle",serverLocationKey:"level_port",properties:props,dataJson:data));
+    }
+    AssertTrue(Enabled(2,true,true) && Enabled(10,true,true));
+    AssertTrue(!Enabled(1,true,true) && !Enabled(11,true,true));
+    AssertTrue(!Enabled(3,false,true) && !Enabled(3,true,false));
+    int trips=0;
+    for(uint i=0; i<10; i++)
+    {
+        var spawn=new MapSpawn("test", 20,1.25f,50,i<6 ? (i%2==0 ? -90 : 90) : i*38);
+        var p=WaterStopLayout.Position(spawn,i<6);
+        // Arrival alone never triggers a prompt. One step towards the sign suffices.
+        float dx=p.X-spawn.X, dz=p.Z-spawn.Z;
+        float distance=MathF.Sqrt(dx*dx+dz*dz);
+        AssertTrue(!WaterStopLayout.InReach(dx,p.Y-spawn.Y,dz));
+        AssertTrue(WaterStopLayout.InReach(dx*.65f,p.Y-spawn.Y,dz*.65f));
+        if (i<6) AssertTrue(Math.Abs(dz)<.001f && Math.Abs(dx)<3.1f);
+        AssertTrue(WaterStopLayout.Facing(dx,-1.65f,dz,dx/distance,0,dz/distance));
+        AssertTrue(!WaterStopLayout.Facing(dx,-1.65f,dz,-dx/distance,0,-dz/distance));
+        AssertTrue(!WaterStopLayout.Facing(dx,-1.65f,dz,-dz/distance,0,dx/distance));
+        AssertTrue(!WaterStopLayout.Facing(dx,-1.65f,dz,0,-1,0));
+        for(uint j=0;j<10;j++)
+        {
+            if(WaterStopLayout.CanSelect(i,j,true,false,true,true))trips++;
+            AssertTrue(!WaterStopLayout.CanSelect(i,j,false,false,true,true));
+            AssertTrue(!WaterStopLayout.CanSelect(i,j,true,false,false,true));
+            AssertTrue(!WaterStopLayout.CanSelect(i,j,true,true,true,true));
+            AssertTrue(!WaterStopLayout.CanSelect(i,j,true,false,true,false));
+        }
+    }
+    AssertEqual(90,trips);
+    AssertTrue(WaterStopLayout.InReach(2.25f,0,0) && !WaterStopLayout.InReach(2.26f,0,0));
+    AssertTrue(WaterStopLayout.Facing(0,-1.65f,1,0,-.6f,.8f));
+    AssertTrue(!WaterStopLayout.Facing(0,-1.65f,0,0,0,1));
+    AssertTrue(!WaterStopLayout.InReach(0,2,0) && !WaterStopLayout.InReach(3,0,3));
 }
 
 static void MapPlacesAndShops()
