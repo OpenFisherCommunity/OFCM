@@ -6,6 +6,8 @@ using RF4.Client.Assets;
 using RF4.Client.UI.HUD;
 using RF4.Client.FishingScene;
 
+[assembly: System.Reflection.AssemblyMetadata("OFCM.WaterFeature", "nativeShelf")]
+
 namespace Rf4.Ofcm.BepInEx;
 
 // Per-scene services. GameLevelLoader owns both loading and unloading.

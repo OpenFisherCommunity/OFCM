@@ -101,3 +101,5 @@ SDK 的 `unity/` 目录（源码树为 `sdk/unity/`）包含可选的场景检�
 ## 绑定原版货架
 
 在独立水域的商店兴趣点上保留本地 `shopId` 和商品定义，可另设 `properties.nativeShelf`。渔具、食品、杂货三种交互分别只允许 `fishing_store_01`、`food_store_02`、`tool_store_01`。同一水域不能重复绑定同一货架。客户端按原版编号打开商店，服务端按当前水域校验货架范围，价格和交易由原版商店处理。未设置时沿用本地货架。
+
+客户端插件通过程序集元数据 OFCM.WaterFeature 声明 nativeShelf，便于 HUB 在启动前只读核对。
