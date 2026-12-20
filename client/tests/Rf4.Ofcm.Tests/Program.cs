@@ -6,7 +6,6 @@ using Rf4.Ofcm.Core;
 
 var tests = new (string Name, Action Run)[]
 {
-    ("only spawn points may omit their scene marker", WaterMarkerRules),
     ("login change replays only the latest item bindings", RebindAfterLogin),
     ("manifest parses", ManifestParses),
     ("runtime contract derives owned requirements and rejects unsupported combinations", RuntimeContract),
@@ -47,6 +46,7 @@ var tests = new (string Name, Action Run)[]
     ("map travel confirms only registered spots when bindings exist", MapTravelRequiresBoundSpot),
     ("map spots bind explicit POIs and confirmed numbers", MapSpotBindings),
     ("scene objects require an asset that loads as a prefab", ScenePrefabLoadType),
+    ("only spawn points may omit their scene marker", WaterMarkerRules),
     ("map objects resolve unique anchors and scoped prefabs", SceneObjectBindings),
     ("scene media binds typed assets to independent map components", SceneMediaBindings),
     ("scene media restores only owned values across visits and unload", SceneMediaLifecycle),
@@ -174,19 +174,6 @@ static void AssetLoaderTargets()
     AssertEqual(new AssetLoaderPlan(true, true, false, false), AssetLoaderPlan.Create(true, true, true));
     AssertEqual(new AssetLoaderPlan(true, false, true, false), AssetLoaderPlan.Create(true, false, false, true));
     AssertEqual(new AssetLoaderPlan(true, true, true, true), AssetLoaderPlan.Create(true, true, true, true));
-}
-
-static void WaterMarkerRules()
-{
-    AssertTrue(WaterMarker.Matches("spawn", null));
-    foreach (var kind in new[] { "shop", "market", "workshop", "unknown" })
-        AssertTrue(!WaterMarker.Matches(kind, null));
-    foreach (var kind in new[] { "spawn", "shop" })
-    {
-        AssertTrue(WaterMarker.Matches(kind, .01f));
-        AssertTrue(!WaterMarker.Matches(kind, .011f));
-        AssertTrue(!WaterMarker.Matches(kind, float.NaN));
-    }
 }
 
 static void RuntimeContract()
@@ -580,6 +567,19 @@ static void MapIdentityConflictsAreRejected()
     }
 
     AssertTrue(threw);
+}
+
+static void WaterMarkerRules()
+{
+    AssertTrue(WaterMarker.Matches("spawn", null));
+    foreach (var kind in new[] { "shop", "market", "workshop", "unknown" })
+        AssertTrue(!WaterMarker.Matches(kind, null));
+    foreach (var kind in new[] { "spawn", "shop" })
+    {
+        AssertTrue(WaterMarker.Matches(kind, .01f));
+        AssertTrue(!WaterMarker.Matches(kind, .011f));
+        AssertTrue(!WaterMarker.Matches(kind, float.NaN));
+    }
 }
 
 static void MapSceneSelection()
