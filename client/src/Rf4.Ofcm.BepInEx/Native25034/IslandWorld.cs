@@ -245,6 +245,9 @@ internal sealed partial class IslandWorld : IDisposable
 
     private void BindCounters()
     {
+        using var data = System.Text.Json.JsonDocument.Parse(_map.DataJson);
+        var hasFares = data.RootElement.TryGetProperty("waterRuntime", out var water) &&
+            water.TryGetProperty("services", out var services) && services.TryGetProperty("ticketItemIds", out _);
         foreach(var point in _map.PointsOfInterest)
         {
             if (point.Kind is not ("shop" or "market" or "workshop")) continue;
@@ -258,14 +261,13 @@ internal sealed partial class IslandWorld : IDisposable
             box.center=new Vector3(0,.96f,0);
             if (point.Kind=="shop")
             {
-                var office = point.Interaction == "administration";
-                // A standalone water has no stock administration/property catalogue.
-                // Use the native Shop controller and the scoped 22/1 paper shelf.
-                Shop shop=go.AddComponent<Shop>();
+                // Paid waters use a scoped Shop for the paper chart and legacy fares.
+                var office = point.Interaction == "administration" && !hasFares;
+                Shop shop=office ? go.AddComponent<Administration>() : go.AddComponent<Shop>();
                 shop.storeID=point.Properties.GetValueOrDefault("shopId") ??
                     (point.Interaction=="fishing" ? "fishing_store_01" : throw new InvalidDataException("缺少商店货架"));
                 shop.storeType=NativeCounter.For(point.Interaction).Scene;
-                if (office) shop.disableReturns=true;
+                if (point.Interaction == "administration") shop.disableReturns=true;
             }
             else if (point.Kind=="workshop" && point.Interaction=="repair")
             {

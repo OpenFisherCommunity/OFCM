@@ -17,12 +17,13 @@ type waterCounter struct {
 }
 
 type waterServices struct {
-	Version, MarketPercent  int
-	PaperItemID             string
-	TicketItemIDs           map[string]string
-	shops                   map[string]string
-	office, market, station string
-	workshops               map[string]bool
+	Version, MarketPercent int
+	PaperItemID            string
+	TicketItemIDs          map[string]string
+	shops                  map[string]string
+	office, market         string
+	station                string
+	workshops              map[string]bool
 }
 
 func (p *waterServices) bind(points []waterCounter) error {

@@ -19,11 +19,12 @@ internal static class WaterServiceBindings
             if (WaterRoutes.Services(map) is not { } plan)
             {
                 if (map.PointsOfInterest.Any(p => p.Kind == "workshop" ||
-                    p.Kind == "shop" && p.Interaction is "food" or "tools" or "boatstation"))
+                    p.Kind == "shop" && p.Interaction is "food" or "tools"))
                     throw new InvalidDataException($"Missing water services: {map.Id}");
+                if (map.PointsOfInterest.Any(p => p.Interaction == "boatstation"))
+                    throw new InvalidDataException($"Missing water ticket policy: {map.Id}");
                 continue;
             }
-            bool office = false, market = false;
             string? station = null;
             using var mapData = JsonDocument.Parse(map.DataJson);
             var services = mapData.RootElement.GetProperty("waterRuntime").GetProperty("services");
@@ -34,6 +35,7 @@ internal static class WaterServiceBindings
                         string.IsNullOrWhiteSpace(key.Value.GetString()) ||
                         !tickets.Add(ContentSystemId.Resolve(owner, key.Value.GetString()!)))
                         throw new InvalidDataException($"Invalid water ticket: {map.Id}/{key.Name}");
+            bool office = false, market = false;
             foreach (var poi in map.PointsOfInterest)
             {
                 if (poi.Kind == "market")

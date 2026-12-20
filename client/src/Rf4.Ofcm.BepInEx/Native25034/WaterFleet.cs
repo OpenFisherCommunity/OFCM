@@ -136,23 +136,20 @@ internal sealed class WaterFleet : IDisposable
             if(!result.Ok) _log("Water parking: "+result.Error);
             return;
         }
+        if (!result.Ok && result.Error is { } ticketError &&
+            (ticketError.Contains("no_ticket") || ticketError.Contains("water_ticket_activation_failed")))
+        {
+            if (_moving != null) Stop(true);
+            _say(ticketError.Contains("no_ticket")
+                ? (rig.Spec.IsBoat ? "请到售票处购买船票。" : "请到售票处购买摩托车票。")
+                : "未能激活票据，请到售票处检查有效期。");
+            return;
+        }
         if (!result.Ok)
         {
             if(_moving!=null) Stop(true);
-            var error=result.Error??"";
-            var reason=new[]{"no_ticket","retrieve_rig_first","water_vehicle_active","water_vehicle_inactive","visit_unavailable","session_not_found","ofcm_handshake_required","water_ticket_activation_failed","invalid_token","timeout"}.FirstOrDefault(e=>error.Contains(e))??"transport";
-            _log($"Water vehicle declined: action={_action}, node={rig.Spec.Node}, reason={reason}.");
-            _say(error.Contains("no_ticket")
-                ? (rig.Spec.IsBoat ? "请到码头购买船票。" : "请到码头购买摩托车票。")
-                : error.Contains("retrieve_rig_first")
-                    ? "请先收起钓组，处理完渔获后再驾驶。"
-                    : reason switch {
-                        "water_vehicle_active" => "上次停车尚未确认，请稍后再试。",
-                        "water_ticket_activation_failed" => "未能激活票据，请到码头检查有效期。",
-                        "water_vehicle_inactive" => "驾驶会话已结束，请重新登乘。",
-                        "invalid_token" or "session_not_found" or "ofcm_handshake_required" or "visit_unavailable" => "正在恢复水域连接，请稍后重新登乘。",
-                        _ => "未收到驾驶确认，请检查服务连接后再试。"
-                    });
+            _say((result.Error??"").Contains("retrieve_rig_first")
+                ?"请先收起钓组，处理完渔获后再驾驶。":"驾驶位暂时不可用。");
             return;
         }
         using var doc=JsonDocument.Parse(result.ResultJson);

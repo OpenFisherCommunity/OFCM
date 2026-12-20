@@ -42,6 +42,16 @@ flowchart TD
 
 SDK 的 `unity/` 目录（源码树为 `sdk/unity/`）包含可选的场景检查器和 BC7 贴图工具。按该目录的 README 将脚本放在内容工程的 `Assets/Editor/`，在保存并重新打开场景后，检查平面栈桥上的落脚点、通路、柜台交互距离、灯组和载具停放位置。客户端使用同一套灯组与下车落点判定。发布给玩家的包只包含声明和烘焙后的资源。
 
+## 多码头售票与登乘
+
+独立水域在 waterRuntime.services.ticketItemIds 中为每种载具指定一个票据物品。快艇使用 skiff，摩托车使用 atv。票据须为本水域的 39 类物品，使用有效租期并按单张出售。未声明此字段的地图继续使用原有的免费驾驶流程。
+
+为每个售票亭使用独立兴趣点 ID，将 kind 设为 shop，interaction 设为 boatstation，properties.shopId 指向同一专用商店。该商店只出售已声明票种。管理处继续出售纸质地图，保留其 shopId 可使已登账的票据在移动售票点后继续使用。未设专用售票亭时可以在管理处售票。
+
+购买和写入凭据在同一事务完成。首次成功登乘开始计时，停靠、换码头和重新登录均沿用原有效期。续租心跳不会启用下一张票。早期没有购买凭据的背包物品不会自动转换为已付款凭据。
+
+客户端插件通过程序集元数据 OFCM.WaterFeature 声明 boatstation，供 HUB 在启动前只读核对售票亭能力。仍需配套服务端执行票据校验。
+
 ## 从一张图开始
 
 1. 使用 SDK 创建双端内容包，清单设为 `apiVersion: 0.9.0`。客户端使用 `declarative`，服务端使用 `none` 并启用 `content.maps`。两侧 `contentFiles` 引用同一份地图数据，服务器和网关都升级到配套版本。
@@ -83,16 +93,6 @@ SDK 的 `unity/` 目录（源码树为 `sdk/unity/`）包含可选的场景检�
 - **深度与天气。** `waterRuntime.grid` 使用 `x,z,step,width,height,depthCM`。`x,z` 为最小坐标，采样按 +X 后 +Z 排列，`depthCM` 为有符号 16 位小端厘米的 Base64，水深为正，覆盖完整地图。省略时使用钓区的 `depthM`。`climate` 包含 `version: 1` 和 1–31 个整天的 `hours`；每小时依次填气温、云量、雨、雷、风速（km/h）、风向、雾、水温状态。
 - **商店。** 在 `waterRuntime.services` 写 `version: 1`、`marketPercent`（1–500）及 `paperItemId`（无管理处时用空字符串）。`shop` 点位的 `properties.shopId` 指向本包的 `shop` 对象，其 `properties.waterMapId` 指向地图 ID，`nativeStoreId` 等于商店 ID。`market` 与 `workshop` 分别使用 `fishmarket` 和 `repair` 交互。外部商品由管理员指定柜台。
 - **载具。** `waterRuntime.transport` 包含 `version: 1` 和 `vehicles`，每辆填写 `node,name,kind,x,z,yaw`，`kind` 取 `atv` 或 `skiff`。美术节点由场景提供。SDK 的 `unity/Shared/` 提供灯组检查和安全下车点探测，可在作者自己的 Unity 编辑器工程复用。
-
-## 多码头售票与登乘
-
-独立水域在 waterRuntime.services.ticketItemIds 中为每种载具指定一个票据物品。快艇使用 skiff，摩托车使用 atv。票据须为本水域的 39 类物品，使用有效租期并按单张出售。未声明此字段的地图继续使用原有的免费驾驶流程。
-
-为每个售票亭使用独立兴趣点 ID，将 kind 设为 shop，interaction 设为 boatstation，properties.shopId 指向同一专用商店。该商店只出售已声明票种。管理处继续出售纸质地图，保留其 shopId 可使已登账的票据在移动售票点后继续使用。未设专用售票亭时可以在管理处售票。
-
-购买和写入凭据在同一事务完成。首次成功登乘开始计时，停靠、换码头和重新登录均沿用原有效期。续租心跳不会启用下一张票。早期没有购买凭据的背包物品不会自动转换为已付款凭据。
-
-客户端插件通过程序集元数据 OFCM.WaterFeature 声明 boatstation，供 HUB 在启动前只读核对售票亭能力。仍需配套服务端执行票据校验。
 
 ## 入场前核对
 
