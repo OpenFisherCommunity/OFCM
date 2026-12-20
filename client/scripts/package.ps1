@@ -10,7 +10,8 @@ param(
     [switch]$IncludeSampleMod,
     [switch]$SkipInterop,
     [switch]$IncludeMetadata,
-    [string]$MetadataSource
+    [string]$MetadataSource,
+    [string]$UpstreamCommit = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -298,11 +299,12 @@ $lock = Get-Content -LiteralPath (Join-Path $repo 'server/overlay/upstream.lock.
 . (Join-Path $repo 'server/overlay/contract.ps1')
 $compatibility = Read-OfcmContract -Api $api -Game $game
 $revision = git -C $repo rev-parse --verify HEAD
+$simulatorCommit = if ($UpstreamCommit) { $UpstreamCommit } else { $lock.commit }
 if ($LASTEXITCODE -or $revision -cnotmatch '^[0-9a-f]{40}$' -or
-    $lock.commit -cnotmatch '^[0-9a-f]{40}$' -or $lock.gameClientVersion -cne $game -or
+    $simulatorCommit -cnotmatch '^[0-9a-f]{40}$' -or $lock.gameClientVersion -cne $game -or
     $lock.stableRelease -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Invalid OFCM / RF4SS release identity' }
 $manifest.compatibility = [ordered]@{
-    schema=1; ofcmCommit=$revision; simulatorCommit=$lock.commit; stock=$lock.stableRelease
+    schema=1; ofcmCommit=$revision; simulatorCommit=$simulatorCommit; stock=$lock.stableRelease
     ofcmApi=$compatibility.apiVersion; rf4ssHostApi=$compatibility.requires.rf4ssHostApi
     capabilities=@($compatibility.capabilities)
 }

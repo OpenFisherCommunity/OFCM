@@ -14,7 +14,7 @@ try {
     $null = [IO.Directory]::CreateDirectory($output)
     foreach ($target in 'Client','Sdk') {
         $name = "OFCM-$target-win-x64"
-        & ./client/scripts/package.ps1 -Target $target -ArtifactName $name -Python $Python -CompileContracts:($target -eq 'Client')
+        & ./client/scripts/package.ps1 -Target $target -ArtifactName $name -Python $Python -UpstreamCommit $UpstreamCommit -CompileContracts:($target -eq 'Client')
         & ./client/scripts/test-package.ps1 "artifacts/$name.zip"
         if ($LASTEXITCODE) { throw "Verification failed for $target" }
         $manifest = Get-Content "artifacts/$name/ofcm-package.json" -Raw | ConvertFrom-Json
@@ -28,8 +28,9 @@ try {
             ($manifest.compatibility.capabilities -join ',') -cne ($compat.capabilities -join ',')) {
             throw "Mismatched OFCM contract for $target"
         }
+        $expectedSimulatorCommit = if ($UpstreamCommit) { $UpstreamCommit } else { $pin.commit }
         if ($manifest.compatibility.schema -ne 1 -or $manifest.compatibility.ofcmCommit -cne (git rev-parse HEAD) -or
-            $manifest.compatibility.simulatorCommit -cne $pin.commit -or $manifest.compatibility.stock -cne $pin.stableRelease -or
+            $manifest.compatibility.simulatorCommit -cne $expectedSimulatorCommit -or $manifest.compatibility.stock -cne $pin.stableRelease -or
             $manifest.gameVersion -cne $pin.gameClientVersion) { throw "Mismatched Hub identity for $target" }
         Copy-Item -LiteralPath "artifacts/$name.zip" -Destination $output
     }
