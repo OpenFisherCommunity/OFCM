@@ -13,10 +13,11 @@ import (
 
 type waterCounter struct {
 	ID, Kind, Interaction string
-	Properties            struct{ ShopID, MarketID string }
+	Properties            struct{ ShopID, MarketID, NativeShelf string }
 }
 
 type waterServices struct {
+	nativeShelves          map[string]string
 	Version, MarketPercent int
 	PaperItemID            string
 	shops                  map[string]string
@@ -29,9 +30,19 @@ func (p *waterServices) bind(points []waterCounter) error {
 		return errors.New("invalid_water_services")
 	}
 	p.shops = make(map[string]string)
+	p.nativeShelves = make(map[string]string)
 	p.workshops = make(map[string]bool)
 	p.office, p.market = "", ""
 	for _, poi := range points {
+		// Only allow the standard all-purpose native stores for their own
+		// categories. The local counter is still bound and verified below.
+		if shelf := poi.Properties.NativeShelf; shelf != "" {
+			want := map[string]string{"fishing": "fishing_store_01", "food": "food_store_02", "tools": "tool_store_01"}[poi.Interaction]
+			if poi.Kind != "shop" || shelf != want || p.nativeShelves[shelf] != "" {
+				return errors.New("invalid_water_native_shelf")
+			}
+			p.nativeShelves[shelf] = poi.Properties.ShopID
+		}
 		switch poi.Kind {
 		case "shop":
 			id := poi.Properties.ShopID
@@ -189,6 +200,10 @@ func (v ofcmVisit) acceptsShop(shop store.OfcmShopDefinition, requested string) 
 	p := v.services()
 	if p == nil {
 		return shop.WaterMapID == ""
+	}
+	// An installed mod cannot shadow a native shelf with its own shop.
+	if counter := p.nativeShelves[requested]; counter != "" {
+		return shop.ShopID == "" && shop.ModID == "" && p.shops[counter] != ""
 	}
 	return shop.WaterMapID == v.ID && shop.ContentHash == v.Hash && shop.ModID == v.Mod &&
 		requested == shop.ShopID && p.shops[shop.ShopID] != ""
