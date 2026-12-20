@@ -8,14 +8,14 @@ OFCM 是 RF4 本地模拟器的 Mod 框架。你可以做一张有独立钓区�
 
 ## 怎么开始
 
-**想直接玩社区 Mod？** 下载 [RF4 Hub 最新预览版](https://github.com/OpenFisherCommunity/RF4_HUB/releases)，选择自己的 RF4 `4.0.25034`，添加 Mod，再确认安装。支持自动获取组件的 Hub 会准备 BepInEx 和互操作程序集。旧版 Hub 可手动选择同一预览下的独立 interop ZIP。[Hub 增强组件指南](https://github.com/OpenFisherCommunity/RF4_HUB/blob/main/docs/guide.md#首次准备增强组件)
+**想直接玩社区 Mod？** 下载 [RF4 Hub 最新预览版](https://github.com/OpenFisherCommunity/RF4_HUB/releases)，选择自己的 RF4 `4.0.25034`，添加 Mod，再确认安装。支持自动获取组件的 Hub 会准备 BepInEx 和互操作程序集。需要手动安装时，请取用 [4.0.25034 固定 interop](https://github.com/OpenFisherCommunity/OFCM/releases/tag/interop-4.0.25034)。[Hub 增强组件指南](https://github.com/OpenFisherCommunity/RF4_HUB/blob/main/docs/guide.md#首次准备增强组件)
 
 手动安装或开发时，在同一次 [Release](https://github.com/OpenFisherCommunity/OFCM/releases) 的 Assets 中按需选择，用 `SHA256SUMS.txt` 核对下载。标有 **Pre-release** 的构建供离线测试。
 
 | 用途 | 下载文件 | 下一步 |
 | --- | --- | --- |
 | 给离线客户端加载 Mod | `OFCM-Client-win-x64.zip` | [安装 Client](docs/INSTALL.md#客户端)，让 `Mods/OFCM/<id>/` 直接包含 `mod.json`，启动前依次运行 `doctor` 和 `prepare`。 |
-| 手动补充客户端运行组件 | `ofcm-interop-win-x64-4.0.25034.zip` | 随预览版提供，搭配 Client 使用。仅开服或纯净游玩无需下载。 |
+| 手动补充客户端运行组件 | `ofcm-interop-win-x64-4.0.25034.zip` | 正式版和预览版都提供同一份[固定资源](docs/INTEROP_RESOURCES.md)，搭配 Client 使用。仅开服或纯净游玩无需下载。 |
 | 制作和检查 Mod | `OFCM-Sdk-win-x64.zip` | [创建项目](docs/SDK.md)。纯内容包无需编译器，托管 C# 项目需要 .NET 10 SDK。 |
 | 给服务端增加 Mod 支持 | `OFCM-Server-win-x64.zip` | 在新版 RF4 Hub 选择增强版。Hub 自动搭配服务端资源，服主无需安装 Go 或 Git。 |
 | 从源码构建服务端 | `OFCM-ServerOverlay.zip` | 在干净的 [rf4_server_simulator](https://github.com/OpenFisherCommunity/rf4_server_simulator) 检出上[验证并应用补丁](docs/SERVER_OVERLAY.md)。 |
