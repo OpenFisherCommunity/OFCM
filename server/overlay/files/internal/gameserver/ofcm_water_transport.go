@@ -70,16 +70,20 @@ func (sess *Session) changeDrive(current ofcmVisit, result VisitResult, action, 
 	if current.driving() && current.drive.node != node {
 		return result, errWaterDriving
 	}
-	if action == "renew" && (!current.driving() || current.drive.node != node) {
+	renewing := action == "renew"
+	if renewing && (!current.driving() || current.drive.node != node) {
 		return result, errors.New("water_vehicle_inactive")
 	}
-	if action == "drive" || action == "renew" {
+	if renewing {
+		action = "drive"
+	}
+	if action == "drive" {
 		if sess.Srv.busyOnWater(sess.Userid) {
 			return result, errors.New("retrieve_rig_first")
 		}
 		until := time.Now().Add(16 * time.Second)
 		if p := current.services(); p != nil && len(p.TicketItemIDs) > 0 {
-			expires, err := sess.useWaterTicket(current, kind, action == "drive" && !current.driving())
+			expires, err := sess.useWaterTicket(current, kind, !renewing && !current.driving())
 			if err != nil {
 				return result, err
 			}
