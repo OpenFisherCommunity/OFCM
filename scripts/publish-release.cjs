@@ -2,13 +2,12 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const { createHash } = require('node:crypto')
-const reviewedInterop = require('./preview-interop.json')
-
 const distributions = ['OFCM-Client-win-x64.zip', 'OFCM-Sdk-win-x64.zip', 'OFCM-ServerOverlay.zip',
   'OFCM-Server-win-x64.zip', 'ofcm-compatibility.json']
 const sums = 'SHA256SUMS.txt'
 const previewTag = /^preview-[0-9a-f]{12}$/
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
+const interopSpec = () => JSON.parse(fs.readFileSync(path.join(__dirname, 'interop-resources.json'), 'utf8'))
 
 function artifacts(folder) {
   const files = [...distributions, sums].map(name => {
@@ -30,37 +29,36 @@ function channel(ref, sha) {
   return { preview: false, tag: ref.slice(10) }
 }
 
-// The private source draft survives rolling preview cleanup. Only an explicitly
-// reviewed digest can be copied. Never search the workspace for game files.
-async function includeInterop(github, repo, releases, files, spec) {
-  const { gameVersion, bytes, sha256 } = spec
+async function includeInterop(github, repo, releases, files, spec = interopSpec()) {
+  if (spec?.schema !== 1 || !/^4\.\d+\.\d{4,6}$/.test(spec.gameVersion) ||
+      !/^ofcm-interop-win-x64-4\.\d+\.\d{4,6}\.zip$/.test(spec.assetName) ||
+      !/^interop-4\.\d+\.\d{4,6}$/.test(spec.sourceTag) ||
+      !Number.isSafeInteger(spec.bytes) || spec.bytes <= 0 || !/^[a-f0-9]{64}$/.test(spec.sha256))
+    throw Error('Invalid fixed interop resource contract')
   const manifest = JSON.parse(files.find(f => f.name === 'ofcm-compatibility.json').bytes)
-  if (!/^\d+\.\d+\.\d+$/.test(gameVersion) || manifest.gameVersion !== gameVersion ||
-      !Number.isSafeInteger(bytes) || bytes < 1 || bytes > 256 * 1024 * 1024 || !/^[0-9a-f]{64}$/.test(sha256))
-    throw Error('Invalid reviewed interop contract')
-  const name = 'ofcm-interop-win-x64-' + gameVersion + '.zip'
-  const tag = 'interop-source-' + gameVersion + '-' + sha256.slice(0, 12)
-  const drafts = releases.filter(r => r.draft && r.prerelease && r.tag_name === tag)
-  if (drafts.length !== 1) throw Error('Missing reviewed interop source draft: ' + tag)
-  const api = github.rest.repos
-  const assets = await github.paginate(api.listReleaseAssets, { ...repo, release_id: drafts[0].id, per_page: 100 })
-  const [asset] = assets
-  if (assets.length !== 1 || asset.name !== name || asset.state !== 'uploaded' ||
-      asset.size !== bytes || asset.digest !== 'sha256:' + sha256)
-    throw Error('Unexpected reviewed interop asset')
-  const result = await api.getReleaseAsset({
-    ...repo, asset_id: asset.id, headers: { accept: 'application/octet-stream' }
+  if (manifest.gameVersion !== spec.gameVersion)
+    throw Error('Fixed interop resource contract does not match the build game version')
+  const source = releases.find(r => r.tag_name === spec.sourceTag && !r.draft && !r.prerelease)
+  if (!source) throw Error('Missing fixed interop resource release: ' + spec.sourceTag)
+  const assets = await github.paginate(github.rest.repos.listReleaseAssets,
+    { ...repo, release_id: source.id, per_page: 100 })
+  if (assets.length !== 1 || assets[0].state !== 'uploaded' || assets[0].size !== spec.bytes ||
+      assets[0].digest !== 'sha256:' + spec.sha256)
+    throw Error('Fixed interop resource digest or asset metadata mismatch')
+  const result = await github.rest.repos.getReleaseAsset({
+    ...repo, asset_id: assets[0].id, headers: { accept: 'application/octet-stream' }
   })
-  const data = Buffer.from(result.data)
-  if (data.length !== bytes || digest(data) !== sha256) throw Error('Interop content differs from reviewed digest')
-  const checks = files.pop()
-  checks.bytes = Buffer.from(checks.bytes.toString('ascii').trimEnd() + '\n' + sha256 + '  ' + name + '\n')
+  const bytes = Buffer.from(result.data)
+  if (bytes.length !== spec.bytes || digest(bytes) !== spec.sha256)
+    throw Error('Fixed interop resource content mismatch')
+  files.push({ name: spec.assetName, bytes, digest: 'sha256:' + spec.sha256 })
+  const checks = files.find(f => f.name === sums)
+  checks.bytes = Buffer.from(checks.bytes.toString('ascii').trimEnd() + '\n' + spec.sha256 + '  ' + spec.assetName + '\n')
   checks.digest = 'sha256:' + digest(checks.bytes)
-  files.push({ name, bytes: data, digest: asset.digest }, checks)
-  return name
+  return spec
 }
 
-async function publish({ github, context, core, folder = 'artifacts/release', interop = reviewedInterop }) {
+async function publish({ github, context, core, folder = 'artifacts/release', interop = interopSpec() }) {
   const { repo, sha, ref } = context
   const { preview, tag } = channel(ref, sha)
   const api = github.rest.repos
@@ -69,14 +67,12 @@ async function publish({ github, context, core, folder = 'artifacts/release', in
   if (preview && !await isHead()) return core.info('Skipped superseded main commit')
   const files = artifacts(folder)
   const releases = await list()
-  const bundle = preview ? await includeInterop(github, repo, releases, files, interop) : null
+  const resource = await includeInterop(github, repo, releases, files, interop)
   const marker = '<!-- ofcm:' + sha + ' -->'
   const base = 'https://github.com/' + repo.owner + '/' + repo.repo + '/blob/' + sha
   const body = [
     preview ? '自动预览版，供离线测试。' : 'OFCM 正式版。仅用于单机模拟器或离线环境。',
-    bundle
-      ? '- 玩家使用 [RF4 Hub 预览版](https://github.com/OpenFisherCommunity/RF4_HUB/releases) 选择自有游戏副本并启用 MOD。手动安装请下载 **OFCM-Client-win-x64.zip** 和 **' + bundle + '**。[安装说明](' + base + '/docs/INSTALL.md)'
-      : '- 玩家下载 **OFCM-Client-win-x64.zip**。[安装说明](' + base + '/docs/INSTALL.md) · 需自备匹配的游戏副本和本地 interop。',
+    '- 玩家下载 **OFCM-Client-win-x64.zip** 和固定资源 **' + resource.assetName + '**。[安装说明](' + base + '/docs/INSTALL.md) · 资源对应游戏版本 **' + resource.gameVersion + '**。',
     '- 作者下载 **OFCM-Sdk-win-x64.zip**。[开发指南](' + base + '/docs/SDK.md) · 托管工程使用 .NET 10 SDK。',
     '- 服主在 RF4 Hub 选择增强版，由 Hub 安装 **OFCM-Server-win-x64.zip** 和匹配的服务端资源。无需安装 Go 或 Git。',
     '- 开发者可下载 **OFCM-ServerOverlay.zip**。[部署说明](' + base + '/docs/SERVER_OVERLAY.md) · 需要匹配的上游源码。',
@@ -96,10 +92,9 @@ async function publish({ github, context, core, folder = 'artifacts/release', in
   const id = { ...repo, release_id: release.id }
   const assets = async () => github.paginate(api.listReleaseAssets, { ...id, per_page: 100 })
   const existing = await assets()
-  const complete = files.every(f => existing.some(a => a.name === f.name && a.state === 'uploaded' && a.size > 0))
+  const complete = files.every(f => existing.some(a => a.name === f.name && a.state === 'uploaded' &&
+    a.size === f.bytes.length && a.digest === f.digest))
   if (!release.draft && complete) {
-    if (bundle && !existing.some(a => a.name === bundle && a.size === interop.bytes &&
-        a.digest === 'sha256:' + interop.sha256)) throw Error('Published interop differs from reviewed asset')
     core.info('Keeping existing published assets for ' + tag)
   } else {
     // Never replace a published file. A retry may refresh this commit's unfinished draft.

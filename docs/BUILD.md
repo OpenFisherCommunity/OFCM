@@ -45,9 +45,9 @@ $env:UnityInteropRoot = 'D:\path\to\interop-rf4-4.0.25034'
 
 包内的 `ofcm-interop.json` 固定游戏版本、Unity/BepInEx 版本、程序集清单及逐文件 SHA-256。`runtime-requirements.json` 记录 13 个直接引用和包含传递依赖的 57 个运行程序集。打包器只复制清单中的 DLL。验证脚本逐个读取 PE 元数据，检查名称和引用，另外三个依赖由 Client 提供。客户端清单与 `doctor` 使用同一份运行清单。升级目标游戏时需重新检查依赖和再分发范围。
 
-预览发布使用已审核的 ZIP，不需要给 CI 提供游戏目录。维护者应使用完整的 Unity 基础库生成程序集，运行 `test-interop-rejections.ps1 <ZIP>`，再分别用解压后的程序集和 `-CompileContracts` 构建插件并核对结果。仅通过文件清单检查不足以确认 Unity 接口完整。
+预览和正式发布都使用同一份已审核的 ZIP，不需要给 CI 提供游戏目录。维护者应使用完整的 Unity 基础库生成程序集，运行 `test-interop-rejections.ps1 <ZIP>`，再分别用解压后的程序集和 `-CompileContracts` 构建插件并核对结果。仅通过文件清单检查不足以确认 Unity 接口完整。
 
-在 OFCM 建立标为预发布的草稿，标签用 `interop-source-<游戏版本>-<小写 SHA-256 前12位>`，只上传对应的 `ofcm-interop-win-x64-<游戏版本>.zip`，保留草稿状态。将版本、字节数和 SHA-256 写入 [preview-interop.json](../scripts/preview-interop.json)。更换内容时另建草稿和摘要，保留旧来源以便复验。预览发布任务检查游戏版本、远端大小和摘要，下载后再次验算，将独立包写入公开预览的 `SHA256SUMS.txt`。校验失败时保留上一个公开预览。正式标签不会自动携带此预览组件。
+固定资源的契约保存在 [interop-resources.json](../scripts/interop-resources.json)。资源发布为独立的稳定 Release `interop-4.0.25034`，附件名为 `ofcm-interop-win-x64-4.0.25034.zip`。更换内容时必须建立新的游戏版本资源 Release 并更新契约，不能覆盖既有附件。正式版和预览版发布任务都会读取该 Release，检查游戏版本、大小、远端摘要并下载后再次验算，然后把同一份 ZIP 写入对应 Release 的 `SHA256SUMS.txt`。校验失败会阻止发布。
 
 工具源码在 `client/tools/Rf4.Ofcm.InteropGen`：
 

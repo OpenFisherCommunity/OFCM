@@ -15,7 +15,7 @@ OFCM 是 RF4 本地模拟器的 Mod 框架。你可以做一张有独立钓区�
 | 用途 | 下载文件 | 下一步 |
 | --- | --- | --- |
 | 给离线客户端加载 Mod | `OFCM-Client-win-x64.zip` | [安装 Client](docs/INSTALL.md#客户端)，让 `Mods/OFCM/<id>/` 直接包含 `mod.json`，启动前依次运行 `doctor` 和 `prepare`。 |
-| 手动补充客户端运行组件 | `ofcm-interop-win-x64-4.0.25034.zip` | 随预览版提供，搭配 Client 使用。仅开服或纯净游玩无需下载。 |
+| 手动补充客户端运行组件 | `ofcm-interop-win-x64-4.0.25034.zip` | 正式版和预览版都提供同一份固定资源，搭配 Client 使用。仅开服或纯净游玩无需下载。 |
 | 制作和检查 Mod | `OFCM-Sdk-win-x64.zip` | [创建项目](docs/SDK.md)。纯内容包无需编译器，托管 C# 项目需要 .NET 10 SDK。 |
 | 给服务端增加 Mod 支持 | `OFCM-Server-win-x64.zip` | 在新版 RF4 Hub 选择增强版。Hub 自动搭配服务端资源，服主无需安装 Go 或 Git。 |
 | 从源码构建服务端 | `OFCM-ServerOverlay.zip` | 在干净的 [rf4_server_simulator](https://github.com/OpenFisherCommunity/rf4_server_simulator) 检出上[验证并应用补丁](docs/SERVER_OVERLAY.md)。 |
