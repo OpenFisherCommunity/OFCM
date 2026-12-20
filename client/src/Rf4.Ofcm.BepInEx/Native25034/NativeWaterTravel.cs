@@ -384,6 +384,10 @@ internal sealed partial class NativeWaterTravel : IDisposable
     // Independent waters use the native loader for entry. In-water stops
     // move only the current Fisher, never requesting a second scene load or
     // sending a cross-map teleport RPC to the independent visit endpoint.
+    internal static bool StopsAvailable(MapContentDefinition map) =>
+        _current is { } self && self._visit.Active == map.Id &&
+        self._visit.World?.StopsAvailable == true && self._stopMenu?.CanOpenStops == true;
+
     internal static string MoveToStop(MapContentDefinition map, uint spot)
     {
         if (_current is not { } self || self._visit.Active != map.Id ||
@@ -396,7 +400,8 @@ internal sealed partial class NativeWaterTravel : IDisposable
         {
             var player = WaterPlayer.Capture();
             player.Move(new Vector3(spawn.X, spawn.Y, spawn.Z), new Vector3(0, spawn.Yaw, 0));
-            var label = map.PointsOfInterest.First(p => p.Id == spawn.PoiId).DisplayName;
+            var label = MapPlace.List(map).FirstOrDefault(p => p.Spot == spot)?.Title ??
+                map.PointsOfInterest.FirstOrDefault(p => p.Id == spawn.PoiId)?.DisplayName ?? spawn.PoiId;
             self._log($"Water stop: {map.Id} spot={spot} poi={spawn.PoiId} x={spawn.X} y={spawn.Y} z={spawn.Z}.");
             return $"已到达 {spot + 1:00}  {label}";
         }

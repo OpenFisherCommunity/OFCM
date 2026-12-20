@@ -11,6 +11,7 @@ internal sealed partial class IslandWorld
     private sealed record Stop(MapPlace Place, GameObject Marker, string Caption, bool Pier);
     private List<Stop>? _stops;
     private NativeBoardingPrompt? _stopPrompt;
+    internal bool StopsAvailable => _stops is { Count: >= 2 };
     private Fisher? _walker;
     private Stop? _openStop;
     private long _nextWalker;
