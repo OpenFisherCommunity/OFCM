@@ -18,14 +18,27 @@ internal static class WaterServiceBindings
         {
             if (WaterRoutes.Services(map) is not { } plan)
             {
-                if (map.PointsOfInterest.Any(p => p.Kind == "workshop" ||
+                if (map.PointsOfInterest.Any(p => p.Kind == "workshop" || p.Properties.ContainsKey("nativeShelf") ||
                     p.Kind == "shop" && p.Interaction is "food" or "tools"))
                     throw new InvalidDataException($"Missing water services: {map.Id}");
                 continue;
             }
             bool office = false, market = false;
+            var nativeShelves = new HashSet<string>(StringComparer.Ordinal);
             foreach (var poi in map.PointsOfInterest)
             {
+                if (poi.Properties.TryGetValue("nativeShelf", out var shelf))
+                {
+                    var expected = poi.Interaction switch
+                    {
+                        "fishing" => "fishing_store_01",
+                        "food" => "food_store_02",
+                        "tools" => "tool_store_01",
+                        _ => null
+                    };
+                    if (poi.Kind != "shop" || shelf != expected || !nativeShelves.Add(shelf))
+                        throw new InvalidDataException($"Invalid water native shelf: {map.Id}/{poi.Id}");
+                }
                 if (poi.Kind == "market")
                 {
                     if (market || poi.Interaction != "fishmarket" ||

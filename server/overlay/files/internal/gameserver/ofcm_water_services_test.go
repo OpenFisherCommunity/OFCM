@@ -125,3 +125,30 @@ func TestWaterRepairIsScopedToItsOwnQuay(t *testing.T) {
 		t.Fatal("cannot use a shop as a repair endpoint")
 	}
 }
+
+func TestWaterNativeShelvesScopedByCounter(t *testing.T) {
+	plan := &waterServices{Version: 1, MarketPercent: 100}
+	shop := waterCounter{ID: "pier", Kind: "shop", Interaction: "food"}
+	shop.Properties.ShopID = "sample.port.tea"
+	shop.Properties.NativeShelf = "food_store_02"
+	if err := plan.bind([]waterCounter{shop}); err != nil {
+		t.Fatal(err)
+	}
+	v := ofcmVisit{ID: "sample.port.bay", Water: &islandWater{Services: plan}}
+	if !v.acceptsShop(store.OfcmShopDefinition{}, "food_store_02") ||
+		v.acceptsShop(store.OfcmShopDefinition{}, "food_store_01") ||
+		v.acceptsShop(store.OfcmShopDefinition{ShopID: "sample.hijack"}, "food_store_02") {
+		t.Fatal("native shelf scope")
+	}
+	other := shop
+	other.Properties.ShopID = "sample.port.more"
+	if plan.bind([]waterCounter{shop, other}) == nil {
+		t.Fatal("duplicate native shelf")
+	}
+	for _, id := range []string{"tool_store_01", "food_store_03", "admin_01", "atm_006"} {
+		shop.Properties.NativeShelf = id
+		if plan.bind([]waterCounter{shop}) == nil {
+			t.Fatal("unrelated shelf", id)
+		}
+	}
+}

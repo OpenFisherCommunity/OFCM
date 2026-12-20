@@ -6,6 +6,7 @@ using Rf4.Ofcm.Core;
 
 var tests = new (string Name, Action Run)[]
 {
+    ("native shelves require a matching local counter", NativeShelfBindings),
     ("login change replays only the latest item bindings", RebindAfterLogin),
     ("manifest parses", ManifestParses),
     ("runtime contract derives owned requirements and rejects unsupported combinations", RuntimeContract),
@@ -173,6 +174,32 @@ static void AssetLoaderTargets()
     AssertEqual(new AssetLoaderPlan(true, true, false, false), AssetLoaderPlan.Create(true, true, true));
     AssertEqual(new AssetLoaderPlan(true, false, true, false), AssetLoaderPlan.Create(true, false, false, true));
     AssertEqual(new AssetLoaderPlan(true, true, true, true), AssetLoaderPlan.Create(true, true, true, true));
+}
+
+static void NativeShelfBindings()
+{
+    const string owner = "example.bay", key = owner+".cafe", item = owner+".bread";
+    void Bind(string shelf)
+    {
+        var shop = new ContentDefinition(owner,key,"shop","Cafe",
+            new Dictionary<string,string>{{"waterMapId",owner+".map"},{"nativeStoreId",key}},
+            JsonSerializer.Serialize(new {items=new[]{new {id=item,itemId=item,currency="silver",silver=5}}}));
+        var data = JsonSerializer.Serialize(new {
+            travel=new {mode="independent",defaultSpot=0},
+            waterRuntime=new {services=new {version=1,paperItemId="",marketPercent=100}},
+            pointsOfInterest=new[]{new {id="Cafe",kind="shop",displayName="Cafe",interaction="food",
+                position=new[]{0,1,2},rotation=new[]{0,0,0,1},properties=new {shopId=key,nativeShelf=shelf}}}
+        });
+        var map = new MapContentDefinition(owner+".map","level_bay","Bay","level_bay",serverLocationKey:"level_bay",dataJson:data);
+        WaterServiceBindings.Validate(owner,new[]{map},new[]{shop},new[]{new ItemContentDefinition(item,item,item,26)});
+    }
+    Bind("food_store_02");
+    foreach(var bad in new[]{"tool_store_01","food_store_01","admin_01"})
+    {
+        try { Bind(bad); }
+        catch(InvalidDataException) { continue; }
+        throw new Exception("Unexpected shelf accepted: "+bad);
+    }
 }
 
 static void RuntimeContract()

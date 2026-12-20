@@ -260,7 +260,8 @@ internal sealed partial class IslandWorld : IDisposable
             {
                 var office = point.Interaction == "administration";
                 Shop shop=office ? go.AddComponent<Administration>() : go.AddComponent<Shop>();
-                shop.storeID=point.Properties.GetValueOrDefault("shopId") ??
+                shop.storeID=point.Properties.GetValueOrDefault("nativeShelf") ??
+                    point.Properties.GetValueOrDefault("shopId") ??
                     (point.Interaction=="fishing" ? "fishing_store_01" : throw new InvalidDataException("缺少商店货架"));
                 shop.storeType=NativeCounter.For(point.Interaction).Scene;
                 if (office) shop.disableReturns=true;
