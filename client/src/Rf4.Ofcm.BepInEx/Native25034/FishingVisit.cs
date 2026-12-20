@@ -173,7 +173,10 @@ internal sealed class FishingVisit : IDisposable
             ReleasePrimary();
             _log("Water arrival error: "+ex);
             _say("水域初始化失败："+ex.GetBaseException().Message);
+            return;
         }
+        if (WaterStopLayout.Enabled(map))
+            _say($"已到达{map.DisplayName}。走近并看向救生圈或车站牌，按 F 选择目的地。");
     }
 
     private Scene SceneNow() => SceneManager.GetSceneByName(_map!.SceneName);

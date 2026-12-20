@@ -6,6 +6,13 @@ public class TweenAlpha : UITweener
     public float value { get => throw null; set => throw null; }
 }
 public class UIBasicSprite : UIWidget { }
+public class UICamera : UnityEngine.MonoBehaviour
+{
+    public bool useMouse { get => throw null; set => throw null; }
+    public bool useKeyboard { get => throw null; set => throw null; }
+    public bool useController { get => throw null; set => throw null; }
+    public static bool inputHasFocus { get => throw null; }
+}
 public class UIDrawCall : UnityEngine.MonoBehaviour
 {
     public UnityEngine.Material baseMaterial { get => throw null; set => throw null; }
@@ -527,8 +534,11 @@ namespace RF4.Client.FishingScene
     {
         public string marketID { get => throw null; set => throw null; }
     }
+    public class FisherCameraController : FishingSceneBehaviour { }
+    public class FishingSceneInputController : UnityEngine.MonoBehaviour { }
     public class Fisher : RF4.Client.FishingScene.FishingSceneBehaviour
     {
+        public FisherCameraController m_cameraController { get => throw null; }
         public void bbbipabfdcl(UnityEngine.Vector3 kjdkllkenmp, bool hoonpahcmmb) => throw null;
         public phmgbolhlai eaacbfpjnjb { get => throw null; set => throw null; }
         public UnityEngine.Vector3 hakkalidinh { get => throw null; set => throw null; }

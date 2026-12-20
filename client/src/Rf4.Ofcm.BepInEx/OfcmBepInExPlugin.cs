@@ -316,7 +316,7 @@ public sealed class OfcmBepInExPlugin : BasePlugin
                     {
                         _contentRuntime.View?.AttachShop(_rpcClient);
 #if OFCM_RF4_25034
-                        _waterTravel = new NativeWaterTravel(_host.Content, _assetService, _rpcClient,
+                        _waterTravel = new NativeWaterTravel(_host.Content, _assetService, _rpcClient, _ofcmOverlayUi,
                             message => _ofcmUiService?.Notify(message), message => Log.LogInfo(message));
 #endif
                     }

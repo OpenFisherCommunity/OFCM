@@ -113,6 +113,10 @@ public sealed partial class OfcmOverlayUi
 
     private void ClearMapMenu()
     {
+#if OFCM_RF4_25034
+        if (_stopOwner != null) ReleaseStopInput();
+        _stopOwner = null;
+#endif
         _mapActions.Clear();
         _mapHeading = null;
         foreach (var button in _mapButtons)

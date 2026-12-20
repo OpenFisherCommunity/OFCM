@@ -220,6 +220,9 @@ public sealed partial class OfcmOverlayUi : MonoBehaviour
 
     private void OnDestroy()
     {
+#if OFCM_RF4_25034
+        RestoreStopInput();
+#endif
         ReleaseCursor();
         if (_canvasRoot is not null)
         {
@@ -245,7 +248,8 @@ public sealed partial class OfcmOverlayUi : MonoBehaviour
             _confirm = null;
             DestroyConfirmButtons();
         }
-        if ((_shop is not null || _prompt is not null || _mapHeading != null) && now >= _panelExpiresAt)
+        if (_panelExpiresAt > 0f && now >= _panelExpiresAt &&
+            (_shop is not null || _prompt is not null || _mapHeading != null))
         {
             ClosePanel();
         }
@@ -461,7 +465,7 @@ public sealed partial class OfcmOverlayUi : MonoBehaviour
         image.color = new Color(0.18f, 0.32f, 0.46f, 0.96f);
         var button = buttonObject.AddComponent<Button>();
         button.targetGraphic = image;
-        button.onClick.AddListener(Il2CppInterop.Runtime.DelegateSupport.ConvertDelegate<UnityEngine.Events.UnityAction>(new Action(ClosePanel)));
+        button.onClick.AddListener(Il2CppInterop.Runtime.DelegateSupport.ConvertDelegate<UnityEngine.Events.UnityAction>(new Action(OnCloseButton)));
         buttonObject.transform.SetParent(panel.transform, false);
         rect.anchorMin = new Vector2(1f, 0f);
         rect.anchorMax = new Vector2(1f, 0f);
@@ -484,6 +488,14 @@ public sealed partial class OfcmOverlayUi : MonoBehaviour
         label.alignment = Center;
         label.text = "Close";
         label.raycastTarget = false;
+    }
+
+    private void OnCloseButton()
+    {
+#if OFCM_RF4_25034
+        if (_stopOwner != null && !StopInputReady) return;
+#endif
+        ClosePanel();
     }
 
     private void ClosePanel()
@@ -663,10 +675,12 @@ public sealed partial class OfcmOverlayUi : MonoBehaviour
         {
             return;
         }
-        // RF4 4.0.25034 interop exposes Cursor.visible as setter-only.
-        // A free cursor is the closest observable approximation of visibility.
         _previousCursorLockMode = Cursor.lockState;
+#if OFCM_RF4_25034
+        _previousCursorVisible = Cursor.visible;
+#else
         _previousCursorVisible = _previousCursorLockMode == FreeCursor;
+#endif
         Cursor.visible = true;
         Cursor.lockState = FreeCursor;
         _cursorOwned = true;

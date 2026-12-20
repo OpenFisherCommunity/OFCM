@@ -75,7 +75,7 @@ internal sealed class NativeBoardingPrompt : IDisposable
         return slot;
     }
 
-    internal bool Show(string name, bool boat)
+    internal bool Show(string name, bool boat, string? action = null, string? iconOverride = null)
     {
         try
         {
@@ -93,10 +93,12 @@ internal sealed class NativeBoardingPrompt : IDisposable
                 _name = Slot(hud._description, _prompt);
                 _legend = Slot(hud._legend, _prompt);
             }
-            var text = boat ? "E - 上船" : "E - 上车";
+            var text = action ?? (boat ? "E - 上船" : "E - 上车");
             if (_prompt!.activeSelf && _legend!.text == text && _name!.text == name) return true;
-            var sprite = boat ? "icon_boat" : "icon_car";
-            _icon!.spriteName = _icon.GetSprite(sprite) != null ? sprite : "icon_door";
+            var sprite = iconOverride ?? (boat ? "icon_boat" : "icon_car");
+            _icon!.spriteName = _icon.GetSprite(sprite) != null
+                ? sprite
+                : (_icon.GetSprite("icon_door") != null ? "icon_door" : "icon_car");
             _name!.text = name;
             _legend!.text = text;
             _prompt.SetActive(true);
