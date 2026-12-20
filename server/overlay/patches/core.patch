@@ -2810,3 +2810,30 @@ index 3f335c64..f74af619 100644
  	rows, err := d.SQL.QueryContext(ctx, q, args...)
  	if err != nil {
  		return nil, err
+diff --git a/internal/store/geo_fish_weight_seed.go b/internal/store/geo_fish_weight_seed.go
+index 921d3e90..51d2bf67 100644
+--- a/internal/store/geo_fish_weight_seed.go
++++ b/internal/store/geo_fish_weight_seed.go
+@@ -55,5 +55,5 @@ func parseGeoFishWeightSeed() ([]geoFishWeightRow, error) {
+ // EnsureGeoFishWeights 在静态名册就绪后一次性导入地理生态优化权重。
+-// 幂等：已标记完成，或旧库已带同标签覆盖行（说明此前已导入）时，只补标记不重写，
++// 幂等：已标记完成，或旧库已有水域覆盖配置时，只补标记不重写，
+ // 避免把管理员在鱼种页手改过的权重冲掉。名册为空时跳过且不落标记，等下次名册导入后重试。
+ func (d *DB) EnsureGeoFishWeights(ctx context.Context) error {
+ 	var roster int
+@@ -75,9 +75,14 @@ func (d *DB) EnsureGeoFishWeights(ctx context.Context) error {
+ 	if applied > 0 {
+ 		return nil
+ 	}
++	// OFCM upgrades keep existing per-water overrides and their linked paint settings.
++	// Stock migrations already contain rf4info rows. Their presence alone is not an OFCM configuration.
+ 	var legacy int
+ 	if err := d.SQL.QueryRowContext(ctx,
+-		`SELECT COUNT(*) FROM fish_weight_override WHERE updated_by LIKE 'fish_config_all_geo%'`).Scan(&legacy); err != nil {
++		`SELECT COUNT(*) FROM fish_weight_override
++         WHERE updated_by LIKE 'fish_config_all_geo%'
++            OR (EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='ofcm_schema_migrations')
++                AND NOT (updated_by='rf4info' AND updated_ts=1795000000))`).Scan(&legacy); err != nil {
+ 		return err
+ 	}
+ 	if legacy > 0 {
