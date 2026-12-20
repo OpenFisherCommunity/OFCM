@@ -70,15 +70,18 @@ func (sess *Session) changeDrive(current ofcmVisit, result VisitResult, action, 
 	if current.driving() && current.drive.node != node {
 		return result, errWaterDriving
 	}
-	if action == "renew" && (!current.driving() || current.drive.node != node) {
+	renewing := action == "renew"
+	if renewing && (!current.driving() || current.drive.node != node) {
 		return result, errors.New("water_vehicle_inactive")
 	}
-	if action == "drive" || action == "renew" {
-		if sess.Srv.waterDriveBlocked(sess.Userid, kind, current.Key, action == "renew" && current.driving()) {
+	if renewing {
+		action = "drive"
+	}
+	if action == "drive" {
+		if sess.Srv.waterDriveBlocked(sess.Userid, kind, current.Key, renewing) {
 			return result, errors.New("retrieve_rig_first")
 		}
-		until := time.Now().Add(16 * time.Second)
-		current.drive = waterDrive{node, until}
+		current.drive = waterDrive{node, time.Now().Add(16 * time.Second)}
 		result.Vehicle = node
 	} else {
 		current.drive = waterDrive{}

@@ -567,17 +567,17 @@ namespace RF4.Client.FishingScene
     }
     public class Fisher : RF4.Client.FishingScene.FishingSceneBehaviour
     {
+        public void bbbipabfdcl(UnityEngine.Vector3 kjdkllkenmp, bool hoonpahcmmb) => throw null;
+        public phmgbolhlai eaacbfpjnjb { get => throw null; set => throw null; }
+        public UnityEngine.Vector3 hakkalidinh { get => throw null; set => throw null; }
+        public oljcomcodha nkomakpomgp { get => throw null; }
+        public void oaihfdcbafc(UnityEngine.Vector3 ijahnpdddfc, UnityEngine.Vector3 kjdkllkenmp) => throw null;
         public ikmhlbappih hkpjkkacgol { get => throw null; }
         public UnityEngine.Transform cicmhgacljm { get => throw null; }
         public RF4.Client.FishingScene.FisherExIKController gjchlhklald { get => throw null; }
         public bool bkogjoccamj(bool confirm) => throw null;
         public void dbbehfcnblj(gaimmofgcop state) => throw null;
         public void jlapbmhjhoh(jmabnfadkdi pose) => throw null;
-        public void bbbipabfdcl(UnityEngine.Vector3 kjdkllkenmp, bool hoonpahcmmb) => throw null;
-        public phmgbolhlai eaacbfpjnjb { get => throw null; set => throw null; }
-        public UnityEngine.Vector3 hakkalidinh { get => throw null; set => throw null; }
-        public oljcomcodha nkomakpomgp { get => throw null; }
-        public void oaihfdcbafc(UnityEngine.Vector3 ijahnpdddfc, UnityEngine.Vector3 kjdkllkenmp) => throw null;
     }
     public class FishingBaseObject : RF4.Client.FishingScene.FishingSceneInteractiveObject { }
     public class FishingSceneBehaviour : RF4.Client.GameBehaviour { }

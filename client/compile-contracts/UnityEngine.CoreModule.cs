@@ -198,17 +198,17 @@ namespace UnityEngine
     }
     public struct Quaternion
     {
-        public Quaternion(float x, float y, float z, float w) => throw null;
-        public UnityEngine.Quaternion normalized { get => throw null; }
-        public static UnityEngine.Quaternion Inverse(UnityEngine.Quaternion q) => throw null;
-        public static UnityEngine.Quaternion FromToRotation(UnityEngine.Vector3 a, UnityEngine.Vector3 b) => throw null;
-        public float x, y, z, w;
         public static UnityEngine.Quaternion LookRotation(UnityEngine.Vector3 forward, UnityEngine.Vector3 upwards) => throw null;
         public static UnityEngine.Quaternion AngleAxis(float angle, UnityEngine.Vector3 axis) => throw null;
         public static UnityEngine.Quaternion Euler(float x, float y, float z) => throw null;
         public static UnityEngine.Quaternion identity { get => throw null; }
         public static UnityEngine.Quaternion operator *(UnityEngine.Quaternion lhs, UnityEngine.Quaternion rhs) => throw null;
         public static UnityEngine.Vector3 operator *(UnityEngine.Quaternion rotation, UnityEngine.Vector3 point) => throw null;
+        public Quaternion(float x, float y, float z, float w) => throw null;
+        public UnityEngine.Quaternion normalized { get => throw null; }
+        public static UnityEngine.Quaternion Inverse(UnityEngine.Quaternion q) => throw null;
+        public static UnityEngine.Quaternion FromToRotation(UnityEngine.Vector3 a, UnityEngine.Vector3 b) => throw null;
+        public float x, y, z, w;
     }
     public struct Rect
     {

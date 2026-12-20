@@ -77,13 +77,6 @@ SDK 的 `unity/` 目录（源码树为 `sdk/unity/`）包含可选的场景检�
 
 此模式使用免费直达，省略 `fareSilver` 或填写字符串 `"0"`。旧版 `travel.templateLevelKey` 和 `properties.hostLevel` 属于其他旅行路径。`waterRects` 只给一个矩形，`zones` 给 1–128 块矩形，恰好覆盖整张图，可共享边线。`dryRects` 与 `islands`（圆心 `x,z` 和 `radius`）合计最多 512 个，先判陆地再判钓区。地图的 `data` 上限为 1 MiB。
 
-## 可选能力
-
-- **鱼种。** `habitat.source` 为 `native` 或 `pack`。名册启用栖息信息时，每种鱼需要适宜深度范围、六段活跃系数和降雨系数，至少一个钓区的 `weights` 引用它。固定依赖别的作者时，使用 [providerModId 和直接依赖](CONTENT_API.md#引用其他作者的鱼包)。开放式整合包使用[对象投放](PLACEMENTS.md)，由世界管理员选择鱼种、目的地和具体钓区。海淡水标签只用于检索。
-- **深度与天气。** `waterRuntime.grid` 使用 `x,z,step,width,height,depthCM`。`x,z` 为最小坐标，采样按 +X 后 +Z 排列，`depthCM` 为有符号 16 位小端厘米的 Base64，水深为正，覆盖完整地图。省略时使用钓区的 `depthM`。`climate` 包含 `version: 1` 和 1–31 个整天的 `hours`；每小时依次填气温、云量、雨、雷、风速（km/h）、风向、雾、水温状态。
-- **商店。** 在 `waterRuntime.services` 写 `version: 1`、`marketPercent`（1–500）及 `paperItemId`（无管理处时用空字符串）。`shop` 点位的 `properties.shopId` 指向本包的 `shop` 对象，其 `properties.waterMapId` 指向地图 ID，`nativeStoreId` 等于商店 ID。`market` 与 `workshop` 分别使用 `fishmarket` 和 `repair` 交互。外部商品由管理员指定柜台。
-- **载具。** `waterRuntime.transport` 包含 `version: 1` 和 `vehicles`，每辆填写 `node,name,kind,x,z,yaw`，`kind` 取 `atv` 或 `skiff`。美术节点由场景提供。SDK 的 `unity/Shared/` 提供灯组检查和安全下车点探测，可在作者自己的 Unity 编辑器工程复用。
-
 ## 驾驶与拖钓
 
 独立水域的快艇和四轮车共用 E 键登乘，空格制动，停稳后按 E 起身或下车。快艇可在驾驶位与甲板间切换，靠岸时需要附近有足够的落脚空间。遇到无法脱困的情况可按住空格和 R 回收载具。
@@ -91,6 +84,13 @@ SDK 的 `unity/` 目录（源码树为 `sdk/unity/`）包含可选的场景检�
 同时提供 `BowDeck`、`MotorPort` 和 `MotorStarboard` 节点的双机快艇会生成两个竿架。在船上完成抛投后按主键盘或小键盘的 0 放竿，按 J 切换慢速拖钓。切换窗口或打开聊天会清除手动驾驶输入，慢速拖钓仍可维持。会话失效时触发制动。
 
 驾驶请求由客户端和服务端配套处理。首次驾驶使用 drive，随后用 renew 延长同一节点的有效驾驶状态，停车使用 park。续期不能激活过期或其他载具的驾驶状态。快艇允许同水域已放入竿架的钓组随船继续，四轮车仍要求先收回钓组。
+
+## 可选能力
+
+- **鱼种。** `habitat.source` 为 `native` 或 `pack`。名册启用栖息信息时，每种鱼需要适宜深度范围、六段活跃系数和降雨系数，至少一个钓区的 `weights` 引用它。固定依赖别的作者时，使用 [providerModId 和直接依赖](CONTENT_API.md#引用其他作者的鱼包)。开放式整合包使用[对象投放](PLACEMENTS.md)，由世界管理员选择鱼种、目的地和具体钓区。海淡水标签只用于检索。
+- **深度与天气。** `waterRuntime.grid` 使用 `x,z,step,width,height,depthCM`。`x,z` 为最小坐标，采样按 +X 后 +Z 排列，`depthCM` 为有符号 16 位小端厘米的 Base64，水深为正，覆盖完整地图。省略时使用钓区的 `depthM`。`climate` 包含 `version: 1` 和 1–31 个整天的 `hours`；每小时依次填气温、云量、雨、雷、风速（km/h）、风向、雾、水温状态。
+- **商店。** 在 `waterRuntime.services` 写 `version: 1`、`marketPercent`（1–500）及 `paperItemId`（无管理处时用空字符串）。`shop` 点位的 `properties.shopId` 指向本包的 `shop` 对象，其 `properties.waterMapId` 指向地图 ID，`nativeStoreId` 等于商店 ID。`market` 与 `workshop` 分别使用 `fishmarket` 和 `repair` 交互。外部商品由管理员指定柜台。
+- **载具。** `waterRuntime.transport` 包含 `version: 1` 和 `vehicles`，每辆填写 `node,name,kind,x,z,yaw`，`kind` 取 `atv` 或 `skiff`。美术节点由场景提供。SDK 的 `unity/Shared/` 提供灯组检查和安全下车点探测，可在作者自己的 Unity 编辑器工程复用。
 
 ## 入场前核对
 
