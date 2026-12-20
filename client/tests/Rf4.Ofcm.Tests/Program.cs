@@ -194,6 +194,7 @@ static void NativeShelfBindings()
         WaterServiceBindings.Validate(owner,new[]{map},new[]{shop},new[]{new ItemContentDefinition(item,item,item,26)});
     }
     Bind("food_store_02");
+    Bind("");
     foreach(var bad in new[]{"tool_store_01","food_store_01","admin_01"})
     {
         try { Bind(bad); }

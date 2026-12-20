@@ -27,7 +27,7 @@ internal static class WaterServiceBindings
             var nativeShelves = new HashSet<string>(StringComparer.Ordinal);
             foreach (var poi in map.PointsOfInterest)
             {
-                if (poi.Properties.TryGetValue("nativeShelf", out var shelf))
+                if (poi.Properties.TryGetValue("nativeShelf", out var shelf) && !string.IsNullOrEmpty(shelf))
                 {
                     var expected = poi.Interaction switch
                     {
