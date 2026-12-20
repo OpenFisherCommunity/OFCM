@@ -1,5 +1,4 @@
 using System.Collections;
-using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Security;
 using System.Security.Authentication;
@@ -15,7 +14,10 @@ namespace Rf4.Ofcm.BepInEx;
 internal sealed class BepInExOfcmTokenSource : IOfcmTokenSource
 {
     private static readonly string[] CandidateTypeNames = { "nnfmkefpbdi" };
-    private static readonly ConcurrentQueue<OfcmTokenCandidate> ObservedTokens = new();
+    // The game can log out and in without unloading BepInEx. Keep only the
+    // current session. Older candidates must never win a later negotiation.
+    private static OfcmTokenCandidate? _currentLogin;
+    internal static OfcmTokenCandidate? CurrentLogin => Volatile.Read(ref _currentLogin);
 
     private readonly string? _manualToken;
     private readonly ManualLogSource _log;
@@ -38,24 +40,24 @@ internal sealed class BepInExOfcmTokenSource : IOfcmTokenSource
 
     public IReadOnlyList<OfcmTokenCandidate> GetCandidates()
     {
+        var current = CurrentLogin;
         var candidates = new List<OfcmTokenCandidate>();
         if (_manualToken is not null)
         {
             candidates.Add(new OfcmTokenCandidate("config.AuthToken", _manualToken));
         }
+        if (current is not null)
+        {
+            if (!string.Equals(_manualToken, current.Value, StringComparison.Ordinal))
+            {
+                candidates.Add(current);
+            }
+            return candidates;
+        }
 
         lock (_gate)
         {
             candidates.AddRange(_cached);
-        }
-
-        foreach (var observed in ObservedTokens)
-        {
-            if (!candidates.Any(existing =>
-                    string.Equals(existing.Value, observed.Value, StringComparison.Ordinal)))
-            {
-                candidates.Add(observed);
-            }
         }
 
         return candidates;
@@ -71,20 +73,6 @@ internal sealed class BepInExOfcmTokenSource : IOfcmTokenSource
 
         _nextScanUtc = DateTime.UtcNow.AddMilliseconds(250);
         var candidates = new List<OfcmTokenCandidate>();
-        if (_manualToken is not null)
-        {
-            candidates.Add(new OfcmTokenCandidate("config.AuthToken", _manualToken));
-        }
-
-        foreach (var observed in ObservedTokens)
-        {
-            if (!candidates.Any(existing =>
-                    string.Equals(existing.Value, observed.Value, StringComparison.Ordinal)))
-            {
-                candidates.Add(observed);
-            }
-        }
-
         foreach (var candidate in ScanStaticStringProperties())
         {
             if (!candidates.Any(existing =>
@@ -197,17 +185,8 @@ internal sealed class BepInExOfcmTokenSource : IOfcmTokenSource
         }
 
         var trimmed = value!.Trim();
-        if (ObservedTokens.Any(existing =>
-                string.Equals(existing.Value, trimmed, StringComparison.Ordinal)))
-        {
-            return;
-        }
-
-        ObservedTokens.Enqueue(new OfcmTokenCandidate(source, trimmed));
-        while (ObservedTokens.Count > 16)
-        {
-            ObservedTokens.TryDequeue(out _);
-        }
+        // Capture is a login boundary, including a repeat of the same token.
+        Interlocked.Exchange(ref _currentLogin, new OfcmTokenCandidate(source, trimmed));
     }
 
     internal static bool LooksLikeSessionToken(string? value)
@@ -277,8 +256,7 @@ internal sealed class BepInExOfcmNegotiationRunner : IDisposable
     private Task? _negotiationTask;
     private Task? _bindingTask;
     private OfcmTokenCandidate? _acceptedToken;
-    private IReadOnlyDictionary<string, int>? _pendingBindings;
-    private long _bindingVersion;
+    private readonly LoginBindings _bindings = new();
     private int _disposed;
 
     public BepInExOfcmNegotiationRunner(
@@ -314,7 +292,7 @@ internal sealed class BepInExOfcmNegotiationRunner : IDisposable
         {
             lock (_stateGate)
             {
-                return _acceptedToken;
+                return _bindings.Matches(BepInExOfcmTokenSource.CurrentLogin) ? _acceptedToken : null;
             }
         }
     }
@@ -327,7 +305,8 @@ internal sealed class BepInExOfcmNegotiationRunner : IDisposable
             {
                 return;
             }
-            _negotiationTask = Task.Run(RunNegotiationAsync);
+            var epoch = _bindings.Begin(BepInExOfcmTokenSource.CurrentLogin);
+            _negotiationTask = Task.Run(() => RunNegotiationAsync(epoch));
         }
     }
 
@@ -335,11 +314,21 @@ internal sealed class BepInExOfcmNegotiationRunner : IDisposable
     {
         // Login state must be sampled on the Unity main thread. The network loop
         // consumes only the cache populated here.
-        if (AcceptedToken is not null || Volatile.Read(ref _disposed) != 0)
+        if (Volatile.Read(ref _disposed) != 0) return;
+        var current = BepInExOfcmTokenSource.CurrentLogin;
+        lock (_stateGate)
         {
-            return;
+            if (_disposed != 0) return;
+            if (!_bindings.Matches(current))
+            {
+                _acceptedToken = null;
+                _bindingTask = null;
+                var epoch = _bindings.Begin(current);
+                _negotiationTask = Task.Run(() => RunNegotiationAsync(epoch));
+                _log.LogInfo("OFCM login changed, rebinding this session's content and inventory.");
+            }
+            if (_acceptedToken != null || current != null) return;
         }
-
         _tokenSource.RefreshFromMainThread();
     }
 
@@ -352,8 +341,7 @@ internal sealed class BepInExOfcmNegotiationRunner : IDisposable
 
         lock (_stateGate)
         {
-            _pendingBindings = new Dictionary<string, int>(bindings, StringComparer.Ordinal);
-            _bindingVersion++;
+            _bindings.Update(bindings);
         }
 
         EnsureBindingSubmission();
@@ -367,23 +355,36 @@ internal sealed class BepInExOfcmNegotiationRunner : IDisposable
             {
                 return;
             }
-            _bindingTask = Task.Run(SubmitPendingItemBindingsAsync);
+            if (_acceptedToken == null || _bindings.Pending == null) return;
+            var epoch = _bindings.Generation;
+            _bindingTask = Task.Run(() => SubmitPendingItemBindingsAsync(epoch));
+            var startedVersion = _bindings.Version;
+            _ = _bindingTask.ContinueWith(done =>
+            {
+                lock (_stateGate)
+                {
+                    if (ReferenceEquals(done, _bindingTask) && epoch == _bindings.Generation &&
+                        _bindings.Pending != null && startedVersion != _bindings.Version)
+                        EnsureBindingSubmission();
+                }
+            }, TaskScheduler.Default);
         }
     }
 
-    private async Task SubmitPendingItemBindingsAsync()
+    private async Task SubmitPendingItemBindingsAsync(long epoch)
     {
         var retryDelay = TimeSpan.FromMilliseconds(Math.Max(_pollMilliseconds, 1000));
-        while (!_cts.IsCancellationRequested)
+        while (!_cts.IsCancellationRequested && epoch == _bindings.Generation)
         {
             OfcmTokenCandidate? token;
             IReadOnlyDictionary<string, int>? bindings;
             long version;
             lock (_stateGate)
             {
+                if (epoch != _bindings.Generation) return;
                 token = _acceptedToken;
-                bindings = _pendingBindings;
-                version = _bindingVersion;
+                bindings = _bindings.Pending;
+                version = _bindings.Version;
             }
 
             // The catalog can become ready before negotiation. Keep the snapshot
@@ -407,9 +408,9 @@ internal sealed class BepInExOfcmNegotiationRunner : IDisposable
                     _log.LogInfo($"OFCM item numeric IDs bound: items={bindings.Count}.");
                     lock (_stateGate)
                     {
-                        if (version == _bindingVersion)
+                        if (epoch != _bindings.Generation) return;
+                        if (_bindings.Complete(epoch, version))
                         {
-                            _pendingBindings = null;
                             return;
                         }
                     }
@@ -453,19 +454,20 @@ internal sealed class BepInExOfcmNegotiationRunner : IDisposable
         }
     }
 
-    private async Task RunNegotiationAsync()
+    private async Task RunNegotiationAsync(long epoch)
     {
         var fastRetryUntil = DateTime.UtcNow + _fastRetryWindow;
         var attempt = 0;
         var lastError = string.Empty;
         var slowRetryLogged = false;
 
-        while (!_cts.IsCancellationRequested)
+        while (!_cts.IsCancellationRequested && epoch == _bindings.Generation)
         {
             attempt++;
             var candidates = _tokenSource.GetCandidates();
             foreach (var candidate in candidates)
             {
+                if (epoch != _bindings.Generation) return;
                 try
                 {
                     var result = await _client.NegotiateAsync(
@@ -486,6 +488,8 @@ internal sealed class BepInExOfcmNegotiationRunner : IDisposable
                         {
                             lock (_stateGate)
                             {
+                                if (epoch != _bindings.Generation || _disposed != 0) return;
+                                if (!_bindings.Matches(BepInExOfcmTokenSource.CurrentLogin)) return;
                                 _acceptedToken = candidate;
                             }
                             _log.LogInfo(
