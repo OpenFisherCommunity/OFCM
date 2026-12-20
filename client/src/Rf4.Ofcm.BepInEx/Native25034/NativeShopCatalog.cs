@@ -19,9 +19,13 @@ internal sealed partial class BepInExContentRuntime
 // inventory catalog or the shared cache of template families.
 internal static class NativeShopCatalog
 {
+    private const string Tickets = "车船售票";
+    private static bool IsTicket(memapjfggln card) =>
+        (int)card.jlplhkjcjof.ljaappniohj.mgkfaekpnoj == 39;
     private const string Gear = "社区装备", Food = "社区食品", Tools = "社区工具";
     private static string Category(List<memapjfggln> cards)
     {
+        if (cards.All(IsTicket)) return Tickets;
         if (cards.All(c => (int)c.jlplhkjcjof.ljaappniohj.mgkfaekpnoj == 26)) return Food;
         if (cards.All(c => (int)c.jlplhkjcjof.ljaappniohj.mgkfaekpnoj is 41 or 42)) return Tools;
         return Gear;
@@ -159,7 +163,7 @@ internal static class NativeShopCatalog
         Filters[root.Pointer] = new FilterPlan(root, null, index);
         foreach (var group in cards.GroupBy(c => index[c.hbeoppcmhgg].Section).OrderBy(g => g.Key))
         {
-            var child = new emabonciieo(Label(group.Key), mode)
+            var child = new emabonciieo(cards.All(IsTicket) ? Tickets : Label(group.Key), mode)
             {
                 mfllbndghhe = (nldboknnlbd)group.Key
             };
@@ -173,12 +177,82 @@ internal static class NativeShopCatalog
         return root;
     }
 
-    internal static void Apply(mdldpkmnnik menu, Listing[] listings, bool dedicated)
+    // BoatStation has a flat native "All tickets" view (edbadakihop can be
+    // null). Its table and manufacturer filter read the local family dictionary
+    // directly. Replacing only categories would keep every map's rental tickets.
+    internal static void ApplyStation(mdldpkmnnik menu, Listing[] listings, HashSet<string> fares)
+    {
+        var shop = menu.lfblodflhan;
+        var entries = shop.hdjjamjmcbb;
+        if (entries.Pointer == shop.gpambdligce?.hdjjamjmcbb?.Pointer)
+            throw new InvalidDataException("Expected a local boat station.");
+        if (ReferenceEquals(listings, _installed) && entries.Count == _cards.Length &&
+            _cards.All(c => entries.ContainsKey(c.nldijppcekm) &&
+                entries[c.nldijppcekm].Pointer == c.Pointer)) return;
+
+        var before = new List<memapjfggln>();
+        var it = entries.Values.GetEnumerator();
+        while (it.MoveNext()) before.Add(it.Current);
+        var scoped = before.Where(c => c.hhcehmihhmm == 1 &&
+            c.jlplhkjcjof?.ljaappniohj?.chfafilgifj is { } id && fares.Contains(id)).ToList();
+
+        // Even on timeout or a failed template lookup never leak other maps'
+        // inventory into the pier. Genuine 22/1 rows remain usable without RPC.
+        foreach (var card in before)
+            if (!scoped.Contains(card)) entries.Remove(card.nldijppcekm);
+        if (listings.Length == 0) return;
+        var cards = new List<memapjfggln>();
+        try
+        {
+            foreach (var listing in listings)
+            {
+                if (!fares.Contains(listing.Id) ||
+                    cards.Any(card => card.jlplhkjcjof?.ljaappniohj?.chfafilgifj == listing.Id)) continue;
+                Describe(listing);
+                var card = Card(shop, listing);
+                if (!IsTicket(card)) throw new InvalidDataException("Invalid fare: " + listing.Id);
+                cards.Add(card);
+            }
+            if (cards.Count != fares.Count)
+                throw new InvalidDataException($"Water station fare count mismatch: {cards.Count}/{fares.Count}");
+            foreach (var card in scoped) entries.Remove(card.nldijppcekm);
+            foreach (var card in cards) entries.Add(card.nldijppcekm, card);
+            _installed = listings;
+            _cards = cards.ToArray();
+        }
+        catch
+        {
+            foreach (var card in cards) entries.Remove(card.nldijppcekm);
+            foreach (var card in scoped) entries[card.nldijppcekm] = card;
+            Clear();
+            throw;
+        }
+    }
+
+    internal static string StationSummary(mdldpkmnnik menu, HashSet<string> fares)
+    {
+        var entries = menu.lfblodflhan.hdjjamjmcbb;
+        var rows = new List<string>();
+        var it = entries.Values.GetEnumerator();
+        int unrelated = 0;
+        while (it.MoveNext())
+        {
+            var card = it.Current;
+            var id = card.jlplhkjcjof?.ljaappniohj?.chfafilgifj;
+            if (id == null || !fares.Contains(id) || card.hhcehmihhmm != 1) { unrelated++; continue; }
+            rows.Add($"{id}={card.bcdkphbokac}");
+        }
+        return $"families={entries.Count}, unrelated={unrelated}, fares=[{string.Join(", ", rows)}]";
+    }
+
+    internal static void Apply(mdldpkmnnik menu, Listing[] listings, bool dedicated, bool ticketOffice = false)
     {
         var shop = menu.lfblodflhan;
         var entries = shop.hdjjamjmcbb;
         var original = menu.edbadakihop;
-        if (original == null) return; // Flat native stores have no tab tree.
+        // Legacy mixed offices retain the native paper-map entry on timeout.
+        // Flat dedicated boat stations are handled separately by ApplyStation.
+        if (original == null || dedicated && listings.Length == 0) return;
         // Dedicated water counters use their own native tabs. Only an
         // appended shelf needs a second, separate community tree.
         // Only the instance-local dictionary is ours. The stock cache is
@@ -189,7 +263,8 @@ internal static class NativeShopCatalog
         // RF4 invalidates the same model several times per visit. Avoid walking
         // thousands of native families unless the store actually rebuilt them.
         if (ReferenceEquals(listings, _installed) &&
-            (dedicated ? entries.Count == _cards.Length : previous?.fnlcoehaeaj?.dodebooapfn?.Count == Filters.Count - 1) &&
+            (dedicated ? entries.Count == _cards.Length && (!ticketOffice || previous != null)
+                       : previous?.fnlcoehaeaj?.dodebooapfn?.Count == Filters.Count - 1) &&
             _cards.All(card => entries.ContainsKey(card.nldijppcekm) &&
                 entries[card.nldijppcekm].Pointer == card.Pointer)) return;
 
@@ -216,9 +291,14 @@ internal static class NativeShopCatalog
             }
             // Native top-level filters are owned by All, not by the visible list.
             // Otherwise clearing the list destroys their child menus on refresh.
-            if (!dedicated)
+            // A boat-only brand predicate may hide the motorbike ticket.
+            // Add a shared native category only when some fare lacks a match.
+            // Legacy offices can keep their paper map alongside this filter.
+            var extra = !dedicated ? cards : ticketOffice ? cards.Where(IsTicket).ToList() : cards.Where(c=>!retained.Any(filter=>filter.ooidcboefli(c))).ToList();
+            if (extra is {Count: >0} && (!ticketOffice ||
+                extra.Any(card => !retained.Any(filter => filter.ooidcboefli(card)))))
             {
-                var filter = CategoryTree(cards);
+                var filter = CategoryTree(extra);
                 filter.fidoenfoijo(menu.eabjkanmdam);
                 retained.Add(filter);
             }
@@ -254,6 +334,6 @@ internal static class NativeShopCatalog
     }
 
     private static bool IsCommunity(afdfamjkphd filter) =>
-        (int)filter.mfllbndghhe == 210 && (filter.TryCast<emabonciieo>()?.jlhgokkjeld is Gear or Food or Tools) &&
+        (int)filter.mfllbndghhe == 210 && (filter.TryCast<emabonciieo>()?.jlhgokkjeld is Gear or Food or Tools or Tickets) &&
         filter.fnlcoehaeaj?.TryCast<dmpekhoihpo>() != null;
 }

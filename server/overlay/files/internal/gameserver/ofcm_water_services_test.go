@@ -93,6 +93,44 @@ func TestWaterServicesRejectAmbiguousLandmarks(t *testing.T) {
 	}
 }
 
+func TestWaterBoatStationSharesPiersAndKeepsOfficeReceipts(t *testing.T) {
+	const office, station, boat, moto = "wharf.desk", "wharf.tickets", "wharf.boat", "wharf.moto"
+	desk := waterCounter{ID: "Office", Kind: "shop", Interaction: "administration"}
+	desk.Properties.ShopID = office
+	east := waterCounter{ID: "PierEast", Kind: "shop", Interaction: "boatstation"}
+	east.Properties.ShopID = station
+	west := east
+	west.ID = "PierWest"
+	p := &waterServices{Version: 1, MarketPercent: 100, PaperItemID: "wharf.paper", TicketItemIDs: map[string]string{"skiff": boat, "atv": moto}}
+	if err := p.bind([]waterCounter{east, desk, west}); err != nil || p.ticketShop() != station || p.office != office || len(p.shops) != 2 {
+		t.Fatalf("shared station: %+v %v", p, err)
+	}
+	for _, id := range []string{boat, moto} {
+		if p.checkPurchase(t.Context(), nil, 1, station, id, 1) != nil || p.checkPurchase(t.Context(), nil, 1, office, id, 1) == nil || p.checkPurchase(t.Context(), nil, 1, station, id, 2) == nil {
+			t.Fatal("station purchase policy", id)
+		}
+	}
+	if p.checkPurchase(t.Context(), nil, 1, station, p.PaperItemID, 1) == nil {
+		t.Fatal("paper sold at station")
+	}
+	foreign, alias, unnamed := west, west, west
+	foreign.Properties.ShopID = "wharf.another"
+	alias.Properties.ShopID = office
+	unnamed.ID = ""
+	for _, bad := range []waterCounter{east, foreign, alias, unnamed} {
+		if p.bind([]waterCounter{desk, east, bad}) == nil {
+			t.Fatal("ambiguous station", bad)
+		}
+	}
+	if err := p.bind([]waterCounter{desk}); err != nil || p.ticketShop() != office || p.checkPurchase(t.Context(), nil, 1, office, boat, 1) != nil {
+		t.Fatal("legacy office ticketing", err)
+	}
+	p.TicketItemIDs = nil
+	if p.bind([]waterCounter{desk, east}) == nil {
+		t.Fatal("station without declared passes")
+	}
+}
+
 func TestWaterRepairIsScopedToItsOwnQuay(t *testing.T) {
 	bench := waterCounter{ID: "pier", Kind: "workshop", Interaction: "repair"}
 	food := waterCounter{ID: "stall", Kind: "shop", Interaction: "food"}

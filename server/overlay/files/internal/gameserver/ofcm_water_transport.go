@@ -57,24 +57,37 @@ func (sess *Session) changeDrive(current ofcmVisit, result VisitResult, action, 
 	if !result.Active || current.Water == nil || current.Water.Transport == nil {
 		return result, errors.New("visit_unavailable")
 	}
-	found := false
+	kind := ""
 	for _, v := range current.Water.Transport.Vehicles {
 		if v.Node == node {
-			found = true
+			kind = v.Kind
 			break
 		}
 	}
-	if !found {
+	if kind == "" {
 		return result, errors.New("unknown_water_vehicle")
 	}
 	if current.driving() && current.drive.node != node {
 		return result, errWaterDriving
 	}
-	if action == "drive" {
+	if action == "renew" && (!current.driving() || current.drive.node != node) {
+		return result, errors.New("water_vehicle_inactive")
+	}
+	if action == "drive" || action == "renew" {
 		if sess.Srv.busyOnWater(sess.Userid) {
 			return result, errors.New("retrieve_rig_first")
 		}
-		current.drive = waterDrive{node, time.Now().Add(16 * time.Second)}
+		until := time.Now().Add(16 * time.Second)
+		if p := current.services(); p != nil && len(p.TicketItemIDs) > 0 {
+			expires, err := sess.useWaterTicket(current, kind, action == "drive" && !current.driving())
+			if err != nil {
+				return result, err
+			}
+			if expires.Before(until) {
+				until = expires
+			}
+		}
+		current.drive = waterDrive{node, until}
 		result.Vehicle = node
 	} else {
 		current.drive = waterDrive{}

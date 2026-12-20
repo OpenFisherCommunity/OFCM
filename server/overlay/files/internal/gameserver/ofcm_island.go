@@ -126,6 +126,21 @@ func readIslandWater(data string) (*islandWater, error) {
 	if w.Transport != nil && !w.Transport.valid(w.bounds) {
 		return nil, invalid
 	}
+	if w.Services != nil && len(w.Services.TicketItemIDs) > 0 {
+		if w.Transport == nil {
+			return nil, invalid
+		}
+		kinds := map[string]bool{}
+		for _, vehicle := range w.Transport.Vehicles {
+			if w.Services.TicketItemIDs[vehicle.Kind] == "" {
+				return nil, invalid
+			}
+			kinds[vehicle.Kind] = true
+		}
+		if len(kinds) != len(w.Services.TicketItemIDs) {
+			return nil, invalid
+		}
+	}
 	if w.Grid != nil && !w.Grid.covers(w.bounds) {
 		return nil, invalid
 	}

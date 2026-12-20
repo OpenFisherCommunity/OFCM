@@ -2439,7 +2439,7 @@ index 325f2029..8f130c77 100644
  	s.flushPlaytime(time.Now())
  	s.updateHappyHour(time.Now(), true)
 diff --git a/internal/gameserver/shop.go b/internal/gameserver/shop.go
-index cddfaae7..8cb4c9b3 100644
+index cddfaae7..14c6bd95 100644
 --- a/internal/gameserver/shop.go
 +++ b/internal/gameserver/shop.go
 @@ -32,20 +32,37 @@ func hStoreList(ctx *Ctx) ([]byte, bool) {
@@ -2550,6 +2550,16 @@ index cddfaae7..8cb4c9b3 100644
  		currency := "silver"
  		silverDelta, goldDelta := -int64(price), int64(0)
  		if goldCol {
+@@ -263,6 +303,9 @@ func hStoreBuy(goldCol bool) Handler {
+ 			if ferr != nil || !reflect.DeepEqual(actual, *planned[i]) {
+ 				return fail("购买未完成，请刷新商店后重试")
+ 			}
++			if err := services.recordWaterTicket(cctx, tx, uid, storeID, row); err != nil {
++				return fail("购票未完成，请刷新后重试")
++			}
+ 			granted = append(granted, row)
+ 		}
+ 		if returnable {
 diff --git a/internal/gameserver/spawn.go b/internal/gameserver/spawn.go
 index f474296d..207296aa 100644
 --- a/internal/gameserver/spawn.go
@@ -2810,3 +2820,104 @@ index 3f335c64..f74af619 100644
  	rows, err := d.SQL.QueryContext(ctx, q, args...)
  	if err != nil {
  		return nil, err
+diff --git a/internal/gameserver/boat.go b/internal/gameserver/boat.go
+index df9f40ba..618a2f1d 100644
+--- a/internal/gameserver/boat.go
++++ b/internal/gameserver/boat.go
+@@ -138,7 +138,11 @@ func hCheckTicket(ctx *Ctx) ([]byte, bool) {
+ 			ctx.Log.Info("3/7 该物品不是船票", "guid", shortGUID(g), "type", row.TypeID)
+ 			continue
+ 		}
+-		def, derr := srv.DB.GetItemDef(cctx, row.NumericID)
++		def, derr := srv.DB.GetItemDefForItem(cctx, row)
++		// Independent waters activate paid tickets through their visit transaction.
++		if def != nil && def.OfcmHash() != "" {
++			continue
++		}
+ 		if derr != nil {
+ 			def = nil
+ 		}
+@@ -225,17 +229,34 @@ func (s *Session) backpackTicket(ctx context.Context, guid string) *store.Item {
+ // 比对，两者不一致时 BoatWatchDog 判定激活失败，以约 16ms 间隔重发 3/7，
+ // 表现为买完票按 E 上船黑屏，所以这里不能用运行参数覆盖租期。
+ func (s *Server) startTicketRent(ctx *Ctx, row *store.Item, def *store.ItemDef) bool {
++	fj, ok := prepareTicketRent(row, def)
++	if !ok {
++		return false
++	}
++	db := s.DB
++	pushCtx, cancelPush := ctx.Sess.newPushContext()
++	defer cancelPush()
++	if uerr := db.UpdateItemFields(pushCtx, row.GUID, fj, row.Qty, row.Durability,
++		row.Workmanship, row.RigGUID); uerr != nil {
++		ctx.Log.Warn("3/7 租用状态落库失败", "guid", shortGUID(row.GUID), "err", uerr)
++		return false
++	}
++	row.FieldsJSON = fj
++	return true
++}
++
++// Prepare the fields for either native or transactional map ticket activation.
++func prepareTicketRent(row *store.Item, def *store.ItemDef) (string, bool) {
+ 	minutes := uint64(1440)
+ 	if def != nil {
+ 		if v, ok := defAttrU64(def, boatTicketDurationAttr); ok && v > 0 {
+ 			minutes = v
+ 		}
+ 	}
+-	db := s.DB
+
+ 	fields, err := FieldsFromJSON(row.FieldsJSON)
+ 	if err != nil {
+-		return false
++		return "", false
+ 	}
+ 	changed := false
+ 	if idx := fieldIdxByCS(row.WireClass, "knpoijanngk"); idx >= 0 && idx < len(fields) {
+@@ -297,21 +318,13 @@ func (s *Server) startTicketRent(ctx *Ctx, row *store.Item, def *store.ItemDef)
+ 		}
+ 	}
+ 	if !changed {
+-		return false
++		return "", false
+ 	}
+ 	fj, jerr := FieldsToJSON(fields)
+ 	if jerr != nil {
+-		return false
+-	}
+-	pushCtx, cancelPush := ctx.Sess.newPushContext()
+-	defer cancelPush()
+-	if uerr := db.UpdateItemFields(pushCtx, row.GUID, fj, row.Qty, row.Durability,
+-		row.Workmanship, row.RigGUID); uerr != nil {
+-		ctx.Log.Warn("3/7 租用状态落库失败", "guid", shortGUID(row.GUID), "err", uerr)
+-		return false
++		return "", false
+ 	}
+-	row.FieldsJSON = fj
+-	return true
++	return fj, true
+ }
+
+ // isZeroGUID 判断解码出的 GUID 是否为空（null guid 表示为 32 个 0）。
+@@ -356,8 +369,11 @@ func (s *Server) activeRentalTicket(ctx *Ctx, station uint64) *proto.Value {
+ 				continue // 已过期
+ 			}
+ 		}
+-		fields = s.repairActiveTicketAnchor(ctx, row, fields)
+-		def, derr := s.DB.GetItemDef(cctx, row.NumericID)
++		def, derr := s.DB.GetItemDefForItem(cctx, row)
++		// Independent waters activate paid tickets through their visit transaction.
++		if def != nil && def.OfcmHash() != "" {
++			continue
++		}
+ 		if derr != nil {
+ 			def = nil
+ 		}
+@@ -370,6 +386,7 @@ func (s *Server) activeRentalTicket(ctx *Ctx, station uint64) *proto.Value {
+ 		if !s.ticketLevelOK(ctx, def) {
+ 			continue
+ 		}
++		s.repairActiveTicketAnchor(ctx, row, fields)
+ 		tree, terr := s.ItemToTree(cctx, row)
+ 		if terr == nil {
+ 			return tree

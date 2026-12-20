@@ -25,6 +25,24 @@ internal sealed class CommunityShopTab : IDisposable
 
     private sealed record Counter(string Title, string Location, dfmdijhehod Kind);
     private readonly Dictionary<string,Counter> _counters = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _ticketStores = new(StringComparer.Ordinal);
+
+    // Only purpose-built piers have an exclusive manifest. An older pack
+    // selling tickets at its administration must keep the paper map too.
+    private readonly Dictionary<string,HashSet<string>> _stations = new(StringComparer.Ordinal);
+
+    private static bool StationStock(ffnjofkofke __0, jhlljhglbea __1, ref bool __result)
+    {
+        // 25034 builds the store from the shared template catalogue before
+        // either the shop table or the category menu asks for its contents.
+        // Refuse unrelated families at that point, including out-of-stock
+        // variants. Do not approve an item on behalf of the normal stock check.
+        if (_active is not { _negotiated:true } tab || __0 == null || (int)__0.fioomfpldnb != 4 ||
+            __0.nhjofmmmngl is not { } id || !tab._stations.TryGetValue(id, out var fares)) return true;
+        if (__1?.ljaappniohj?.chfafilgifj is { } key && fares.Contains(key)) return true;
+        __result = false;
+        return false;
+    }
 
     // Shop.fmjellpabjf (0x8f2a30) builds the model with the scene type.
     // Its 0xa67390 path needs a different enum from the level catalogue
@@ -66,7 +84,11 @@ internal sealed class CommunityShopTab : IDisposable
                 {
                     var key = point.Properties["shopId"];
                     var shop = _catalog.Single(x => x.Kind == "shop" && x.Id == key);
-                    _counters.Add(key, new Counter(shop.DisplayName, WaterRoutes.Location(map),
+                    if (WaterTicketDesk.SellsFares(map,point.Interaction))
+                        _ticketStores.Add(key);
+                    if (point.Interaction == "boatstation" && !_stations.ContainsKey(key))
+                        _stations.Add(key, CommunityShelf.Candidates(_catalog, key));
+                    _counters.TryAdd(key, new Counter(shop.DisplayName, WaterRoutes.Location(map),
                         NativeCounter.For(point.Interaction).Catalogue));
                 }
             }
@@ -77,6 +99,9 @@ internal sealed class CommunityShopTab : IDisposable
                 _patches.Patch(AccessTools.Method(typeof(bikcadfljfo), nameof(bikcadfljfo.egnmcpddfop)),
                     prefix: new HarmonyMethod(typeof(CommunityShopTab), nameof(Title)));
             }
+            if (_stations.Count != 0)
+                _patches.Patch(AccessTools.Method(typeof(bikcadfljfo), "dobmnlcamjj"),
+                    prefix: new HarmonyMethod(typeof(CommunityShopTab), nameof(StationStock)));
             _patches.Patch(AccessTools.Method(typeof(emabonciieo), nameof(emabonciieo.fnofnbeljop)),
                 prefix: new HarmonyMethod(typeof(NativeShopCatalog), nameof(NativeShopCatalog.MatchChild)));
             _patches.Patch(AccessTools.Method(typeof(afdfamjkphd), nameof(afdfamjkphd.dmggmgphoke)),
@@ -142,6 +167,8 @@ internal sealed class CommunityShopTab : IDisposable
             var children = group?.fnlcoehaeaj?.dodebooapfn?.Count ?? 0;
             tab._log($"Community shelf: store={tab._store}, offers={tab._offers?.Length ?? 0}, " +
                 $"visible categories={visible.Count}, community tab={group != null}, children={children}.");
+            if (tab._store is { } store && tab._stations.TryGetValue(store, out var fares))
+                tab._log($"Water station: {store}, {NativeShopCatalog.StationSummary(__instance, fares)}.");
             tab._reported = true;
         }
         catch (Exception ex) { tab.Report(ex); }
@@ -187,7 +214,12 @@ internal sealed class CommunityShopTab : IDisposable
                 // existing menus responsive. Never insert a late result.
                 if (_deadline == 0)
                     _deadline = Environment.TickCount64 + (_store != null && _counters.ContainsKey(_store) ? 3000 : 350);
-                if (menu.dodebooapfn.Count == 0 && Environment.TickCount64 < _deadline)
+                // Boat stations cache the first flat table, including unavailable
+                // stock from other maps. Wait for the scoped fare lookup there
+                // only. The administration needs its initial native category.
+                bool station = _store != null && _stations.ContainsKey(_store);
+                if (!station && _store != null && _counters.ContainsKey(_store)) return true;
+                if ((station || menu.dodebooapfn.Count == 0) && Environment.TickCount64 < _deadline)
                     return false;
                 Timeout();
             }
@@ -199,7 +231,10 @@ internal sealed class CommunityShopTab : IDisposable
                 _cancel = null;
                 try
                 {
-                    _offers = pending.GetAwaiter().GetResult().SelectMany(p => p.Items).ToArray();
+                    var rows = pending.GetAwaiter().GetResult().SelectMany(p => p.Items);
+                    if (_store is { } store && _stations.TryGetValue(store, out var fares))
+                        rows = rows.Where(row => fares.Contains(row.Id) && row.Source?.Id == store);
+                    _offers = rows.ToArray();
                 }
                 catch (Exception ex)
                 {
@@ -211,7 +246,13 @@ internal sealed class CommunityShopTab : IDisposable
         if (_offers != null)
         {
             bool dedicated = _store != null && _counters.ContainsKey(_store);
-            NativeShopCatalog.Apply(menu, _offers, dedicated);
+            // Both fares use RF4's own family rows, filters and purchase
+            // command. Older packs may still list fares beside the paper map.
+            bool ticketOffice = _store != null && _ticketStores.Contains(_store);
+            if (_store is { } key && _stations.TryGetValue(key, out var fares))
+                NativeShopCatalog.ApplyStation(menu, _offers, fares);
+            else
+                NativeShopCatalog.Apply(menu, _offers, dedicated, ticketOffice);
             if (_offers.Length == 0 && !dedicated) _offers = null;
         }
         return true;

@@ -166,7 +166,7 @@ func (s *Server) VisitOfcmMap(ctx context.Context, uid int64, m store.OfcmConten
 	if result.Active {
 		result.Level = current.Key
 	}
-	if action == "drive" || action == "park" {
+	if action == "drive" || action == "renew" || action == "park" {
 		if len(vehicle) != 1 {
 			return result, errors.New("unknown_water_vehicle")
 		}

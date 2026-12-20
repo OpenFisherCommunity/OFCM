@@ -11,6 +11,8 @@ internal readonly record struct NativeCounter(lcjoplghgif Scene, dfmdijhehod Cat
         "food" => new((lcjoplghgif)1, (dfmdijhehod)1),
         "tools" => new((lcjoplghgif)7, (dfmdijhehod)6),
         "administration" => new((lcjoplghgif)5, (dfmdijhehod)3),
+        // Native RF4 BoatStation is a Shop with scene/catalogue enum value 4.
+        "boatstation" => new((lcjoplghgif)4, (dfmdijhehod)4),
         _ => throw new InvalidDataException("未知的水域商店类型："+channel)
     };
 }

@@ -116,6 +116,7 @@ var tests = new (string Name, Action Run)[]
     ("map menu actions retire on navigation and close", MapPageCallbacks),
     ("overlay clicks belong to the current page or confirmation", OverlayActionOwnership),
     ("shop clicks wait for the same purchase row only", PendingShopPurchases),
+    ("multiple native piers share one validated ticket inventory", NativePiers),
     ("shop purchases keep complete row IDs and ignore display labels", ShopPurchaseRowIds),
     ("map prompts fall back to the matching local place title", MapPromptTitles),
     ("only location-bound prompts follow the active bundle map", MapBoundPrompts),
@@ -272,6 +273,37 @@ static void WaterPartitions()
         try { input(); }
         catch (InvalidDataException ex) when (ex.Message.Contains("coast.map") && ex.Message.Contains(reason)) { continue; }
         throw new Exception("Expected water layout rejection: " + reason);
+    }
+}
+
+static void NativePiers()
+{
+    const string owner="example.docks", key=owner+".pier", level="level_docks";
+    string[] ids = {owner+".boat", owner+".bike"};
+    void Bind(string lastKind="boatstation", string lastShop=key, int category=39, int count=2)
+    {
+        var goods=ids.Select(x=>new ItemContentDefinition(x,x,x,category)).ToArray();
+        var store=new ContentDefinition(owner,key,"shop","Dock",
+            new Dictionary<string,string>{{"waterMapId",owner+".map"},{"nativeStoreId",key}},
+            JsonSerializer.Serialize(new {items=ids.Take(count).Select(x=>new { id=x,itemId=x,currency="silver",silver=350 })}));
+        var data=JsonSerializer.Serialize(new {
+            travel=new {mode="independent",defaultSpot=0},
+            waterRuntime=new {services=new {version=1,paperItemId="",marketPercent=100,ticketItemIds=new {skiff=ids[0],atv=ids[1]}}},
+            pointsOfInterest=Enumerable.Range(0,6).Select(j=>new {
+                id="Tickets"+j,kind="shop",displayName="Dock",interaction=j==5?lastKind:"boatstation",
+                position=new[]{j,1,2},rotation=new[]{0,0,0,1},properties=new {shopId=j==5?lastShop:key}})
+        });
+        var map=new MapContentDefinition(owner+".map",level,"Dock",level,serverLocationKey:level,dataJson:data);
+        AssertEqual(6,map.PointsOfInterest.Count);
+        WaterServiceBindings.Validate(owner,new[]{map},new[]{store},goods);
+    }
+    Bind();
+    foreach(var invalid in new Action[]{()=>Bind("food"),()=>Bind(lastShop:owner+".other"),
+        ()=>Bind(category:26),()=>Bind(count:1)})
+    {
+        try {invalid();}
+        catch(InvalidDataException){continue;}
+        throw new Exception("Invalid pier sharing or ticket inventory accepted.");
     }
 }
 

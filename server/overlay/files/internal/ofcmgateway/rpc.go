@@ -296,7 +296,7 @@ func newRPCService(cfg config.OFCM, db *Persistence, tokens TokenStore, log *slo
 			// An omitted spot used to publish a destructive scene replacement.
 			if (travel.Mode != "additive" && travel.Mode != "independent") || payload.Spot == nil || *payload.Spot != 0 || rpcCtx.Request.ModID == "" ||
 				(payload.Visit != "enter" && payload.Visit != "leave" && payload.Visit != "status" &&
-					!(travel.Mode == "independent" && (payload.Visit == "drive" || payload.Visit == "park"))) {
+					!(travel.Mode == "independent" && (payload.Visit == "drive" || payload.Visit == "renew" || payload.Visit == "park"))) {
 				return nil, fmt.Errorf("invalid_visit_request")
 			}
 		}

@@ -84,6 +84,16 @@ SDK 的 `unity/` 目录（源码树为 `sdk/unity/`）包含可选的场景检�
 - **商店。** 在 `waterRuntime.services` 写 `version: 1`、`marketPercent`（1–500）及 `paperItemId`（无管理处时用空字符串）。`shop` 点位的 `properties.shopId` 指向本包的 `shop` 对象，其 `properties.waterMapId` 指向地图 ID，`nativeStoreId` 等于商店 ID。`market` 与 `workshop` 分别使用 `fishmarket` 和 `repair` 交互。外部商品由管理员指定柜台。
 - **载具。** `waterRuntime.transport` 包含 `version: 1` 和 `vehicles`，每辆填写 `node,name,kind,x,z,yaw`，`kind` 取 `atv` 或 `skiff`。美术节点由场景提供。SDK 的 `unity/Shared/` 提供灯组检查和安全下车点探测，可在作者自己的 Unity 编辑器工程复用。
 
+## 多码头售票与登乘
+
+独立水域在 waterRuntime.services.ticketItemIds 中为每种载具指定一个票据物品。快艇使用 skiff，摩托车使用 atv。票据须为本水域的 39 类物品，使用有效租期并按单张出售。未声明此字段的地图继续使用原有的免费驾驶流程。
+
+为每个售票亭使用独立兴趣点 ID，将 kind 设为 shop，interaction 设为 boatstation，properties.shopId 指向同一专用商店。该商店只出售已声明票种。管理处继续出售纸质地图，保留其 shopId 可使已登账的票据在移动售票点后继续使用。未设专用售票亭时可以在管理处售票。
+
+购买和写入凭据在同一事务完成。首次成功登乘开始计时，停靠、换码头和重新登录均沿用原有效期。续租心跳不会启用下一张票。早期没有购买凭据的背包物品不会自动转换为已付款凭据。
+
+客户端插件通过程序集元数据 OFCM.WaterFeature 声明 boatstation，供 HUB 在启动前只读核对售票亭能力。仍需配套服务端执行票据校验。
+
 ## 入场前核对
 
 先用 `ofcm-dev check <包目录> --json` 检查单包，再用 `ofcm-dev validate <Mods目录> --json` 检查整套组合。`waters` 展示实际地点、图件、鱼种、钓区数、柜台和载具；`runtime.requirements` 展示每个包需要的客户端和服务端能力。独立水域自动要求双端 `map.primary@1` 和服务端 `water.habitat@1`，声明服务或载具会分别增补双端 `water.services@1`、`vehicle.seat@1`。附加功能可通过清单顶层 `requiresRuntime` 的 `client` 和 `server` 字符串数组显式声明。
