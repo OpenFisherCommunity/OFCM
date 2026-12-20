@@ -35,6 +35,9 @@ public static class WaterRoutes
 
     public static WaterChart Describe(MapContentDefinition map)
     {
+        // Keep the UTF-8 limit aligned with ofcmcontent.MaxMapContentDataBytes.
+        if (System.Text.Encoding.UTF8.GetByteCount(map.DataJson) > 1024 * 1024)
+            throw new InvalidDataException($"{map.Id}: map data exceeds 1 MiB.");
         if (!IsIndependent(map) || string.IsNullOrWhiteSpace(map.SceneAssetPath) ||
             string.IsNullOrWhiteSpace(map.ServerLocationKey) ||
             !string.Equals(Path.GetFileNameWithoutExtension(map.SceneAssetPath), map.SceneName, StringComparison.OrdinalIgnoreCase) ||
@@ -59,8 +62,6 @@ public static class WaterRoutes
         var rect = new WaterChart(chart, box.GetProperty("x").GetDouble(), box.GetProperty("z").GetDouble(),
             box.GetProperty("sx").GetDouble(), box.GetProperty("sz").GetDouble());
         if (!rect.IsValid) throw new InvalidDataException($"{map.Id}: invalid chart size.");
-        if (System.Text.Encoding.UTF8.GetByteCount(map.DataJson) > 512 * 1024)
-            throw new InvalidDataException($"{map.Id}: map data exceeds 512 KiB.");
         rect.CheckLayout(map.Id, runtime);
         var ids = new HashSet<string>(StringComparer.Ordinal);
         foreach (var point in map.PointsOfInterest)
