@@ -256,13 +256,20 @@ func (sess *Session) commitDestination(ctx context.Context, level, scene string,
 		return false, err
 	}
 
-	srv.moveLocationMember(uid, before, level)
+	sess.enterDestination(before, level)
 	if next.Key != "" {
 		sess.assignVisit(next)
 	} else {
 		sess.endOfcmVisit()
 	}
 	return charged, nil
+}
+
+// Publish the channel marker together with the location, including on RPC
+// teleports and temporary spawn while the saved destination is unavailable.
+func (sess *Session) enterDestination(before, level string) {
+	sess.Srv.moveLocationMember(sess.Userid, before, level)
+	sess.SetState("chat.entered", level)
 }
 
 var errFishingInProgress = errors.New("water_fishing_in_progress")

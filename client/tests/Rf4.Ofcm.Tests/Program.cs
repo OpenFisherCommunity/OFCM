@@ -237,7 +237,7 @@ static void IndependentTravel()
 
 static void WaterPartitions()
 {
-    WaterChart Chart(double east = 10, double width = 20, string eastId = "east", double radius = 2)
+    WaterChart Chart(double east = 10, double width = 20, string eastId = "east", double radius = 2, int? dataBytes = null)
     {
         object Zone(string id, double x, double sx) => new { id, x, z = 0, sx, sz = 20, depthM = 3,
             weights = new { perch = 1 } };
@@ -248,14 +248,23 @@ static void WaterPartitions()
             waterRuntime = new { version = 1, zones = new[] { Zone("west", -10, 20), Zone(eastId, east, width) },
                 islands = new[] { new { x = 18, z = 0, radius } } }
         });
+        if (dataBytes is int bytes)
+        {
+            // Include a multibyte character so counting UTF-16 characters would accept too much.
+            var prefix = json[..^1] + ",\"label\":\"湖";
+            const string suffix = "\"}";
+            json = prefix + new string('x', bytes - System.Text.Encoding.UTF8.GetByteCount(prefix + suffix)) + suffix;
+        }
         return WaterRoutes.Describe(new("coast.map", "level_coast", "Coast", "level_coast", "coast.bundle",
             "Assets/level_coast.unity", serverLocationKey: "coast",
             properties: new Dictionary<string, string> { ["chartAssetId"] = "coast.chart" }, dataJson: json));
     }
 
     AssertTrue(Chart().Contains(20, -10));
+    AssertTrue(Chart(dataBytes: 1024 * 1024).Contains(20, -10));
     foreach (var (input, reason) in new (Func<WaterChart>, string)[]
     {
+        (() => Chart(dataBytes: 1024 * 1024 + 1), "1 MiB"),
         (() => Chart(9), "overlap"), (() => Chart(width: 18), "cover"),
         (() => Chart(eastId: "west"), "duplicate"), (() => Chart(radius: 2.1), "outside")
     })

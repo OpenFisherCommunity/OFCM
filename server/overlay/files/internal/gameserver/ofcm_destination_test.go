@@ -68,6 +68,17 @@ func TestOfcmDirectDestinations(t *testing.T) {
 	session := login(spawnLevelKey)
 	assertPlace := func(key, area string) {
 		t.Helper()
+		// The default public channel follows the travel level, even when
+		// the map uses a separate fishing location or a teleport RPC.
+		raw, ok := hSocialCurrent(miscCtx(session, 24, 3, proto.Args524()))
+		channel, _, err := proto.DecodeValue(raw, 0, session.Srv.Table())
+		if !ok || err != nil || channel == nil || channel.TypeID != 402 {
+			t.Fatalf("current channel after entering %q: %+v, err=%v", key, channel, err)
+		}
+		id := channel.Field(0)
+		if id.StrOr() != key {
+			t.Fatalf("current channel=%q, want %q", id.StrOr(), key)
+		}
 		loc, err := db.GetPlayerLocation(ctx, uid)
 		must(err)
 		if loc == nil || loc.LevelKey != key || session.Srv.currentLevel(uid) != key || session.ofcmVisit().Key != area {

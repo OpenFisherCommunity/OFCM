@@ -76,6 +76,18 @@ func TestOFCMInstalledMapAdmin(t *testing.T) {
 	if len(cfg.Fish) != 2 || cfg.Fish[1].FishKey != "n.pike" || cfg.Fish[1].Weight != 9 || load()[0].FishCount != 2 {
 		t.Fatal("native addition missing", cfg)
 	}
+	if value, ok := db.FishPaintPresetWeight(ctx, loc, "n.pike"); !ok || value != 9 {
+		t.Fatalf("native addition lost preset: %v, %v", value, ok)
+	}
+	must(db.SaveAdminFishConfig(ctx, store.FishConfigSave{Area: loc, Setting: cfg.Setting,
+		Fish: []store.FishConfigRow{{FishKey: "n.pike", Enabled: false, Weight: 9}}}, "test"))
+	if _, ok := db.FishPaintPresetWeight(ctx, loc, "n.pike"); ok {
+		t.Error("disabled addition has a paint preset without a base weight")
+	}
+	presets := db.FishPaintPresets(ctx, loc)
+	if _, ok := presets["n.pike"]; ok || presets["perch"] != 14 {
+		t.Errorf("unexpected paint presets: %v", presets)
+	}
 	must(db.ResetAdminFishConfig(ctx, loc))
 	if load()[0].FishCount != 1 {
 		t.Fatal("reset did not remove native addition")

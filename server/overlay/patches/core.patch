@@ -109,7 +109,7 @@ index d81f7740..477378b7 100644
      }
    }
 diff --git a/internal/store/repos_fish_paint.go b/internal/store/repos_fish_paint.go
-index 070cbc9b..4d0ed724 100644
+index 2a7356b7..ea21b074 100644
 --- a/internal/store/repos_fish_paint.go
 +++ b/internal/store/repos_fish_paint.go
 @@ -71,6 +71,13 @@ func (d *DB) FishPaintPresetWeight(ctx context.Context, loc, fishKey string) (in
@@ -118,7 +118,7 @@ index 070cbc9b..4d0ed724 100644
  	}
 +	if water, _ := d.ofcmAdminRoster(ctx, loc); water != nil {
 +		for _, f := range water.Roster {
-+			if f.FishKey == fishKey {
++			if f.FishKey == fishKey && f.Catches > 0 {
 +				return fishPresetWeightValue(f.Catches), true
 +			}
 +		}
@@ -132,7 +132,7 @@ index 070cbc9b..4d0ed724 100644
  	load(`SELECT fish_key, catches FROM loc_fish WHERE loc=? AND catches>0`, loc)
 +	if water, _ := d.ofcmAdminRoster(ctx, loc); water != nil {
 +		for _, f := range water.Roster {
-+			if _, ok := out[f.FishKey]; !ok {
++			if _, ok := out[f.FishKey]; !ok && f.Catches > 0 {
 +				out[f.FishKey] = fishPresetWeightValue(f.Catches)
 +			}
 +		}
@@ -1524,7 +1524,7 @@ index c3aaae2b..bacb5c7e 100644
  	if err != nil {
  		return nil, err
 diff --git a/internal/gameserver/handlers_game.go b/internal/gameserver/handlers_game.go
-index aa95c968..c7df7f0a 100644
+index 1da11592..8ca6db2c 100644
 --- a/internal/gameserver/handlers_game.go
 +++ b/internal/gameserver/handlers_game.go
 @@ -81,6 +81,7 @@ func hItemCount(ctx *Ctx) ([]byte, bool) {
@@ -1763,15 +1763,16 @@ index aa95c968..c7df7f0a 100644
  	if ints := treeIntsDeep(ctx.Tree); len(ints) > 0 {
  		spot = int64(ints[0])
  	}
-@@ -672,7 +719,6 @@ func hTravel(ctx *Ctx) ([]byte, bool) {
+@@ -672,8 +719,6 @@ func hTravel(ctx *Ctx) ([]byte, bool) {
  			sess.Push2_1()
  		}
  	}
 -	sess.Srv.moveLocationMember(sess.Userid, oldLevel, key)
+-	sess.SetState("chat.entered", key)
  	sess.rememberWeather(key, nowUnix)
  	// 兼容旧存档：只对 last_consume_ts=0 的历史已购行补启表；新购票已在
  	// 3/38 购买事务中启表。
-@@ -700,39 +746,61 @@ func hEnterMap(ctx *Ctx) ([]byte, bool) {
+@@ -701,39 +746,61 @@ func hEnterMap(ctx *Ctx) ([]byte, bool) {
  	}
  	sess := ctx.Sess
  	uid := sess.Userid
@@ -1852,7 +1853,7 @@ index aa95c968..c7df7f0a 100644
  		expired := srv.loginRestoreTripExpired(pushCtx, uid, level)
  		cancelPush()
  		if expired {
-@@ -745,7 +813,13 @@ func hEnterMap(ctx *Ctx) ([]byte, bool) {
+@@ -746,7 +813,13 @@ func hEnterMap(ctx *Ctx) ([]byte, bool) {
  	body, err := srv.buildSpawnLocatorBody(uid, level, scene, nowUnix)
  	if err != nil {
  		ctx.Log.Warn("1/13 出生点定位构造失败", "level", level, "err", err)
@@ -1861,21 +1862,22 @@ index aa95c968..c7df7f0a 100644
 +		return nil, true
 +	}
 +	if preserveLocation {
-+		srv.moveLocationMember(uid, srv.currentLevel(uid), level)
++		sess.enterDestination(srv.currentLevel(uid), level)
 +		sess.rememberWeather(level, nowUnix)
 +		return body, true
  	}
  	charged, ok := settleTravel(ctx, level, scene, spot, charge)
  	if !ok {
-@@ -755,7 +829,6 @@ func hEnterMap(ctx *Ctx) ([]byte, bool) {
+@@ -756,8 +829,6 @@ func hEnterMap(ctx *Ctx) ([]byte, bool) {
  		// 1/13 的 206 响应不含档案；切图事务提交成功后才推送 2/1 刷新余额。
  		sess.Push2_1()
  	}
 -	srv.moveLocationMember(uid, oldLevel, level)
+-	sess.SetState("chat.entered", level)
  	sess.rememberWeather(level, nowUnix)
  	// 兼容旧存档：重登时补启 last_consume_ts=0 的历史已购行。
  	pushCtx, cancelPush = sess.newPushContext()
-@@ -893,6 +966,8 @@ func treeStrsDeep(v *proto.Value) []string {
+@@ -895,6 +966,8 @@ func treeStrsDeep(v *proto.Value) []string {
  
  func hCastPrepare(ctx *Ctx) ([]byte, bool) {
  	srv := ctx.Sess.Srv
@@ -1884,7 +1886,7 @@ index aa95c968..c7df7f0a 100644
  	if !srv.requireDB(ctx) {
  		return nil, false
  	}
-@@ -905,6 +980,11 @@ func hCastPrepare(ctx *Ctx) ([]byte, bool) {
+@@ -907,6 +980,11 @@ func hCastPrepare(ctx *Ctx) ([]byte, bool) {
  	if !srv.pendingCatchAllowsCast(ctx, st) {
  		return nil, true
  	}
@@ -1896,7 +1898,7 @@ index aa95c968..c7df7f0a 100644
  	st = srv.selectFishingRod(ctx.Sess.Userid, gear)
  	// 与 17/15 串行，避免读到旧档位后覆盖刚提交的在线速度。
  	st.mu.Lock()
-@@ -1010,9 +1090,16 @@ func hCastPrepare(ctx *Ctx) ([]byte, bool) {
+@@ -1012,9 +1090,16 @@ func hCastPrepare(ctx *Ctx) ([]byte, bool) {
  
  func hCast(ctx *Ctx) ([]byte, bool) {
  	srv := ctx.Sess.Srv
@@ -1913,7 +1915,7 @@ index aa95c968..c7df7f0a 100644
  	// loc/spot：顶层 obj olieodeoaof 第一个非空 str = loc，第二个 u32 存 spot。
  	// 协议注释里该槽典型取值是 0..16 的 float（按 U32 承载位型），
  	// 不能确认是钓点编号，判鱼不再拿它去对攻略点位；海图区号改用抛竿落点定位。
-@@ -1026,9 +1113,14 @@ func hCast(ctx *Ctx) ([]byte, bool) {
+@@ -1028,9 +1113,14 @@ func hCast(ctx *Ctx) ([]byte, bool) {
  		return nil, true
  	}
  	st = srv.selectFishingRod(ctx.Sess.Userid, gear)
@@ -1929,7 +1931,7 @@ index aa95c968..c7df7f0a 100644
  			st.Loc = loc
  		}
  		if spot := findObjNthU32(ctx.Tree, "olieodeoaof", 1); spot != 0 {
-@@ -1036,6 +1128,7 @@ func hCast(ctx *Ctx) ([]byte, bool) {
+@@ -1038,6 +1128,7 @@ func hCast(ctx *Ctx) ([]byte, bool) {
  		}
  	}
  	castX, castZ, hasCastPos := castLandingPosition(ctx.Tree, st.Loc)
@@ -1937,7 +1939,7 @@ index aa95c968..c7df7f0a 100644
  	st.GearGuid = gear
  	st.CastPosX, st.CastPosZ, st.HasCastPos = castX, castZ, hasCastPos
  	pushCtx, cancelPush := ctx.Sess.newPushContext()
-@@ -1151,27 +1244,32 @@ func hCast(ctx *Ctx) ([]byte, bool) {
+@@ -1153,27 +1244,32 @@ func hCast(ctx *Ctx) ([]byte, bool) {
  	st.mu.Lock()
  	hasPos, px, pz, locNow := st.HasPos, st.PosX, st.PosZ, st.Loc
  	st.mu.Unlock()
@@ -1985,7 +1987,7 @@ index aa95c968..c7df7f0a 100644
  		if !srv.scheduleBiteWithHook(ctx.Sess, st, func() {
  			activated = ctx.Sess.startHappyHourForAction()
  		}) {
-@@ -1354,6 +1452,7 @@ func hFishingStep(ctx *Ctx) ([]byte, bool) {
+@@ -1356,6 +1452,7 @@ func hFishingStep(ctx *Ctx) ([]byte, bool) {
  				seq = u64Of(o.Field(14).Num)
  			}
  			strs := treeStrsDeep(o)
@@ -1993,7 +1995,7 @@ index aa95c968..c7df7f0a 100644
  			st := ctx.Sess.Srv.fishingStateForRequest(ctx)
  			st.mu.Lock()
  			st.TickSeen = true
-@@ -1361,10 +1460,15 @@ func hFishingStep(ctx *Ctx) ([]byte, bool) {
+@@ -1363,10 +1460,15 @@ func hFishingStep(ctx *Ctx) ([]byte, bool) {
  			// 每帧按当前动画位重算，不保留上一帧的就位状态。
  			st.RigSettled = settled
  			// 从 lobemkloehp 的第一个非空 STR 更新当前水域，避免跨图后沿用上一地点。
@@ -2381,7 +2383,7 @@ index 8c1f974e..8a3db490 100644
  	body, err := proto.EncodeValue(
  		srv.buildRigSnapshotForParent(cctx, rodGUID, "", "", released), ctx.Sess.Table())
 diff --git a/internal/gameserver/server.go b/internal/gameserver/server.go
-index 5b0ff376..dbb7a59d 100644
+index c8576b74..b7778d79 100644
 --- a/internal/gameserver/server.go
 +++ b/internal/gameserver/server.go
 @@ -36,6 +36,9 @@ type Server struct {
@@ -2391,10 +2393,10 @@ index 5b0ff376..dbb7a59d 100644
 +	ofcmWaters         sync.Map // uid -> current *Session; independent fishing only
 +	ofcmEquipmentRules bool
 +
+ 	nextChatRoomID  uint32     // locationMu 保护，频道编号 1 留给区域。
  	locationMu      sync.Mutex // Serializes membership transitions; never held during socket or DB teardown.
  	mu              sync.Mutex
- 	sessionRegistry // 所有索引统一由 mu 保护
-@@ -181,6 +184,7 @@ func NewServer(cfg config.Game, log *slog.Logger, obs *metrics.Server) *Server {
+@@ -182,6 +185,7 @@ func NewServer(cfg config.Game, log *slog.Logger, obs *metrics.Server) *Server {
  		clearRandomWeatherSchedule()
  	}
  	s := &Server{
@@ -2402,7 +2404,7 @@ index 5b0ff376..dbb7a59d 100644
  		cfg:             cfg,
  		log:             log,
  		table:           wiregen.Table(),
-@@ -306,7 +310,8 @@ func (s *Server) openSession(c *tunnel.Conn, sid uint64, payload []byte) {
+@@ -307,7 +311,8 @@ func (s *Server) openSession(c *tunnel.Conn, sid uint64, payload []byte) {
  
  	s.registerSession(sess)
  
