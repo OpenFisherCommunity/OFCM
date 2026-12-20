@@ -47,8 +47,21 @@ internal sealed partial class IslandWorld : IDisposable
     internal bool Driving => _fleet?.Occupied==true;
     internal void BindFleet(Vector3 landing, IModRpcTransport rpc, string owner, Action<string> say)
     {
-        _fleet=new WaterFleet(_map,Bounds,_root,landing,rpc,owner,say,_log);
-        if (_water != null) _fleet.WatchSurface(_water);
+        // A failed native seat adapter must never dispose the map, its
+        // charts, market, or weather. Publish only a fully initialized fleet.
+        WaterFleet? fleet=null;
+        try
+        {
+            fleet=new WaterFleet(_map,Bounds,_root,landing,rpc,owner,say,_log);
+            if (_water != null) fleet.WatchSurface(_water);
+            _fleet=fleet;
+        }
+        catch(Exception ex)
+        {
+            try { fleet?.Dispose(); } catch(Exception cleanup) { _log("Fleet cleanup: "+cleanup); }
+            _log("Water vehicle setup failed: "+ex);
+            say("载具初始化失败，纸图、步行和垂钓仍可使用。");
+        }
     }
     internal void Tick(bool ready)
     {
@@ -98,7 +111,8 @@ internal sealed partial class IslandWorld : IDisposable
         {
             var marker=root.transform.Find(point.Id);
             var position=new Vector3((float)point.PositionX,(float)point.PositionY,(float)point.PositionZ);
-            if (!marker || (marker.position-position).sqrMagnitude>.01f)
+            // Travel-only spawns can be defined entirely by map coordinates.
+            if (!WaterMarker.Matches(point.Kind, marker ? (marker.position-position).sqrMagnitude : null))
                 throw new InvalidDataException("地图标记和坐标不符："+point.Id);
         }
     }

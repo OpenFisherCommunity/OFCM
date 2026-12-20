@@ -19,6 +19,7 @@
     <Compile Include="..\..\src\Rf4.Ofcm.BepInEx\BepInExOfcmUiAdapter.cs" Link="BepInExOfcmUiAdapter.cs" />
     <Compile Include="..\..\src\Rf4.Ofcm.BepInEx\MapSceneMediaRuntime.cs" Link="MapSceneMediaRuntime.cs" />
     <Compile Include="..\..\src\Rf4.Ofcm.BepInEx\MapArrival.cs" Link="MapArrival.cs" />
+    <Compile Include="..\..\src\Rf4.Ofcm.BepInEx\WaterMarker.cs" Link="WaterMarker.cs" />
     <Compile Include="..\..\src\Rf4.Ofcm.BepInEx\MapPlaceReply.cs" Link="MapPlaceReply.cs" />
     <Compile Include="..\..\src\Rf4.Ofcm.BepInEx\ItemTemplateCopier.cs" Link="ItemTemplateCopier.cs" />
   </ItemGroup>
