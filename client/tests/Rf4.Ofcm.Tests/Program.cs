@@ -6,6 +6,7 @@ using Rf4.Ofcm.Core;
 
 var tests = new (string Name, Action Run)[]
 {
+    ("login change replays only the latest item bindings", RebindAfterLogin),
     ("manifest parses", ManifestParses),
     ("runtime contract derives owned requirements and rejects unsupported combinations", RuntimeContract),
     ("water layout permits shared edges but detects gaps and overlaps", WaterPartitions),
@@ -298,6 +299,33 @@ static void PlacedShelf()
     try { Read("village", "harbour", Offer(a)); }
     catch (InvalidDataException) { return; }
     throw new Exception("Reply from another counter should not be shown");
+}
+
+static void RebindAfterLogin()
+{
+    var state = new LoginBindings();
+    var first = new OfcmTokenCandidate("test", "session");
+    var catalog = new Dictionary<string, int> { ["test.item"] = 12 };
+    state.Update(catalog);
+    var a = state.Begin(first);
+    var version = state.Version;
+    AssertTrue(state.Matches(first));
+    AssertTrue(state.Complete(a, version));
+    AssertTrue(state.Pending is null);
+
+    // A new login can reuse the same value. Its old completion must not clear the retry.
+    var next = new OfcmTokenCandidate("test", "session");
+    AssertTrue(!state.Matches(next));
+    var b = state.Begin(next);
+    AssertTrue(!state.Complete(a, version));
+    AssertEqual(12, state.Pending!["test.item"]);
+    catalog["test.item"] = 27;
+    state.Update(catalog);
+    catalog.Clear();
+    AssertTrue(!state.Complete(b, version));
+    AssertEqual(27, state.Pending!["test.item"]);
+    AssertTrue(state.Complete(b, state.Version));
+    AssertTrue(state.Pending is null);
 }
 
 static void ManifestParses()
