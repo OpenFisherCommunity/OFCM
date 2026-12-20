@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   upstream:
-    if: ${{ !github.event.release.prerelease }}
+    if: ${{ !github.event.release.prerelease && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v')) }}
     runs-on: ubuntu-latest
     outputs:
       commit: ${{ steps.resolve.outputs.commit }}
@@ -36,18 +36,18 @@ jobs:
           if ($commit -cnotmatch '^[0-9a-f]{40}$') { throw 'Invalid RF4SS commit' }
           "commit=$commit" >> $env:GITHUB_OUTPUT
   client:
-    if: github.event_name != 'pull_request' && !github.event.release.prerelease
+    if: github.event_name != 'pull_request' && !github.event.release.prerelease && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v'))
     uses: ./.github/workflows/client-tests.yml
   overlay:
     needs: upstream
-    if: github.event_name != 'pull_request' && !github.event.release.prerelease
+    if: github.event_name != 'pull_request' && !github.event.release.prerelease && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v'))
     uses: ./.github/workflows/server-overlay.yml
     with:
       commit: ${{ needs.upstream.outputs.commit }}
 
   packages:
     needs: upstream
-    if: ${{ !github.event.release.prerelease }}
+    if: ${{ !github.event.release.prerelease && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v')) }}
     runs-on: windows-latest
     timeout-minutes: 30
     steps:

@@ -47,7 +47,7 @@ $env:UnityInteropRoot = 'D:\path\to\interop-rf4-4.0.25034'
 
 预览和正式发布都使用同一份已审核的 ZIP，不需要给 CI 提供游戏目录。维护者应使用完整的 Unity 基础库生成程序集，运行 `test-interop-rejections.ps1 <ZIP>`，再分别用解压后的程序集和 `-CompileContracts` 构建插件并核对结果。仅通过文件清单检查不足以确认 Unity 接口完整。
 
-固定资源的契约保存在 [interop-resources.json](../scripts/interop-resources.json)。资源发布为独立的稳定 Release `interop-4.0.25034`，附件名为 `ofcm-interop-win-x64-4.0.25034.zip`。更换内容时必须建立新的游戏版本资源 Release 并更新契约，不能覆盖既有附件。正式版和预览版发布任务都会读取该 Release，检查游戏版本、大小、远端摘要并下载后再次验算，然后把同一份 ZIP 写入对应 Release 的 `SHA256SUMS.txt`。校验失败会阻止发布。
+固定资源的契约保存在 [interop-resources.json](../scripts/interop-resources.json)。资源发布为独立的稳定 Release `interop-4.0.25034`，附件名为 `OFCM-Interop-4.0.25034-win-x64.zip`。更换内容时必须建立新的游戏版本资源 Release 并更新契约，不能覆盖既有附件。正式版和预览版发布任务都会读取该 Release，检查游戏版本、大小、远端摘要并下载后再次验算，然后把同一份 ZIP 写入对应 Release 的 `SHA256SUMS.txt`。校验失败会阻止发布。
 
 工具源码在 `client/tools/Rf4.Ofcm.InteropGen`：
 
