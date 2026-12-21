@@ -51,27 +51,37 @@ type waterDrive struct {
 
 func (v ofcmVisit) driving() bool { return v.drive.node != "" && time.Now().Before(v.drive.until) }
 
+const skiffRodLimit = 2
+
+var errSkiffRodLimit = errors.New("water_skiff_rod_limit")
 var errWaterDriving = errors.New("water_vehicle_active")
 
 func (sess *Session) changeDrive(current ofcmVisit, result VisitResult, action, node string) (VisitResult, error) {
 	if !result.Active || current.Water == nil || current.Water.Transport == nil {
 		return result, errors.New("visit_unavailable")
 	}
-	found := false
+	kind := ""
 	for _, v := range current.Water.Transport.Vehicles {
 		if v.Node == node {
-			found = true
+			kind = v.Kind
 			break
 		}
 	}
-	if !found {
+	if kind == "" {
 		return result, errors.New("unknown_water_vehicle")
 	}
 	if current.driving() && current.drive.node != node {
 		return result, errWaterDriving
 	}
+	renewing := action == "renew"
+	if renewing && (!current.driving() || current.drive.node != node) {
+		return result, errors.New("water_vehicle_inactive")
+	}
+	if renewing {
+		action = "drive"
+	}
 	if action == "drive" {
-		if sess.Srv.busyOnWater(sess.Userid) {
+		if sess.Srv.waterDriveBlocked(sess.Userid, kind, current.Key, renewing) {
 			return result, errors.New("retrieve_rig_first")
 		}
 		current.drive = waterDrive{node, time.Now().Add(16 * time.Second)}
@@ -84,19 +94,99 @@ func (sess *Session) changeDrive(current ofcmVisit, result VisitResult, action, 
 	return result, nil
 }
 
-func (s *Server) busyOnWater(uid int64) bool {
-	for _, st := range s.fishingStatesFor(uid) {
-		st.mu.Lock()
-		busy := st.pushing != nil || st.Pending != nil || st.CastActive && !st.Resolved
-		st.mu.Unlock()
-		if busy {
-			return true
+func (v ofcmVisit) atHelm() bool {
+	if !v.driving() || v.Water == nil || v.Water.Transport == nil {
+		return false
+	}
+	for _, m := range v.Water.Transport.Vehicles {
+		if m.Node == v.drive.node {
+			return m.Kind == "skiff"
 		}
 	}
 	return false
 }
 
+func (s *Server) busyOnWater(uid int64) bool {
+	return s.waterDriveBlocked(uid, "", "", false)
+}
+
+// Both cast handlers hold visitMu from admission through rod selection.
+// A heartbeat may retain two live lines during a bite, but a new cast
+// needs one free slot. Do not apply this limit to unrelated visit actions.
+func (sess *Session) checkOfcmCast() error {
+	if err := sess.checkOfcmVisit(sess.pushCtx()); err != nil {
+		return err
+	}
+	v := sess.ofcmVisit()
+	if v.atHelm() && !sess.Srv.skiffLinesFit(sess.Userid, v.Key, 1) {
+		return errSkiffRodLimit
+	}
+	return nil
+}
+
+func (s *Server) skiffLinesFit(uid int64, key string, count int) bool {
+	for _, st := range s.fishingStatesFor(uid) {
+		st.mu.Lock()
+		active, loc := st.CastActive && !st.Resolved, st.Loc
+		st.mu.Unlock()
+		if active {
+			count++
+			if count > skiffRodLimit || loc != key || key == "" {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// The server tracks 17/8 put-away via the current hand. A line in the water
+// is not itself a reason to evict a driver. Keep the lease alive on a bite.
+func (s *Server) waterDriveBlocked(uid int64, kind, key string, renewing bool) bool {
+	if kind == "skiff" && renewing {
+		return !s.skiffLinesFit(uid, key, 0)
+	}
+	rods := 0
+	for _, st := range s.fishingStatesFor(uid) {
+		st.mu.Lock()
+		fish := st.Pending
+		busy := st.pushing != nil || fish != nil || st.Hooked && !st.Resolved
+		if st.CastActive && !st.Resolved {
+			rods++
+			racked := kind == "skiff" && rods <= skiffRodLimit && key != "" && st.Loc == key &&
+				st.GearGuid != ""
+			// Reconnect restores the fight but not the transient InWater flag.
+			// Only a matching, already delivered fish on a released rod may
+			// substitute for that flag. Never consume or re-roll the catch.
+			if racked && st.pushing == nil && fish != nil && st.PushSent &&
+				fish.FishGUID != "" && fish.LocLevel == key && strings.EqualFold(fish.GearGUID, st.GearGuid) &&
+				(st.InWater || st.Hooked) {
+				busy = false
+			} else if !racked || !st.InWater {
+				busy = true
+			}
+		}
+		st.mu.Unlock()
+		if busy {
+			return true
+		}
+	}
+	// Missing hand data must not count as a confirmed 17/8 put-away.
+	if rods > 0 {
+		if s.DB == nil {
+			return true
+		}
+		ctx, cancel := newDBContext()
+		defer cancel()
+		held, known, err := s.DB.KVGet(ctx, skillHandKey(uid))
+		return err != nil || !known || held != ""
+	}
+	return false
+}
+
 func ofcmCastError(err error) string {
+	if errors.Is(err, errSkiffRodLimit) {
+		return "快艇最多同时使用两根钓竿，请先收回钓组"
+	}
 	if errors.Is(err, errWaterDriving) {
 		return "请先停车或停船，再抛竿"
 	}

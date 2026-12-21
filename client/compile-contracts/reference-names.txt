@@ -32,6 +32,10 @@ onobdmohahp get_nhjofmmmngl ipaoebblkfn
 RF4.Client.FishingScene.BoatEngineV2 get_emegkdcimkp achhgcjhifk
 RF4.Client.FishingScene.BoatEngineV2 set_emegkdcimkp liooknakedj
 RF4.Client.FishingScene.Fisher get_eaacbfpjnjb gfjnjaokedj
+RF4.Client.FishingScene.Fisher get_gjchlhklald ejmidkjkpfc
+RF4.Client.FishingScene.RodRestController get_gkdfppajgip iffcmhhdilk
+RF4.Client.FishingScene.RodRestController get_eaacbfpjnjb gfjnjaokedj
+RF4.Client.FishingScene.RodRestController set_eaacbfpjnjb pgnlpdkpcai
 RF4.Client.FishingScene.Fisher get_hakkalidinh fcfcapelgfo
 RF4.Client.FishingScene.Fisher get_nkomakpomgp kihfffdcjni
 RF4.Client.FishingScene.Fisher set_eaacbfpjnjb pgnlpdkpcai

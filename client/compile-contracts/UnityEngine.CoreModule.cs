@@ -172,6 +172,13 @@ namespace UnityEngine
         public UnityEngine.Mesh sharedMesh { get => throw null; set => throw null; }
     }
     public class MeshRenderer : UnityEngine.Renderer { }
+    public class LineRenderer : UnityEngine.Renderer
+    {
+        public bool useWorldSpace { get => throw null; }
+        public int positionCount { get => throw null; }
+        public UnityEngine.Vector3 GetPosition(int index) => throw null;
+        public void SetPosition(int index, UnityEngine.Vector3 position) => throw null;
+    }
     public class MonoBehaviour : UnityEngine.Behaviour { }
     public class Object : Il2CppSystem.Object
     {
@@ -198,6 +205,11 @@ namespace UnityEngine
         public static UnityEngine.Quaternion identity { get => throw null; }
         public static UnityEngine.Quaternion operator *(UnityEngine.Quaternion lhs, UnityEngine.Quaternion rhs) => throw null;
         public static UnityEngine.Vector3 operator *(UnityEngine.Quaternion rotation, UnityEngine.Vector3 point) => throw null;
+        public Quaternion(float x, float y, float z, float w) => throw null;
+        public UnityEngine.Quaternion normalized { get => throw null; }
+        public static UnityEngine.Quaternion Inverse(UnityEngine.Quaternion q) => throw null;
+        public static UnityEngine.Quaternion FromToRotation(UnityEngine.Vector3 a, UnityEngine.Vector3 b) => throw null;
+        public float x, y, z, w;
     }
     public struct Rect
     {
@@ -297,6 +309,7 @@ namespace UnityEngine
     public enum TextureWrapMode { }
     public class Time : Il2CppSystem.Object
     {
+        public static float fixedDeltaTime { get => throw null; }
         public static int frameCount { get => throw null; }
         public static float realtimeSinceStartup { get => throw null; }
         public static float unscaledDeltaTime { get => throw null; }

@@ -165,8 +165,10 @@ internal sealed class NativeBoardingPrompt : IDisposable
             var reading = Mathf.RoundToInt(kmh).ToString();
             if (_speed!.text != reading) _speed.text = reading;
             _gear!.text = gear < -.1f ? "R" : gear > .1f ? "D" : "N";
-            _action!.text = rig.Speed > WaterFleet.ExitSpeed ? "空格 - 减速" :
-                rig.Spec.IsBoat ? "E - 离开驾驶位" : "E - 下车";
+            var stop=rig.Speed>WaterFleet.ExitSpeed;
+            _action!.text=rig.Spec.IsBoat
+                ? (rig.Trolling ? "J 结束拖钓" : "J 慢速拖钓")+(stop ? "   空格 减速" : "   E 起身")
+                : stop ? "空格 - 减速" : "E - 下车";
             // NGUI copies the material when building a draw call. Keep the
             // source current for rebuilds and update only our own live copy.
             var amount = 42f * Mathf.Clamp01(kmh / 60f);

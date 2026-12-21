@@ -23,6 +23,9 @@ namespace UnityEngine.InputSystem
     }
     public class Keyboard : UnityEngine.InputSystem.InputDevice
     {
+        public UnityEngine.InputSystem.Controls.KeyControl digit0Key { get => throw null; }
+        public UnityEngine.InputSystem.Controls.KeyControl numpad0Key { get => throw null; }
+        public UnityEngine.InputSystem.Controls.KeyControl jKey { get => throw null; }
         public UnityEngine.InputSystem.Controls.KeyControl aKey { get => throw null; }
         public static UnityEngine.InputSystem.Keyboard current { get => throw null; set => throw null; }
         public UnityEngine.InputSystem.Controls.KeyControl dKey { get => throw null; }

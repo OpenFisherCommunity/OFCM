@@ -857,6 +857,19 @@ func TestMapTeleportRPCForwardsSpotAndEchoesWithout(t *testing.T) {
 			t.Fatalf("unexpected page: %d", page)
 		}
 	}
+	if _, err := db.SQL.Exec(`UPDATE ofcm_content_definition SET properties_json='{"travelMode":"independent","serverLocationKey":"new_lake"}' WHERE content_id='community.example.lake'`); err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []string{"drive", "renew", "park"} {
+		before := forwardCalls
+		resp := rpcRequest(t, server.Client(), server.URL, `{"apiVersion":"ofcm.v1","requestId":"vehicle-`+action+`","modId":"community.example","method":"ofcm.map.teleport","payload":{"mapId":"community.example.lake","spot":0,"visit":"`+action+`","vehicle":"BoatLand"}}`)
+		var got ofcmcontent.RPCResponse
+		err := json.NewDecoder(resp.Body).Decode(&got)
+		resp.Body.Close()
+		if err != nil || !got.OK || forwardCalls != before+1 || !strings.Contains(forwardedPayload, "BoatLand") || !strings.Contains(forwardedPayload, action) {
+			t.Fatalf("vehicle %s: %+v, %s, %v", action, got, forwardedPayload, err)
+		}
+	}
 }
 
 func TestCommunityShelfRPCUsesCurrentStoreAndBinding(t *testing.T) {

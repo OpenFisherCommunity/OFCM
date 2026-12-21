@@ -15,6 +15,10 @@ var tests = new (string Name, Action Run)[]
     ("shopless providers require a matching counter, owner and item", PlacedShelf),
     ("asset loaders skip unused and shared generic targets by default", AssetLoaderTargets),
     ("original dependencies allow shared readers but exclude patch writers", OriginalModelDependencies),
+    ("park blocks reboarding and deck teardown returns the rider once", RideLifecycle),
+    ("parked skiff separates deck, helm and directed landing", DeckActions),
+    ("trolling survives lost input while manual drives and unsafe sessions brake", TrollingFocus),
+    ("motor sound loops, steering and independent tyre travel follow the ride", VehicleResponse),
     ("boat hulls, engines and skin textures are scoped and validated", BoatBindings),
     ("gear models follow scoped item identities", StandaloneGear),
     ("gear model claims and invalid bindings are isolated", GearModelConflicts),
@@ -1779,6 +1783,134 @@ static void StandaloneGear()
             AssertEqual(ids.ByContentId[route.ItemId], ids.BySystemId[route.SystemId]);
         }
     });
+}
+
+static void RideLifecycle()
+{
+    var ride = new WaterRideState<object>();
+    var skiff = new object();
+    var bike = new object();
+    AssertTrue(!ride.SampleFocus(true) && ride.SampleFocus(true));
+    ride.Deck = skiff;
+    AssertTrue(ride.TryBegin("park", skiff));
+    AssertTrue(!ride.TryBegin("drive", skiff) && !ride.TryBegin("drive", bike));
+    AssertTrue(ride.Requested == skiff && ride.Action == "park");
+    AssertTrue(!ride.SampleFocus(false) && !ride.SampleFocus(true));
+    AssertTrue(!ride.Focused && WaterDriveInput.NeedsBrake(true, ride.Focused, false, false));
+    AssertTrue(ride.SampleFocus(true));
+    ride.Complete();
+    AssertTrue(ride.TryBegin("drive", bike));
+    int returns = 0;
+    ride.RecoverDeck(() => returns++);
+    ride.RecoverDeck(() => returns++);
+    AssertTrue(returns == 1 && ride.Deck == null);
+    ride.Deck = skiff;
+    ride.Deck = null; // stepped ashore normally
+    ride.RecoverDeck(() => returns++);
+    AssertEqual(1, returns);
+}
+
+static void DeckActions()
+{
+    AssertTrue(WaterDisembark.OnDeck(true,0,.345f,1.29f));
+    AssertTrue(WaterDisembark.OnDeck(true,.42f,.3f,-3.52f));
+    AssertTrue(WaterDisembark.OnDeck(false,0,.52f,1.02f));
+    AssertTrue(!WaterDisembark.OnDeck(true,.96f,.3f,3.2f));
+    AssertTrue(!WaterDisembark.OnDeck(true,1.44f,.34f,0));
+    AssertTrue(!WaterDisembark.OnDeck(true,0,1.25f,1.2f));
+    AssertTrue(!WaterDisembark.OnDeck(true,0,.35f,3.84f));
+    AssertTrue(!WaterDisembark.OnDeck(false,0,.35f,2.48f));
+    AssertTrue(WaterDisembark.Choose(true,-1,0)==WaterDisembark.Action.Ashore);
+    AssertTrue(WaterDisembark.Choose(false,-1,0)==WaterDisembark.Action.Look);
+    AssertTrue(WaterDisembark.Choose(false,.98f,0)==WaterDisembark.Action.Helm);
+    AssertTrue(WaterDisembark.Choose(true,.98f,0)==WaterDisembark.Action.Ashore);
+    AssertTrue(WaterDisembark.Choose(true,.98f,-.8f)==WaterDisembark.Action.Helm);
+}
+
+static void TrollingFocus()
+{
+    var controls=new WaterDriveInput();
+    bool trolling=WaterDriveInput.ToggleTrolling(false,true,false);
+    foreach(int hz in new[] {30,50,60,120})
+    {
+        for(int frame=0;frame<hz*120;frame++)
+        {
+            bool focused=frame%hz==0;
+            // Ignore any stale manual key state during the background interval.
+            bool brake=WaterDriveInput.NeedsBrake(true,focused,trolling,!focused);
+            AssertTrue(!brake);
+            controls.Advance(true,1.11f,0,WaterDriveInput.TrollingDemand(1.11f,0),brake,1f/hz);
+            AssertTrue(!controls.Braking && controls.Throttle>0 && controls.Steering==0);
+        }
+    }
+    AssertTrue(WaterDriveInput.NeedsBrake(true,true,true,true));
+    AssertTrue(WaterDriveInput.NeedsBrake(true,false,false,false));
+    AssertTrue(!WaterDriveInput.NeedsBrake(true,true,false,false));
+    AssertTrue(WaterDriveInput.NeedsBrake(false,false,true,false));
+    AssertTrue(WaterDriveInput.NeedsBrake(false,true,true,false));
+    AssertTrue(WaterDriveInput.TravelIntent(true,0)==1);
+    AssertTrue(WaterDriveInput.TravelIntent(false,0)==0);
+    AssertTrue(WaterDriveInput.TravelIntent(true,-1)==-1);
+    AssertTrue(!WaterDriveInput.ToggleTrolling(trolling,true,false));
+}
+
+static void VehicleResponse()
+{
+    AssertTrue(WaterDriveInput.ToggleTrolling(false,true,false));
+    AssertTrue(!WaterDriveInput.ToggleTrolling(true,true,false));
+    AssertTrue(!WaterDriveInput.ToggleTrolling(false,true,true));
+    AssertTrue(!WaterDriveInput.ToggleTrolling(false,false,false));
+    AssertEqual(0,WaterDriveInput.Socket(true,true));
+    AssertEqual(0,WaterDriveInput.Socket(true,false));
+    AssertEqual(1,WaterDriveInput.Socket(false,true));
+    AssertEqual(-1,WaterDriveInput.Socket(false,false));
+    AssertEqual(8,WaterDriveInput.GuidePoint(0,9,9,-1,-1));
+    AssertEqual(0,WaterDriveInput.GuidePoint(8,9,9,-1,-1));
+    AssertEqual(-1,WaterDriveInput.GuidePoint(9,9,9,-1,-1));
+    AssertEqual(-1,WaterDriveInput.GuidePoint(1,9,12,2,6));
+    AssertEqual(-1,WaterDriveInput.GuidePoint(0,9,8,-1,-1));
+    AssertTrue(Enumerable.Range(0,5).Select(i=>WaterDriveInput.GuidePoint(i,5,7,1,3))
+        .SequenceEqual(new[]{6,4,3,1,0}));
+    AssertTrue(WaterDriveInput.TrollingDemand(0,0)==.31f);
+    AssertTrue(WaterDriveInput.TrollingDemand(4,1)==0 && WaterDriveInput.TrollingDemand(0,-1)==0);
+    AssertTrue(WaterDriveInput.TrollingDemand(1.11f,1)>WaterDriveInput.TrollingDemand(1.11f,0));
+    var loops=new List<float[]>();
+    foreach(bool boat in new[] {false,true})
+    {
+        foreach(bool wash in new[] {false,true})
+        {
+            var pcm=WaterMotorSound.Loop(boat,wash);
+            AssertEqual(2*WaterMotorSound.Rate,pcm.Length);
+            AssertTrue(pcm.All(s=>float.IsFinite(s)&&Math.Abs(s)<.9f));
+            AssertTrue(pcm.Average(s=>s*s)>.001 && Math.Abs(pcm.Average())<.01);
+            AssertTrue(!loops.Any(other=>other.SequenceEqual(pcm)));
+            AssertTrue(Math.Abs(pcm[0]-pcm[^1])<.23f);
+            loops.Add(pcm);
+        }
+        var idle=WaterMotorSound.Levels(boat,0,0,false);
+        var loaded=WaterMotorSound.Levels(boat,8,1,false);
+        var braking=WaterMotorSound.Levels(boat,8,1,true);
+        AssertTrue(idle.Engine>0 && idle.Wash==0 && loaded.Wash>0);
+        AssertTrue(loaded.Engine>idle.Engine && loaded.Pitch>braking.Pitch && braking.Pitch>idle.Pitch);
+        foreach(int hz in new[] {30,50,60,120})
+        {
+            var turn=new WaterDriveInput();
+            var slow=new WaterDriveInput();
+            for(int t=0;t<hz;t++)
+            {
+                turn.Advance(boat,10,1,1,false,1f/hz);
+                slow.Advance(boat,1,1,1,false,1f/hz);
+            }
+            AssertTrue(turn.Steering<slow.Steering && slow.Steering>.95f);
+            turn.Advance(boat,8,0,-1,false,1f/hz);
+            AssertTrue(turn.Braking && turn.Throttle==0);
+            for(int t=0;t<hz;t++)turn.Advance(boat,0,0,-1,true,1f/hz);
+            AssertTrue(turn.Braking && turn.Steering==0 && turn.Throttle==0);
+        }
+    }
+    float front=WaterMotorSound.Rotation(0,1,.3f),rear=WaterMotorSound.Rotation(0,1,.322f);
+    AssertTrue(front>rear && Math.Abs(front-190.986f)<.01f);
+    AssertTrue(Math.Abs(WaterMotorSound.Rotation(front,-1,.3f))<.001f);
 }
 
 static void BoatBindings()
