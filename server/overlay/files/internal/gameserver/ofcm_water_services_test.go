@@ -2,8 +2,11 @@ package gameserver
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 	"testing"
 
+	"rf4server/internal/ofcmschema"
 	"rf4server/internal/store"
 )
 
@@ -128,6 +131,89 @@ func TestWaterBoatStationSharesPiersAndKeepsOfficeReceipts(t *testing.T) {
 	p.TicketItemIDs = nil
 	if p.bind([]waterCounter{desk, east}) == nil {
 		t.Fatal("station without declared passes")
+	}
+}
+
+func TestWaterTicketPolicyPresence(t *testing.T) {
+	const fleet = `"transport":{"version":1,"vehicles":[{"kind":"skiff","node":"boat","name":"Boat"}]},`
+	const plan = `"services":{"version":1,"marketPercent":100,"paperItemId":""},`
+	const pier = `"pointsOfInterest":[{"id":"Pier","kind":"shop","interaction":"boatstation","properties":{"shopId":"sample.pier"}}],`
+	free := strings.Replace(waterTestMap, `"waterRuntime":{`, `"waterRuntime":{`+fleet, 1)
+	withServices := strings.Replace(free, fleet, fleet+plan, 1)
+	for _, data := range []string{free, withServices} {
+		if _, err := readIslandWater(data); err != nil {
+			t.Fatal("free vehicle rejected", err)
+		}
+	}
+	for name, data := range map[string]string{
+		"null policy":           strings.Replace(withServices, `"marketPercent"`, `"ticketItemIds":null,"marketPercent"`, 1),
+		"empty policy":          strings.Replace(withServices, `"marketPercent"`, `"ticketItemIds":{},"marketPercent"`, 1),
+		"pier without services": strings.Replace(free, `"spawn":`, pier+`"spawn":`, 1),
+		"pier without tickets":  strings.Replace(withServices, `"spawn":`, pier+`"spawn":`, 1),
+	} {
+		if _, err := readIslandWater(data); err == nil {
+			t.Errorf("accepted %s", name)
+		}
+	}
+}
+
+func TestWaterLegacyOfficeIsOnlyTicketSeller(t *testing.T) {
+	const uid, owner, level = 1000001, "sample.port", "level_port"
+	const office, tackle = owner + ".office", owner + ".tackle"
+	const paper, pass, bait = owner + ".paper", owner + ".pass", owner + ".bait"
+	ctx := t.Context()
+	db := openItemTestDB(t)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(ofcmschema.Apply(ctx, db.SQL))
+	m := store.OfcmContentMatch{ModID: owner, ContentID: owner + ".map", ContentHash: "port"}
+	items := []store.OfcmItemDef{
+		{ItemID: paper, Category: 40, AttrsJSON: `{"dhaenhabecc":"level_port"}`, ConfigJSON: `{"fields":{"dhaenhabecc":"level_port"}}`},
+		{ItemID: pass, Category: 39, AttrsJSON: `{"dhaenhabecc":"level_port","gloegohmand":60}`, ConfigJSON: `{"fields":{"dhaenhabecc":"level_port"}}`},
+		{ItemID: bait, Category: 28, AttrsJSON: `{}`, ConfigJSON: `{}`},
+	}
+	var defs []store.OfcmContentDefinition
+	var bindings []store.OfcmItemBinding
+	for i, item := range items {
+		defs = append(defs, store.OfcmContentDefinition{ModID: owner, ContentID: item.ItemID, Kind: "item",
+			PropertiesJSON: `{"systemId":"` + item.ItemID + `"}`})
+		bindings = append(bindings, store.OfcmItemBinding{SystemID: item.ItemID, NumericID: 900000 + int64(i)})
+	}
+	check(db.SaveOfcmHandshake(ctx, store.OfcmContentPack{ContentHash: m.ContentHash, APIVersion: "ofcm.v1"}, items, defs))
+	listings := func(ids ...string) string {
+		var rows []string
+		for _, id := range ids {
+			rows = append(rows, `{"id":"`+id+`","itemId":"`+id+`","currency":"silver","silver":100}`)
+		}
+		return `{"items":[` + strings.Join(rows, ",") + `]}`
+	}
+	seedVisibleOfcmShop(t, db, uid, m.ContentHash, owner, office, listings(paper, pass))
+	seedVisibleOfcmShop(t, db, uid, m.ContentHash, owner, tackle, listings(bait))
+	_, err := db.SQL.ExecContext(ctx, `UPDATE ofcm_content_definition SET properties_json=json_object('waterMapId',?,'nativeStoreId',content_id)
+        WHERE content_hash=? AND kind='shop'`, m.ContentID, m.ContentHash)
+	check(err)
+	check(db.BindOfcmItemNumericIDs(ctx, uid, m.ContentHash, bindings))
+	var desk, stall waterCounter
+	desk.Kind, desk.Interaction, desk.Properties.ShopID = "shop", "administration", office
+	stall.Kind, stall.Interaction, stall.Properties.ShopID = "shop", "fishing", tackle
+	p := &waterServices{}
+	check(json.Unmarshal([]byte(`{"version":1,"marketPercent":100,"paperItemId":"sample.port.paper",
+        "ticketItemIds":{"skiff":"sample.port.pass"}}`), p))
+	check(p.bind([]waterCounter{desk, stall}))
+	srv := &Server{DB: db}
+	check(srv.verifyWaterServices(ctx, uid, m, p, level))
+	check(p.checkPurchase(ctx, nil, uid, office, pass, 1))
+	if p.checkPurchase(ctx, nil, uid, tackle, pass, 1) == nil {
+		t.Fatal("ticket sold outside office")
+	}
+	_, err = db.SQL.ExecContext(ctx, "UPDATE ofcm_shop SET data_json=? WHERE shop_id=?", listings(bait, pass), tackle)
+	check(err)
+	if err := srv.verifyWaterServices(ctx, uid, m, p, level); err == nil || err.Error() != "invalid_water_station_offer" {
+		t.Fatalf("ticket duplicated at tackle counter: %v", err)
 	}
 }
 

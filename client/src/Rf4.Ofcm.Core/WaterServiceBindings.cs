@@ -52,6 +52,7 @@ internal static class WaterServiceBindings
                 if (poi.Kind != "shop") continue;
                 bool admin = poi.Interaction == "administration";
                 bool boatstation = poi.Interaction == "boatstation";
+                bool ticketShop = dedicated ? boatstation : admin;
                 var key = poi.Properties.GetValueOrDefault("shopId") ?? "";
                 // A shared station is bound and validated once per map. A normal
                 // counter can never reuse its ID, including on a different map.
@@ -81,11 +82,13 @@ internal static class WaterServiceBindings
                         row.GetProperty("silver").GetInt64() <= 0 ||
                         row.TryGetProperty("gold", out var gold) && gold.GetInt64() != 0 ||
                         row.TryGetProperty("stock", out var stock) && stock.GetInt64() <= 0 ||
-                        dedicated && boatstation != tickets.Contains(id) ||
                         poi.Interaction == "food" && item.CategoryId != 26 ||
                         poi.Interaction == "tools" && item.CategoryId is not (41 or 42) ||
                         (id == plan.PaperItemId) != (item.CategoryId == 40))
                         throw new InvalidDataException($"Invalid water listing: {key}/{id}");
+                    // A legacy office also sells the paper map. A dedicated station sells only tickets.
+                    if (tickets.Contains(id) ? !ticketShop : boatstation)
+                        throw new InvalidDataException($"Invalid water ticket listing: {key}/{id}");
                     if (id != plan.PaperItemId) continue;
                     using var config = JsonDocument.Parse(item.ServerAttributesJson);
                     if (!admin || item.ConfigFields.GetValueOrDefault("dhaenhabecc") != WaterRoutes.Location(map) ||
@@ -93,7 +96,7 @@ internal static class WaterServiceBindings
                         throw new InvalidDataException($"Wrong paper map location: {id}");
                 }
                 if (seen.Count == 0 || (admin && !seen.Contains(plan.PaperItemId)) ||
-                    (dedicated ? boatstation : admin) && !seen.IsSupersetOf(tickets))
+                    ticketShop && !seen.IsSupersetOf(tickets))
                     throw new InvalidDataException($"Missing water store inventory or paper map: {key}");
             }
             if (office != (plan.PaperItemId.Length > 0) || tickets.Count > 0 && !office)

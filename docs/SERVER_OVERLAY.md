@@ -56,7 +56,7 @@ Mod 返回 `publishEvent` 动作后，OFCM 检查 `events.publish`、对应内�
 
 ## 表归属检查
 
-首次初始化时，`seed.Ensure` 可以先于 OFCM 迁移运行。再次打开已迁移的数据库时，表归属检查按名称识别 OFCM 创建的 19 张运行表，包括独立的迁移记录表 `ofcm_schema_migrations`。未登记的表仍会报错，即使表名以 `ofcm_` 开头。
+首次初始化时，`seed.Ensure` 可以先于 OFCM 迁移运行。再次打开已迁移的数据库时，表归属检查按名称识别 OFCM 创建的 20 张运行表，包括迁移记录表 `ofcm_schema_migrations` 和车船票账本 `ofcm_water_ticket`。未登记的表仍会报错，即使表名以 `ofcm_` 开头。
 
 ## 应用流程
 

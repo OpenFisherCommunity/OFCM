@@ -121,6 +121,12 @@ func readIslandWater(data string) (*islandWater, error) {
 		if err := w.Services.bind(d.PointsOfInterest); err != nil {
 			return nil, err
 		}
+	} else {
+		for _, poi := range d.PointsOfInterest {
+			if poi.Interaction == "boatstation" {
+				return nil, errors.New("invalid_water_boatstation")
+			}
+		}
 	}
 	w.bounds = d.WaterRects[0]
 	if w.Transport != nil && !w.Transport.valid(w.bounds) {

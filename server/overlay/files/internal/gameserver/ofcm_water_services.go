@@ -19,11 +19,23 @@ type waterCounter struct {
 type waterServices struct {
 	Version, MarketPercent int
 	PaperItemID            string
-	TicketItemIDs          map[string]string
+	TicketItemIDs          waterTicketPolicy
 	shops                  map[string]string
 	office, market         string
 	station, level         string
 	workshops              map[string]bool
+}
+
+// Omission means free driving. An explicit null must not silently enable it.
+type waterTicketPolicy map[string]string
+
+func (p *waterTicketPolicy) UnmarshalJSON(data []byte) error {
+	var ids map[string]string
+	if err := json.Unmarshal(data, &ids); err != nil || ids == nil {
+		return errors.New("invalid_water_ticket_policy")
+	}
+	*p = ids
+	return nil
 }
 
 func (p *waterServices) bind(points []waterCounter) error {
@@ -224,7 +236,8 @@ func (s *Server) verifyWaterServices(ctx context.Context, uid int64, m store.Ofc
 				return errors.New("invalid_water_listing")
 			}
 			seen[key] = true
-			if p.station != "" && (id == p.station) != (p.ticketKind(key) != "") {
+			ticket := p.ticketKind(key) != ""
+			if ticket && id != p.ticketShop() || !ticket && id == p.station {
 				return errors.New("invalid_water_station_offer")
 			}
 			if (key == paper) != (item.Category == 40) || key == paper &&

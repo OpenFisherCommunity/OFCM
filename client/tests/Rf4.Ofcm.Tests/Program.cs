@@ -117,6 +117,7 @@ var tests = new (string Name, Action Run)[]
     ("overlay clicks belong to the current page or confirmation", OverlayActionOwnership),
     ("shop clicks wait for the same purchase row only", PendingShopPurchases),
     ("multiple native piers share one validated ticket inventory", NativePiers),
+    ("free water omits the ticket policy and has no ticket station", WaterTicketPolicyPresence),
     ("shop purchases keep complete row IDs and ignore display labels", ShopPurchaseRowIds),
     ("map prompts fall back to the matching local place title", MapPromptTitles),
     ("only location-bound prompts follow the active bundle map", MapBoundPrompts),
@@ -279,12 +280,12 @@ static void WaterPartitions()
 static void NativePiers()
 {
     const string owner = "example.docks", key = owner + ".pier", level = "level_docks";
-    const string office = owner + ".office", paper = owner + ".paper";
+    const string office = owner + ".office", paper = owner + ".paper", tackle = owner + ".tackle", bait = owner + ".bait";
     string[] ids = { owner + ".boat", owner + ".bike" };
     void Bind(bool dedicated = true, bool admin = true, int count = 2, int category = 39,
         string config = level, string attrs = level, object? minutes = null, bool missing = false,
         string[]? fleet = null, bool transport = true, bool empty = false, bool extra = false,
-        string lastKind = "boatstation", string lastShop = key)
+        string lastKind = "boatstation", string lastShop = key, bool duplicateAtTackle = false)
     {
         ItemContentDefinition Item(string id, int type, string location, object fields) =>
             new(id, id, id, type, configFields: new Dictionary<string, string> { ["dhaenhabecc"] = location },
@@ -292,6 +293,7 @@ static void NativePiers()
         var fields = new Dictionary<string, object> { ["dhaenhabecc"] = attrs };
         if (!missing) fields["gloegohmand"] = minutes ?? 1440;
         var goods = ids.Select(x => Item(x, category, config, fields))
+            .Append(Item(bait, 28, level, new { }))
             .Append(Item(paper, 40, level, new { dhaenhabecc = level }));
         var stores = new List<ContentDefinition>();
         var points = new List<object>();
@@ -306,6 +308,8 @@ static void NativePiers()
             Point("Office", "administration", office);
             Store(office, ids.Take(dedicated ? (extra ? 1 : 0) : count).Prepend(paper));
         }
+        Point("Tackle", "fishing", tackle);
+        Store(tackle, duplicateAtTackle ? [bait, ids[0]] : [bait]);
         if (dedicated)
         {
             Store(key, ids.Take(count));
@@ -331,12 +335,43 @@ static void NativePiers()
         () => Bind(empty: true), () => Bind(transport: false), () => Bind(fleet: new[] { "skiff" }),
         () => Bind(fleet: new[] { "skiff", "atv", "other" }), () => Bind(extra: true), () => Bind(count: 1),
         () => Bind(dedicated: false, count: 1), () => Bind(dedicated: false, category: 26),
+        () => Bind(dedicated: false, duplicateAtTackle: true), () => Bind(duplicateAtTackle: true),
         () => Bind(config: "level_other"), () => Bind(attrs: "level_other"), () => Bind(missing: true),
         () => Bind(minutes: 0), () => Bind(minutes: 10081), () => Bind(minutes: 1.5), () => Bind(minutes: "60") })
     {
         try { invalid(); }
         catch (InvalidDataException) { continue; }
         throw new Exception("Invalid water ticket contract accepted: " + invalid.Method.Name);
+    }
+}
+
+static void WaterTicketPolicyPresence()
+{
+    const string owner = "example.free";
+    void Bind(object? services, bool pier = false)
+    {
+        var runtime = new Dictionary<string, object> {
+            ["transport"] = new { version = 1, vehicles = new[] { new { kind = "skiff", name = "Boat", node = "boat" } } }
+        };
+        if (services != null) runtime["services"] = services;
+        var station = new { id = "Pier", kind = "shop", interaction = "boatstation", displayName = "Pier",
+            position = new[] { 0, 1, 2 }, rotation = new[] { 0, 0, 0, 1 }, properties = new { shopId = owner + ".pier" } };
+        string data = JsonSerializer.Serialize(new {
+            travel = new { mode = "independent" }, waterRuntime = runtime, pointsOfInterest = pier ? new[] { station } : []
+        });
+        var map = new MapContentDefinition(owner + ".map", "level_free", "Free", "level_free",
+            serverLocationKey: "level_free", dataJson: data);
+        WaterServiceBindings.Validate(owner, [map], [], []);
+    }
+    Bind(null);
+    Bind(new { version = 1, marketPercent = 100, paperItemId = "" });
+    foreach (var invalid in new Action[] {
+        () => Bind(new { version = 1, marketPercent = 100, paperItemId = "", ticketItemIds = (object?)null }),
+        () => Bind(null, pier: true) })
+    {
+        try { invalid(); }
+        catch (InvalidDataException) { continue; }
+        throw new Exception("Invalid free water ticket policy accepted");
     }
 }
 
