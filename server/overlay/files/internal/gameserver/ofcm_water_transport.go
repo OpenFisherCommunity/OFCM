@@ -51,6 +51,9 @@ type waterDrive struct {
 
 func (v ofcmVisit) driving() bool { return v.drive.node != "" && time.Now().Before(v.drive.until) }
 
+const skiffRodLimit = 2
+
+var errSkiffRodLimit = errors.New("water_skiff_rod_limit")
 var errWaterDriving = errors.New("water_vehicle_active")
 
 func (sess *Session) changeDrive(current ofcmVisit, result VisitResult, action, node string) (VisitResult, error) {
@@ -107,11 +110,40 @@ func (s *Server) busyOnWater(uid int64) bool {
 	return s.waterDriveBlocked(uid, "", "", false)
 }
 
+// Both cast handlers hold visitMu from admission through rod selection.
+// A heartbeat may retain two live lines during a bite, but a new cast
+// needs one free slot. Do not apply this limit to unrelated visit actions.
+func (sess *Session) checkOfcmCast() error {
+	if err := sess.checkOfcmVisit(sess.pushCtx()); err != nil {
+		return err
+	}
+	v := sess.ofcmVisit()
+	if v.atHelm() && !sess.Srv.skiffLinesFit(sess.Userid, v.Key, 1) {
+		return errSkiffRodLimit
+	}
+	return nil
+}
+
+func (s *Server) skiffLinesFit(uid int64, key string, count int) bool {
+	for _, st := range s.fishingStatesFor(uid) {
+		st.mu.Lock()
+		active, loc := st.CastActive && !st.Resolved, st.Loc
+		st.mu.Unlock()
+		if active {
+			count++
+			if count > skiffRodLimit || loc != key || key == "" {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // The server tracks 17/8 put-away via the current hand. A line in the water
 // is not itself a reason to evict a driver. Keep the lease alive on a bite.
 func (s *Server) waterDriveBlocked(uid int64, kind, key string, renewing bool) bool {
 	if kind == "skiff" && renewing {
-		return false
+		return !s.skiffLinesFit(uid, key, 0)
 	}
 	rods := 0
 	for _, st := range s.fishingStatesFor(uid) {
@@ -120,7 +152,7 @@ func (s *Server) waterDriveBlocked(uid int64, kind, key string, renewing bool) b
 		busy := st.pushing != nil || fish != nil || st.Hooked && !st.Resolved
 		if st.CastActive && !st.Resolved {
 			rods++
-			racked := kind == "skiff" && rods <= 2 && key != "" && st.Loc == key &&
+			racked := kind == "skiff" && rods <= skiffRodLimit && key != "" && st.Loc == key &&
 				st.GearGuid != ""
 			// Reconnect restores the fight but not the transient InWater flag.
 			// Only a matching, already delivered fish on a released rod may
@@ -152,6 +184,9 @@ func (s *Server) waterDriveBlocked(uid int64, kind, key string, renewing bool) b
 }
 
 func ofcmCastError(err error) string {
+	if errors.Is(err, errSkiffRodLimit) {
+		return "快艇最多同时使用两根钓竿，请先收回钓组"
+	}
 	if errors.Is(err, errWaterDriving) {
 		return "请先停车或停船，再抛竿"
 	}

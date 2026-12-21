@@ -5,6 +5,7 @@ import (
 	"rf4server/internal/config"
 	"rf4server/internal/logging"
 	"rf4server/internal/ofcmschema"
+	"rf4server/internal/proto"
 	"rf4server/internal/store"
 	"testing"
 	"time"
@@ -67,6 +68,42 @@ func TestOfcmVisitScopesLakeAndRestoresHost(t *testing.T) {
 	if srv.currentLevel(uid) != spawnLevelKey || locationTestSession(srv, uid+1).ofcmFishingLocation("loc1_02") != "loc1_02" {
 		t.Fatal("visit leaked")
 	}
+
+	t.Run("skiff rejects a third rod before prepare or direct cast", func(t *testing.T) {
+		original := sess.ofcmVisit()
+		defer sess.SetState(visitSlot, original)
+		v := original
+		v.Water = &islandWater{Transport: &waterTransport{Version: 1, Vehicles: []waterVehicle{{Node: "boat", Kind: "skiff"}}}}
+		v.drive = waterDrive{"boat", time.Now().Add(time.Minute)}
+		sess.SetState(visitSlot, v)
+		first := srv.fishingStateForRod(uid, "11111111111111111111111111111111")
+		second := srv.fishingStateForRod(uid, "22222222222222222222222222222222")
+		first.CastActive, first.InWater = true, true
+		defer func() {
+			first.CastActive, first.InWater, second.CastActive, second.InWater = false, false, false, false
+		}()
+		if err := sess.checkOfcmCast(); err != nil {
+			t.Fatal("second rod blocked", err)
+		}
+		second.CastActive, second.InWater = true, true
+		if err := sess.checkOfcmCast(); err != errSkiffRodLimit {
+			t.Fatal("third rod accepted", err)
+		}
+		for i, handler := range []Handler{hCastPrepare, hCast} {
+			capture := &ctxReplyCapture{}
+			body, handled := handler(&Ctx{Sess: sess, Main: 14, Sub: i + 1, ExpectResponse: true,
+				Tree: rigRequestTree(t, proto.Guid("33333333333333333333333333333333")), Log: logging.Discard(), replyCapture: capture})
+			_, present, _, failure := capture.snapshot()
+			if !handled || len(body) != 0 || !present || !failure || len(srv.fishingStatesFor(uid)) != 2 {
+				t.Fatalf("14/%d did not reject before rod selection", i+1)
+			}
+		}
+		second.Resolved = true
+		defer func() { second.Resolved = false }()
+		if err := sess.checkOfcmCast(); err != nil {
+			t.Fatal("resolved rod still counted", err)
+		}
+	})
 
 	st.InWater, st.CastActive = true, true
 	snapshot := fishingStateSnapshot(st)

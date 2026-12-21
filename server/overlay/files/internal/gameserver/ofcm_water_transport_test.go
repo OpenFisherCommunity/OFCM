@@ -133,6 +133,16 @@ func TestWaterDriveReleasedCatch(t *testing.T) {
 	if _, err := sess.changeDrive(sess.ofcmVisit(), VisitResult{Active: true}, "renew", "boat"); err != nil {
 		t.Fatal("a bite must not evict the skipper", err)
 	}
+	third.CastActive = true
+	if _, err := sess.changeDrive(sess.ofcmVisit(), VisitResult{Active: true}, "renew", "boat"); err == nil {
+		t.Fatal("renewed with three active rods")
+	}
+	third.CastActive = false
+	second.Loc = "elsewhere"
+	if _, err := sess.changeDrive(sess.ofcmVisit(), VisitResult{Active: true}, "renew", "boat"); err == nil {
+		t.Fatal("renewed with a line from another water")
+	}
+	second.Loc = "lake"
 	if !sess.ofcmVisit().atHelm() || rod.Pending != fish || !rod.Hooked || rod.Resolved {
 		t.Fatal("boarding lost the fight")
 	}

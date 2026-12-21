@@ -14,6 +14,7 @@ var tests = new (string Name, Action Run)[]
     ("shopless providers require a matching counter, owner and item", PlacedShelf),
     ("asset loaders skip unused and shared generic targets by default", AssetLoaderTargets),
     ("original dependencies allow shared readers but exclude patch writers", OriginalModelDependencies),
+    ("park blocks reboarding and deck teardown returns the rider once", RideLifecycle),
     ("parked skiff separates deck, helm and directed landing", DeckActions),
     ("trolling survives lost input while manual drives and unsafe sessions brake", TrollingFocus),
     ("motor sound loops, steering and independent tyre travel follow the ride", VehicleResponse),
@@ -1689,6 +1690,31 @@ static void StandaloneGear()
             AssertEqual(ids.ByContentId[route.ItemId], ids.BySystemId[route.SystemId]);
         }
     });
+}
+
+static void RideLifecycle()
+{
+    var ride = new WaterRideState<object>();
+    var skiff = new object();
+    var bike = new object();
+    AssertTrue(!ride.SampleFocus(true) && ride.SampleFocus(true));
+    ride.Deck = skiff;
+    AssertTrue(ride.TryBegin("park", skiff));
+    AssertTrue(!ride.TryBegin("drive", skiff) && !ride.TryBegin("drive", bike));
+    AssertTrue(ride.Requested == skiff && ride.Action == "park");
+    AssertTrue(!ride.SampleFocus(false) && !ride.SampleFocus(true));
+    AssertTrue(!ride.Focused && WaterDriveInput.NeedsBrake(true, ride.Focused, false, false));
+    AssertTrue(ride.SampleFocus(true));
+    ride.Complete();
+    AssertTrue(ride.TryBegin("drive", bike));
+    int returns = 0;
+    ride.RecoverDeck(() => returns++);
+    ride.RecoverDeck(() => returns++);
+    AssertTrue(returns == 1 && ride.Deck == null);
+    ride.Deck = skiff;
+    ride.Deck = null; // stepped ashore normally
+    ride.RecoverDeck(() => returns++);
+    AssertEqual(1, returns);
 }
 
 static void DeckActions()

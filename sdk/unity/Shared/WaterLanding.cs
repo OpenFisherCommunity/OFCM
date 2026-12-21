@@ -46,8 +46,21 @@ namespace Ofcm.Water
             foreach (var edge in Edges)
                 if (!Support(root, pose, basePoint + edge, .38f, out var hit) ||
                     Mathf.Abs(hit.point.y - basePoint.y) > .214f) return false;
-            return !Physics.CheckCapsule(basePoint + Vector3.up * .4f,
-                basePoint + Vector3.up * 1.64f, .32f, -1, Ignore);
+            return Clear(basePoint);
+        }
+
+        static bool Clear(Vector3 feet) =>
+            !Physics.CheckCapsule(feet + Vector3.up * .4f, feet + Vector3.up * 1.64f, .32f, -1, Ignore);
+
+        // Use the same capsule as Room along the entire crossing. CheckCapsule
+        // is available in the 25034 bindings and also catches initial overlap.
+        // Leave space for the player's own collider at the starting point.
+        static bool ClearPath(Vector3 observer, Vector3 target, Vector3 direction, float distance)
+        {
+            observer.y = Mathf.Max(observer.y, target.y);
+            for (float d = .72f; d < distance; d += .16f)
+                if (!Clear(observer + direction * d)) return false;
+            return true;
         }
 
         internal static bool TryExit(Transform root, Transform pose, bool boat, out Vector3 exit) =>
@@ -82,15 +95,7 @@ namespace Ofcm.Water
                 if (step > (boat ? 1.55f : .38f) || step < -1.158f) return false;
                 var candidate = hit.point + Vector3.up * .09f;
                 if (!InReach(pose, boat, candidate) || !Room(root, pose, hit.point)) return false;
-                if (boat)
-                {
-                    // Start beyond the fisher's own capsule. Do not step
-                    // through the rails of a raised promenade or a wall.
-                    var from = observer + direction*.48f;
-                    from.y = Mathf.Max(hit.point.y, observer.y) + .53f;
-                    float gap = delta.magnitude - .48f;
-                    if (gap > 0 && Physics.Raycast(from, direction, out _, gap, -1, Ignore)) return false;
-                }
+                if (boat && !ClearPath(observer, hit.point, direction, delta.magnitude)) return false;
                 chosen = candidate;
                 best = score;
                 return !directed;

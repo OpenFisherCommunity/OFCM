@@ -148,6 +148,11 @@ namespace Ofcm.Authoring
             railing.transform.rotation = course;
             railing.transform.position = At(0, 1.72f, 3.69f);
             Aim(Vector3.forward, false, "railing across bow");
+            railing.size = new Vector3(5, .22f, .08f);
+            railing.transform.position = At(0, 1.27f, 3.25f);
+            Aim(Vector3.forward, false, "low curb before the landing");
+            railing.transform.position = At(0, 2.74f, 3.25f);
+            Aim(Vector3.forward, false, "overhead bar before the landing");
             railing.isTrigger = true;
             Aim(Vector3.forward, true, "water trigger");
             walk.transform.position = At(0, 1.06f, -4.74f);

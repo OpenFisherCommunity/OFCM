@@ -1524,7 +1524,7 @@ index c3aaae2b..bacb5c7e 100644
  	if err != nil {
  		return nil, err
 diff --git a/internal/gameserver/handlers_game.go b/internal/gameserver/handlers_game.go
-index 1da11592..8ca6db2c 100644
+index 1da11592..1cdf291b 100644
 --- a/internal/gameserver/handlers_game.go
 +++ b/internal/gameserver/handlers_game.go
 @@ -81,6 +81,7 @@ func hItemCount(ctx *Ctx) ([]byte, bool) {
@@ -1890,7 +1890,7 @@ index 1da11592..8ca6db2c 100644
  	if !srv.pendingCatchAllowsCast(ctx, st) {
  		return nil, true
  	}
-+	if err := ctx.Sess.checkOfcmVisit(ctx.Sess.pushCtx()); err != nil {
++	if err := ctx.Sess.checkOfcmCast(); err != nil {
 +		ctx.Log.Warn("OFCM cast unavailable", "err", err)
 +		ctx.ReplyFailure("System.InvalidOperationException", ofcmCastError(err))
 +		return nil, true
@@ -1907,7 +1907,7 @@ index 1da11592..8ca6db2c 100644
  	if !srv.requireDB(ctx) {
  		return nil, false
  	}
-+	if err := ctx.Sess.checkOfcmVisit(ctx.Sess.pushCtx()); err != nil {
++	if err := ctx.Sess.checkOfcmCast(); err != nil {
 +		ctx.Log.Warn("OFCM cast unavailable", "err", err)
 +		ctx.ReplyFailure("System.InvalidOperationException", ofcmCastError(err))
 +		return nil, true

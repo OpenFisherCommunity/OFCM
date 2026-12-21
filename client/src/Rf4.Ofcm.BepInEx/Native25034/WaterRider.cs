@@ -22,7 +22,6 @@ internal sealed class WaterRider : IWaterRider
     private readonly Fisher _fisher;
     private phmgbolhlai? _seat;
     private float _yaw;
-    internal void BeforeHelmRender(WaterRig rig) { }
     public WaterRider(Fisher fisher) => _fisher=fisher;
     public bool Present => _fisher && _fisher.gameObject.activeInHierarchy;
     public bool Available => Present && _fisher.eaacbfpjnjb==null && _fisher.nkomakpomgp==null;

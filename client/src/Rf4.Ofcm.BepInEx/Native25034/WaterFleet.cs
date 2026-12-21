@@ -25,8 +25,9 @@ internal sealed class WaterFleet : IDisposable
     private WaterHelm? _input;
     private GameObject? _crest, _simple, _current;
     private RF4.Client.Water.WaterbodyController? _surface;
-    private WaterRig? _moving,_requested;
-    private WaterRig? _surveyed,_deckBoat;
+    private WaterRig? _moving;
+    private readonly WaterRideState<WaterRig> _ride = new();
+    private WaterRig? _surveyed;
     private int _lineFrame=-1;
     private long _nextLineError;
     private Vector3 _ashore;
@@ -39,12 +40,11 @@ internal sealed class WaterFleet : IDisposable
     private Vector2 _axes;
     private Vector3 _outward;
     private bool _atEdge;
-    private bool _brake,_visible,_disposed;
+    private bool _brake,_disposed;
     private long _renew,_valid,_nextScan;
     private Task<ModRpcResult>? _request;
     private CancellationTokenSource? _deadline;
-    private string _action="";
-    internal bool Occupied => _moving!=null || (_requested!=null && _action=="drive");
+    internal bool Occupied => _moving!=null || (_ride.Requested!=null && _ride.Action=="drive");
 
     internal WaterFleet(MapContentDefinition map,WaterChart chart,GameObject root,Vector3 landing,
         IModRpcTransport rpc,string owner,Action<string> say, Action<string> log)
@@ -120,10 +120,10 @@ internal sealed class WaterFleet : IDisposable
 
     private void Send(string action,WaterRig rig)
     {
+        // All entry points share this gate, including a nearby second vehicle.
+        if (!_ride.TryBegin(action, rig)) return;
         _deadline?.Dispose();
         _deadline=new CancellationTokenSource(TimeSpan.FromSeconds(6));
-        _requested=rig;
-        _action=action;
         _request=_send(action,rig.Spec.Node,_deadline.Token);
     }
 
@@ -135,11 +135,11 @@ internal sealed class WaterFleet : IDisposable
 
     private void Acknowledge(Task<ModRpcResult> task)
     {
-        var rig=_requested!;
+        var rig=_ride.Requested!;
         _request=null;
-        _requested=null;
+        _ride.Complete();
         var result=task.GetAwaiter().GetResult();
-        if (_action=="park")
+        if (_ride.Action=="park")
         {
             if(!result.Ok) _log("Water parking: "+result.Error);
             return;
@@ -163,12 +163,13 @@ internal sealed class WaterFleet : IDisposable
         _valid=Environment.TickCount64+9500;
         _renew=Environment.TickCount64+4000;
         if(_moving!=null) return;
-        if(!_visible || !Within(rig) || !_rider!.Available)
+        if(!_ride.Focused || !Within(rig) || !_rider!.Available)
         {
             Send("park",rig);
             return;
         }
         _moving=rig;
+        _ride.Deck=null;
         _atEdge=false;
         _boarding.Hide();
         _brakeTime=0;
@@ -181,8 +182,9 @@ internal sealed class WaterFleet : IDisposable
     // Discard the old turn/throttle immediately, without clearing a real brake.
     internal static void SuspendInput()
     {
-        if (_instance is not { } f || f._moving is not { } rig) return;
-        f._visible=false;
+        if (_instance is not { } f) return;
+        f._ride.SampleFocus(false);
+        if (f._moving is not { } rig) return;
         f._axes=Vector2.zero;
         f._brakeTime=0;
         f._brake |= !rig.Trolling;
@@ -206,7 +208,7 @@ internal sealed class WaterFleet : IDisposable
             var available=ready && keyboard!=null && HasDriveFocus();
             // Ignore the keyboard state sync on the first frame back. Holding
             // J in another window must not toggle a live governor on return.
-            var focus=available && (_visible || _moving?.Trolling!=true);
+            var focus=_ride.SampleFocus(available);
             var axes=Vector2.zero;
             bool brake=false,interact=false;
             if(focus)
@@ -222,7 +224,6 @@ internal sealed class WaterFleet : IDisposable
                 if(_brakeTime>=2.5f) {Rescue(_moving);return;}
             }
             else _brakeTime=0;
-            _visible=available;
             if(focus && _rider is WaterRider rider && rider.Present && TryPut(rider.Avatar))interact=false;
             Drive(ready,focus,interact,axes,brake);
             // Physics has advanced by Update. Move the controller before
@@ -247,7 +248,7 @@ internal sealed class WaterFleet : IDisposable
     internal static bool TryPut(Fisher fisher)
     {
         var keys=Keyboard.current;
-        if(_instance is not { } f || !f._visible || !HasDriveFocus() || keys==null ||
+        if(_instance is not { } f || !f._ride.Focused || !HasDriveFocus() || keys==null ||
             !(keys.digit0Key.wasPressedThisFrame || keys.numpad0Key.wasPressedThisFrame) ||
             f._rider is not WaterRider rider || !rider.Present || rider.Avatar.Pointer!=fisher.Pointer)
             return false;
@@ -255,7 +256,7 @@ internal sealed class WaterFleet : IDisposable
         var boat=f._moving;
         if(boat==null)
         {
-            if(f._requested!=null && f._action!="park")return false;
+            if(f._ride.Requested!=null && f._ride.Action!="park")return false;
             foreach(var rig in f._rigs)
                 if(rig.Ready && rig.OnDeck(rider.Position)){boat=rig;break;}
         }
@@ -277,7 +278,7 @@ internal sealed class WaterFleet : IDisposable
 
     private void OnDeck(WaterRig boat, bool interact, long now)
     {
-        _deckBoat=boat;
+        _ride.Deck=boat;
         var player=_rider!;
         if (player is WaterRider actual && actual.Avatar.nkomakpomgp!=null && !interact && boat.FreeSocket()!=null)
         {
@@ -313,10 +314,11 @@ internal sealed class WaterFleet : IDisposable
             _boarding.Hide();
             _surveyed=null;
             player.StepAshore(_ashore,new Vector3(0,Mathf.Atan2(heading.x,heading.z)/Mathf.Deg2Rad,0));
+            _ride.Deck=null;
         }
         else if (action==WaterDisembark.Action.Helm)
         {
-            if (_requested!=null) return;
+            if (_ride.Requested!=null) return;
             if (!player.Available) _say(boat.FreeSocket() != null ? "请按 0 插竿或收起钓具，再按 E 驾驶。" : "请先收起钓具，再按 E 驾驶。");
             else { _boarding.Hide(); Send("drive",boat); }
         }
@@ -325,7 +327,10 @@ internal sealed class WaterFleet : IDisposable
 
     private void Drive(bool ready,bool focus,bool interact,Vector2 axes,bool brake)
     {
-        _deckBoat=null;
+        // Keep deck ownership across focus loss, pending RPCs and exceptions.
+        // A player may also walk off the deck without pressing E.
+        if (_ride.Deck is { } deck && _rider?.Present==true && deck.Ready && !deck.OnDeck(_rider.Position))
+            _ride.Deck=null;
         var now=Environment.TickCount64;
         if(_request?.IsCompleted==true)
         {
@@ -333,11 +338,11 @@ internal sealed class WaterFleet : IDisposable
             // pressed during that tick. New or rejected seats still consume E.
             var driver = _moving;
             Acknowledge(_request);
-            if ((driver == null && _action!="park") || driver != _moving) interact=false;
+            if ((driver == null && _ride.Action!="park") || driver != _moving) interact=false;
         }
         if(_moving is not { } rig)
         {
-            if(!focus || _rider?.Present!=true || (_requested!=null && _action!="park"))
+            if(!focus || _rider?.Present!=true || (_ride.Requested!=null && _ride.Action!="park"))
             { _boarding.Hide(); return; }
             // A neighbouring boat may be closer to the fisher than the
             // centre of the long hull they are actually standing on.
@@ -352,7 +357,7 @@ internal sealed class WaterFleet : IDisposable
                 if(distance<closest) { closest=distance; near=candidate; }
             }
             _surveyed=null;
-            if(_requested!=null) { _boarding.Hide(); return; }
+            if(_ride.Requested!=null) { _boarding.Hide(); return; }
             if(near==null) { _boarding.Hide(); return; }
             if(!_boarding.Show(near.Spec.Name,near.Spec.IsBoat)) return;
             if (interact)
@@ -422,13 +427,12 @@ internal sealed class WaterFleet : IDisposable
     }
     internal static void BeforeRender()
     {
-        if(_instance is not { } f || (f._moving??f._deckBoat) is not { } boat ||
+        if(_instance is not { } f || (f._moving??f._ride.Deck) is not { } boat ||
            !boat.Spec.IsBoat || f._rider is not WaterRider rider || !rider.Present ||
            f._lineFrame==Time.frameCount)return;
         f._lineFrame=Time.frameCount;
         try
         {
-            if(f._moving==boat)rider.BeforeHelmRender(boat);
             boat.AlignLines(rider.Avatar,f._log);
         }
         catch(Exception ex)
@@ -491,7 +495,8 @@ internal sealed class WaterFleet : IDisposable
         _axes=Vector2.zero;
         _request=null;
         _deadline?.Cancel();
-        _requested=null;
+        _ride.Complete();
+        _ride.Deck=!forced && rig.Spec.IsBoat ? rig : null;
         try {rig.Park();}
         finally
         {
@@ -511,19 +516,23 @@ internal sealed class WaterFleet : IDisposable
     {
         if(_disposed) return;
         _disposed=true;
-        _boarding.Dispose();
-        _sound.Dispose();
         if(_instance==this) _instance=null;
         try
         {
             if(_moving!=null) Stop(true);
-            else if(_requested!=null && _action=="drive")
+            else if(_ride.Requested!=null && _ride.Action=="drive")
             {
+                var pending=_ride.Requested;
                 _deadline?.Cancel();
-                Send("park",_requested);
+                _ride.Complete();
+                Send("park",pending);
             }
         }
         catch(Exception ex){_log("Water seat: "+ex.Message);}
+        try { _ride.RecoverDeck(() => _rider?.StepAshore(_landing,Vector3.zero)); }
+        catch(Exception ex){_log("Water deck: "+ex.Message);}
+        _boarding.Dispose();
+        _sound.Dispose();
         _deadline?.Dispose();
         foreach(var rig in _rigs)
             if(rig.Root) rig.Root.SetActive(false);

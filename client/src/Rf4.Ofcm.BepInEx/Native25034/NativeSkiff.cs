@@ -76,20 +76,30 @@ internal static class NativeSkiff
 
     private static void AddRests(Transform root,BoatController helm,List<UnityEngine.Object> owned)
     {
-        var sleeve=Sleeve();
-        owned.Add(sleeve);
-        var mat=new Material(Shader.Find("Standard")){name="Boat socket steel"};
-        mat.SetColor("_Color",new Color(.31f,.35f,.38f,1f));
-        mat.SetFloat("_Metallic",.77f);mat.SetFloat("_Glossiness",.56f);
-        owned.Add(mat);
+        // The steel sleeve is cosmetic. Stripped shaders must not remove the sockets.
+        var shader=Shader.Find("Standard");
+        Mesh? sleeve=null;
+        Material? mat=null;
+        if (shader)
+        {
+            sleeve=Sleeve();
+            owned.Add(sleeve);
+            mat=new Material(shader){name="Boat socket steel"};
+            owned.Add(mat);
+            mat.SetColor("_Color",new Color(.31f,.35f,.38f,1f));
+            mat.SetFloat("_Metallic",.77f);mat.SetFloat("_Glossiness",.56f);
+        }
         var rests=new RodRestController[2];
         for(int i=0;i<2;i++)
         {
             float side=i==0?1:-1;
             var socket=Node(root,"rod_rest_"+(i+1),new Vector3(side*.962f,.786f,-1.43f));
             socket.transform.localRotation=Quaternion.LookRotation(new Vector3(side*.75f,.425f,-.5f),Vector3.up);
-            socket.AddComponent<MeshFilter>().sharedMesh=sleeve;
-            socket.AddComponent<MeshRenderer>().sharedMaterial=mat;
+            if (sleeve != null && mat != null)
+            {
+                socket.AddComponent<MeshFilter>().sharedMesh=sleeve;
+                socket.AddComponent<MeshRenderer>().sharedMaterial=mat;
+            }
             var rest=socket.AddComponent<BoatRodRest>();
             rest.eaacbfpjnjb=helm.Cast<phmgbolhlai>();
             rest.deleteAfterDisconnect=false;
