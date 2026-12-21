@@ -144,6 +144,15 @@ internal sealed class WaterFleet : IDisposable
             if(!result.Ok) _log("Water parking: "+result.Error);
             return;
         }
+        if (!result.Ok && result.Error is { } ticketError &&
+            (ticketError.Contains("no_ticket") || ticketError.Contains("water_ticket_activation_failed")))
+        {
+            if (_moving != null) Stop(true);
+            _say(ticketError.Contains("no_ticket")
+                ? (rig.Spec.IsBoat ? "请到售票处购买船票。" : "请到售票处购买摩托车票。")
+                : "未能激活票据，请到售票处检查有效期。");
+            return;
+        }
         if (!result.Ok)
         {
             if(_moving!=null) Stop(true);

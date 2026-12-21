@@ -232,6 +232,9 @@ func (s *Server) PurchaseOfcmShopItemOnce(ctx context.Context, userID int64, req
 	if err != nil {
 		return result, err
 	}
+	if err := visit.services().recordWaterTicket(ctx, tx, userID, shop.ShopID, granted); err != nil {
+		return result, err
+	}
 	result = OfcmShopPurchaseResult{
 		ShopID: shopID, ItemID: itemID, Quantity: quantity,
 		ChargedSilver: silver, ChargedGold: gold,
@@ -256,6 +259,9 @@ func (s *Server) PurchaseOfcmShopItemOnce(ctx context.Context, userID int64, req
 		if tree, treeErr := s.ItemToTree(ctx, granted); treeErr == nil {
 			sess.Push(4, 22, proto.Args(proto.S("61"), tree))
 		}
+		// Match native 22/2: refresh the wallet only after the sale commits.
+		// Replayed request IDs already returned the stored receipt above.
+		sess.Push2_1()
 	}
 	return result, nil
 }

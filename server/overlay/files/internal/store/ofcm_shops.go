@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -379,13 +380,29 @@ type OfcmCounterItem struct {
 	Category       int
 	Location       string
 	ConfigLocation string
+	TicketMinutes  int64
+}
+
+// Use the same projection for the negotiated catalog and the actual item's
+// creation-time definition. Strings, fractions and booleans are not minutes.
+const counterColumns = `i.category,
+          COALESCE(json_extract(i.attrs_json,'$.dhaenhabecc'),''),
+          COALESCE(json_extract(i.config_json,'$.fields.dhaenhabecc'),''),
+          CASE WHEN json_type(i.attrs_json,'$.gloegohmand')='integer'
+               THEN json_extract(i.attrs_json,'$.gloegohmand') ELSE 0 END`
+
+func CounterItemByOrigin(ctx context.Context, tx *sql.Tx, guid, id string) (OfcmCounterItem, error) {
+	var item OfcmCounterItem
+	err := tx.QueryRowContext(ctx, "SELECT "+counterColumns+`
+        FROM ofcm_item_origin o JOIN ofcm_item_definition i
+          ON i.content_hash=o.content_hash AND i.item_id=o.item_id
+        WHERE o.guid=? AND o.item_id=?`, guid, id).Scan(&item.Category, &item.Location, &item.ConfigLocation, &item.TicketMinutes)
+	return item, err
 }
 
 func (d *DB) OfcmCounterItems(ctx context.Context, uid int64, owner string) (map[string]OfcmCounterItem, error) {
 	rows, err := d.SQL.QueryContext(ctx, `
-        SELECT n.item_id,i.category,
-          COALESCE(json_extract(i.attrs_json,'$.dhaenhabecc'),''),
-          COALESCE(json_extract(i.config_json,'$.fields.dhaenhabecc'),'')
+        SELECT n.item_id,`+counterColumns+`
           FROM ofcm_player_item_numeric n
           JOIN gw_ofcm_binding b ON b.userid=n.userid AND b.content_hash=n.content_hash
           JOIN ofcm_item_definition i ON i.content_hash=n.content_hash AND i.item_id=n.item_id
@@ -402,7 +419,7 @@ func (d *DB) OfcmCounterItems(ctx context.Context, uid int64, owner string) (map
 	for rows.Next() {
 		var key string
 		var item OfcmCounterItem
-		if err := rows.Scan(&key, &item.Category, &item.Location, &item.ConfigLocation); err != nil {
+		if err := rows.Scan(&key, &item.Category, &item.Location, &item.ConfigLocation, &item.TicketMinutes); err != nil {
 			return nil, err
 		}
 		bound[key] = item

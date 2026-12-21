@@ -20,19 +20,47 @@ type waterServices struct {
 	nativeShelves          map[string]string
 	Version, MarketPercent int
 	PaperItemID            string
+	TicketItemIDs          waterTicketPolicy
 	shops                  map[string]string
 	office, market         string
+	station, level         string
 	workshops              map[string]bool
+}
+
+// Omission means free driving. An explicit null must not silently enable it.
+type waterTicketPolicy map[string]string
+
+func (p *waterTicketPolicy) UnmarshalJSON(data []byte) error {
+	var ids map[string]string
+	if err := json.Unmarshal(data, &ids); err != nil || ids == nil {
+		return errors.New("invalid_water_ticket_policy")
+	}
+	*p = ids
+	return nil
 }
 
 func (p *waterServices) bind(points []waterCounter) error {
 	if p.Version != 1 || p.MarketPercent < 1 || p.MarketPercent > 500 {
 		return errors.New("invalid_water_services")
 	}
+	if p.TicketItemIDs != nil {
+		if len(p.TicketItemIDs) == 0 {
+			return errors.New("empty_water_ticket_policy")
+		}
+		for k, id := range p.TicketItemIDs {
+			if (k != "atv" && k != "skiff") || strings.TrimSpace(id) == "" || id != strings.TrimSpace(id) {
+				return errors.New("invalid_water_ticket_policy")
+			}
+		}
+		if p.TicketItemIDs["atv"] == p.TicketItemIDs["skiff"] {
+			return errors.New("duplicate_water_ticket")
+		}
+	}
 	p.shops = make(map[string]string)
 	p.nativeShelves = make(map[string]string)
 	p.workshops = make(map[string]bool)
-	p.office, p.market = "", ""
+	p.office, p.market, p.station = "", "", ""
+	piers := make(map[string]bool)
 	for _, poi := range points {
 		// Only allow the standard all-purpose native stores for their own
 		// categories. The local counter is still bound and verified below.
@@ -46,7 +74,7 @@ func (p *waterServices) bind(points []waterCounter) error {
 		switch poi.Kind {
 		case "shop":
 			id := poi.Properties.ShopID
-			if strings.TrimSpace(id) == "" || p.shops[id] != "" {
+			if strings.TrimSpace(id) == "" || p.shops[id] != "" && !(poi.Interaction == "boatstation" && p.station == id) {
 				return errors.New("invalid_water_shop")
 			}
 			switch poi.Interaction {
@@ -55,6 +83,14 @@ func (p *waterServices) bind(points []waterCounter) error {
 					return errors.New("duplicate_water_office")
 				}
 				p.office = id
+			case "boatstation":
+				// Separate pier triggers share one catalog. The office remains
+				// the stable owner of old and new paid rental receipts.
+				if len(p.TicketItemIDs) == 0 || p.station != "" && p.station != id ||
+					strings.TrimSpace(poi.ID) == "" || piers[poi.ID] || poi.Properties.MarketID != "" {
+					return errors.New("invalid_water_boatstation")
+				}
+				p.station, piers[poi.ID] = id, true
 			case "fishing", "food", "tools":
 			default:
 				return errors.New("invalid_water_counter")
@@ -73,10 +109,27 @@ func (p *waterServices) bind(points []waterCounter) error {
 			p.market = poi.Properties.MarketID
 		}
 	}
-	if (p.PaperItemID != "") != (p.office != "") {
+	if (p.PaperItemID != "") != (p.office != "") || len(p.TicketItemIDs) > 0 && p.office == "" {
 		return errors.New("water_paper_needs_office")
 	}
 	return nil
+}
+
+// Older packages sold their tickets together with the paper chart.
+func (p *waterServices) ticketShop() string {
+	if p.station != "" {
+		return p.station
+	}
+	return p.office
+}
+
+func (p *waterServices) ticketKind(id string) string {
+	for kind, ticket := range p.TicketItemIDs {
+		if ticket == id {
+			return kind
+		}
+	}
+	return ""
 }
 
 func (v ofcmVisit) services() *waterServices {
@@ -154,6 +207,18 @@ func (s *Server) verifyWaterServices(ctx context.Context, uid int64, m store.Ofc
 	if len(goods) == 0 {
 		return errWaterCatalogPending
 	}
+	p.level = level
+	for kind, value := range p.TicketItemIDs {
+		key, err := ofcmcontent.ResolveSystemID(m.ModID, value)
+		item, found := goods[key]
+		if err != nil || !found || !validWaterTicket(item, level) {
+			return errors.New("invalid_water_ticket_binding")
+		}
+		p.TicketItemIDs[kind] = key
+	}
+	if len(p.TicketItemIDs) == 2 && p.TicketItemIDs["atv"] == p.TicketItemIDs["skiff"] {
+		return errors.New("duplicate_water_ticket")
+	}
 	for id := range p.shops {
 		shop, ok, err := s.DB.ResolveOfcmShop(ctx, uid, id)
 		if err != nil || !ok || shop.ShopID != id || shop.NativeStoreID != id || !strings.HasPrefix(id, m.ModID+".") ||
@@ -182,9 +247,20 @@ func (s *Server) verifyWaterServices(ctx context.Context, uid int64, m store.Ofc
 				return errors.New("invalid_water_listing")
 			}
 			seen[key] = true
+			ticket := p.ticketKind(key) != ""
+			if ticket && id != p.ticketShop() || !ticket && id == p.station {
+				return errors.New("invalid_water_station_offer")
+			}
 			if (key == paper) != (item.Category == 40) || key == paper &&
 				(id != p.office || item.Location != level || item.ConfigLocation != level) {
 				return errors.New("invalid_water_paper_binding")
+			}
+		}
+		if id == p.ticketShop() {
+			for _, ticket := range p.TicketItemIDs {
+				if !seen[ticket] {
+					return errors.New("missing_water_ticket_offer")
+				}
 			}
 		}
 		if id == p.office && !seen[paper] {
@@ -245,7 +321,19 @@ func (p *waterServices) ownedPaper(ctx context.Context, db paperReader, uid int6
 }
 
 func (p *waterServices) checkPurchase(ctx context.Context, tx *sql.Tx, uid int64, shopID, itemID string, qty int64) error {
-	if p == nil || itemID != p.PaperItemID {
+	if p == nil {
+		return nil
+	}
+	if p.ticketKind(itemID) != "" {
+		if shopID != p.ticketShop() || qty != 1 {
+			return errors.New("invalid_water_ticket_purchase")
+		}
+		return nil
+	}
+	if p.station != "" && shopID == p.station {
+		return errors.New("invalid_water_station_offer")
+	}
+	if itemID != p.PaperItemID {
 		return nil
 	}
 	if shopID != p.office || qty != 1 {

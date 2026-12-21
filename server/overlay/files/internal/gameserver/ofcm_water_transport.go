@@ -84,7 +84,17 @@ func (sess *Session) changeDrive(current ofcmVisit, result VisitResult, action, 
 		if sess.Srv.waterDriveBlocked(sess.Userid, kind, current.Key, renewing) {
 			return result, errors.New("retrieve_rig_first")
 		}
-		current.drive = waterDrive{node, time.Now().Add(16 * time.Second)}
+		until := time.Now().Add(16 * time.Second)
+		if p := current.services(); p != nil && len(p.TicketItemIDs) > 0 {
+			expires, err := sess.useWaterTicket(current, kind, !renewing && !current.driving())
+			if err != nil {
+				return result, err
+			}
+			if expires.Before(until) {
+				until = expires
+			}
+		}
+		current.drive = waterDrive{node, until}
 		result.Vehicle = node
 	} else {
 		current.drive = waterDrive{}
