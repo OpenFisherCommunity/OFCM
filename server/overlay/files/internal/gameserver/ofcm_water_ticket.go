@@ -12,6 +12,11 @@ import (
 
 var errNoWaterTicket = errors.New("no_ticket")
 
+func validWaterTicket(item store.OfcmCounterItem, level string) bool {
+	return level != "" && item.Category == 39 && item.Location == level && item.ConfigLocation == level &&
+		item.TicketMinutes >= 1 && item.TicketMinutes <= 7*24*60
+}
+
 // Both the native shop and the RPC call this inside the wallet transaction.
 // Simply obtaining an item through a grant, trade or another water is not a sale.
 func (p *waterServices) recordWaterTicket(ctx context.Context, tx *sql.Tx, uid int64, shop string, item *store.Item) error {
@@ -24,6 +29,10 @@ func (p *waterServices) recordWaterTicket(ctx context.Context, tx *sql.Tx, uid i
 	}
 	if shop != p.ticketShop() || item.UID != uid || item.TypeID != boatTicketTypeID || item.Qty != 1 || item.Container != "backpack" {
 		return errors.New("invalid_water_ticket_purchase")
+	}
+	def, err := store.CounterItemByOrigin(ctx, tx, item.GUID, item.ItemID)
+	if err != nil || !validWaterTicket(def, p.level) {
+		return errors.New("invalid_water_ticket_binding")
 	}
 	// The selling counter can move between versions. Keep the map's stable
 	// office ID on the receipt so old and new rentals use the same ledger.
@@ -69,6 +78,10 @@ func (s *Session) useWaterTicket(v ofcmVisit, kind string, canActivate bool) (ti
 	if err != nil {
 		return time.Time{}, err
 	}
+	ticket, err := store.CounterItemByOrigin(ctx, tx, guid, key)
+	if err != nil || !validWaterTicket(ticket, v.Key) {
+		return time.Time{}, errNoWaterTicket
+	}
 	if expires > 0 {
 		return time.Unix(expires, 0), nil
 	}
@@ -81,16 +94,12 @@ func (s *Session) useWaterTicket(v ofcmVisit, kind string, canActivate bool) (ti
 	if err != nil || def == nil || def.OfcmHash() == "" || def.Category != 39 || def.ItemID != key || ticketLevelOf(def) != v.Key {
 		return time.Time{}, errNoWaterTicket
 	}
-	duration, ok := defAttrU64(def, boatTicketDurationAttr)
-	if !ok || duration == 0 || duration > 7*24*60 {
-		return time.Time{}, errNoWaterTicket
-	}
 	fields, ok := prepareTicketRent(row, def)
 	if !ok {
 		return time.Time{}, errors.New("water_ticket_activation_failed")
 	}
 	// Use the same absolute minute boundary as expireRentalTickets.
-	expires = (now.Unix()/60 + int64((duration+23)/24)) * 60
+	expires = (now.Unix()/60 + (ticket.TicketMinutes+23)/24) * 60
 	receipt, err := tx.ExecContext(ctx, "UPDATE ofcm_water_ticket SET expires_at=? WHERE guid=? AND userid=? AND expires_at=0", expires, guid, s.Userid)
 	if err != nil {
 		return time.Time{}, err

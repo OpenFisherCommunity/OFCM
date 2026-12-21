@@ -22,7 +22,7 @@ type waterServices struct {
 	TicketItemIDs          map[string]string
 	shops                  map[string]string
 	office, market         string
-	station                string
+	station, level         string
 	workshops              map[string]bool
 }
 
@@ -184,10 +184,11 @@ func (s *Server) verifyWaterServices(ctx context.Context, uid int64, m store.Ofc
 	if len(goods) == 0 {
 		return errWaterCatalogPending
 	}
+	p.level = level
 	for kind, value := range p.TicketItemIDs {
 		key, err := ofcmcontent.ResolveSystemID(m.ModID, value)
 		item, found := goods[key]
-		if err != nil || !found || item.Category != 39 || item.Location != level || item.ConfigLocation != level {
+		if err != nil || !found || !validWaterTicket(item, level) {
 			return errors.New("invalid_water_ticket_binding")
 		}
 		p.TicketItemIDs[kind] = key

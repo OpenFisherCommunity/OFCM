@@ -27,14 +27,10 @@ internal static class WaterServiceBindings
             }
             string? station = null;
             using var mapData = JsonDocument.Parse(map.DataJson);
-            var services = mapData.RootElement.GetProperty("waterRuntime").GetProperty("services");
-            var tickets = new HashSet<string>(StringComparer.Ordinal);
-            if (services.TryGetProperty("ticketItemIds", out var policy) && policy.ValueKind == JsonValueKind.Object)
-                foreach (var key in policy.EnumerateObject())
-                    if (key.Name is not ("skiff" or "atv") || key.Value.ValueKind != JsonValueKind.String ||
-                        string.IsNullOrWhiteSpace(key.Value.GetString()) ||
-                        !tickets.Add(ContentSystemId.Resolve(owner, key.Value.GetString()!)))
-                        throw new InvalidDataException($"Invalid water ticket: {map.Id}/{key.Name}");
+            var runtime = mapData.RootElement.GetProperty("waterRuntime");
+            var tickets = TicketItems(owner, map, runtime, goods);
+            bool dedicated = map.PointsOfInterest.Any(p => p.Kind == "shop" && p.Interaction == "boatstation");
+            var piers = new HashSet<string>(StringComparer.Ordinal);
             bool office = false, market = false;
             foreach (var poi in map.PointsOfInterest)
             {
@@ -59,6 +55,9 @@ internal static class WaterServiceBindings
                 var key = poi.Properties.GetValueOrDefault("shopId") ?? "";
                 // A shared station is bound and validated once per map. A normal
                 // counter can never reuse its ID, including on a different map.
+                if (boatstation && (tickets.Count == 0 || string.IsNullOrWhiteSpace(poi.Id) ||
+                    !piers.Add(poi.Id) || !string.IsNullOrEmpty(poi.Properties.GetValueOrDefault("marketId"))))
+                    throw new InvalidDataException($"Invalid water pier: {map.Id}/{poi.Id}");
                 if (boatstation && station != null)
                 {
                     if (station != key) throw new InvalidDataException($"Conflicting water ticket store: {map.Id}/{poi.Id}");
@@ -82,7 +81,7 @@ internal static class WaterServiceBindings
                         row.GetProperty("silver").GetInt64() <= 0 ||
                         row.TryGetProperty("gold", out var gold) && gold.GetInt64() != 0 ||
                         row.TryGetProperty("stock", out var stock) && stock.GetInt64() <= 0 ||
-                        boatstation && (item.CategoryId != 39 || !tickets.Contains(id)) ||
+                        dedicated && boatstation != tickets.Contains(id) ||
                         poi.Interaction == "food" && item.CategoryId != 26 ||
                         poi.Interaction == "tools" && item.CategoryId is not (41 or 42) ||
                         (id == plan.PaperItemId) != (item.CategoryId == 40))
@@ -93,13 +92,60 @@ internal static class WaterServiceBindings
                         config.RootElement.GetProperty("dhaenhabecc").GetString() != WaterRoutes.Location(map))
                         throw new InvalidDataException($"Wrong paper map location: {id}");
                 }
-                if (seen.Count == 0 || (admin && !seen.Contains(plan.PaperItemId)) || (boatstation && !seen.SetEquals(tickets)))
+                if (seen.Count == 0 || (admin && !seen.Contains(plan.PaperItemId)) ||
+                    (dedicated ? boatstation : admin) && !seen.IsSupersetOf(tickets))
                     throw new InvalidDataException($"Missing water store inventory or paper map: {key}");
             }
-            if (office != (plan.PaperItemId.Length > 0))
+            if (office != (plan.PaperItemId.Length > 0) || tickets.Count > 0 && !office)
                 throw new InvalidDataException($"The paper map and administration must be paired: {map.Id}");
         }
 
         if (shops.Count != 0) throw new InvalidDataException($"Unbound water store: {shops.Keys.First()}");
+    }
+
+    private static HashSet<string> TicketItems(string owner, MapContentDefinition map, JsonElement runtime,
+        IReadOnlyDictionary<string, ItemContentDefinition> goods)
+    {
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        if (!runtime.GetProperty("services").TryGetProperty("ticketItemIds", out var policy)) return ids;
+        if (policy.ValueKind != JsonValueKind.Object ||
+            !runtime.TryGetProperty("transport", out var transport) || transport.ValueKind != JsonValueKind.Object ||
+            !transport.TryGetProperty("version", out var version) || version.ValueKind != JsonValueKind.Number ||
+            !version.TryGetInt32(out var v) || v != 1 ||
+            !transport.TryGetProperty("vehicles", out var vehicles) || vehicles.ValueKind != JsonValueKind.Array ||
+            vehicles.GetArrayLength() is < 1 or > 12)
+            throw new InvalidDataException($"Invalid water ticket policy or transport: {map.Id}");
+
+        var kinds = new HashSet<string>(StringComparer.Ordinal);
+        var location = WaterRoutes.Location(map);
+        foreach (var key in policy.EnumerateObject())
+        {
+            if (key.Name is not ("skiff" or "atv") || !kinds.Add(key.Name) ||
+                key.Value.ValueKind != JsonValueKind.String || key.Value.GetString() is not { Length: > 0 } raw ||
+                raw != raw.Trim())
+                throw new InvalidDataException($"Invalid water ticket: {map.Id}/{key.Name}");
+            var id = ContentSystemId.Resolve(owner, raw);
+            if (!ids.Add(id) || !goods.TryGetValue(id, out var item) || item.CategoryId != 39 ||
+                item.ConfigFields.GetValueOrDefault("dhaenhabecc") != location)
+                throw new InvalidDataException($"Invalid water ticket binding: {map.Id}/{id}");
+            using var data = JsonDocument.Parse(item.ServerAttributesJson);
+            var attrs = data.RootElement;
+            if (attrs.ValueKind != JsonValueKind.Object ||
+                !attrs.TryGetProperty("dhaenhabecc", out var level) || level.ValueKind != JsonValueKind.String ||
+                level.GetString() != location || !attrs.TryGetProperty("gloegohmand", out var duration) ||
+                duration.ValueKind != JsonValueKind.Number || !duration.TryGetInt32(out var minutes) ||
+                minutes is < 1 or > 10080)
+                throw new InvalidDataException($"Invalid water ticket location or duration: {map.Id}/{id}");
+        }
+        var fleet = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var vehicle in vehicles.EnumerateArray())
+        {
+            if (vehicle.ValueKind != JsonValueKind.Object || !vehicle.TryGetProperty("kind", out var kind) ||
+                kind.ValueKind != JsonValueKind.String)
+                throw new InvalidDataException($"Invalid water vehicle kind: {map.Id}");
+            fleet.Add(kind.GetString()!);
+        }
+        if (!fleet.SetEquals(kinds)) throw new InvalidDataException($"Water ticket types do not match vehicles: {map.Id}");
+        return ids;
     }
 }

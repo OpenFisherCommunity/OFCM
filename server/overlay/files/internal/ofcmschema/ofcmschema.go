@@ -72,7 +72,23 @@ func Apply(ctx context.Context, db *sql.DB) error {
 			return fmt.Errorf("commit ofcm migration %s: %w", item.name, err)
 		}
 	}
-	return nil
+	// Gateway-only databases have no core inventory. Install the hooks once
+	// it exists, even if the gateway already ran the ledger migration.
+	present, err := sqliteObjectExists(ctx, db, "table", "item")
+	if err != nil || !present {
+		return err
+	}
+	_, err = db.ExecContext(ctx, `
+        CREATE TRIGGER IF NOT EXISTS ofcm_ticket_delete AFTER DELETE ON item BEGIN
+            DELETE FROM ofcm_water_ticket WHERE guid=OLD.guid;
+        END;
+        CREATE TRIGGER IF NOT EXISTS ofcm_ticket_transfer AFTER UPDATE OF uid,item_id,guid ON item
+        WHEN NEW.uid<>OLD.uid OR NEW.item_id<>OLD.item_id OR NEW.guid<>OLD.guid BEGIN
+            DELETE FROM ofcm_water_ticket WHERE guid=OLD.guid;
+        END;
+        DELETE FROM ofcm_water_ticket AS t WHERE NOT EXISTS
+            (SELECT 1 FROM item i WHERE i.guid=t.guid AND i.uid=t.userid AND i.item_id=t.item_id);`)
+	return err
 }
 
 func migrateLegacyTables(ctx context.Context, db *sql.DB) error {

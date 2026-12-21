@@ -44,7 +44,7 @@ SDK 的 `unity/` 目录（源码树为 `sdk/unity/`）包含可选的场景检�
 
 ## 多码头售票与登乘
 
-独立水域在 waterRuntime.services.ticketItemIds 中为每种载具指定一个票据物品。快艇使用 skiff，摩托车使用 atv。票据须为本水域的 39 类物品，使用有效租期并按单张出售。未声明此字段的地图继续使用原有的免费驾驶流程。
+独立水域在 waterRuntime.services.ticketItemIds 中为每种载具指定一个票据物品。快艇使用 skiff，摩托车使用 atv。付费水域必须有管理处和纸质地图，票种集合必须与载具类型集合一致。票据须为 39 类物品，配置字段和服务端属性中的 `dhaenhabecc` 均须为本水域地点。服务端属性 `gloegohmand` 为 1 到 10080 的整数（游戏分钟），按单张出售。省略 `ticketItemIds` 的地图继续免费驾驶，不能用空对象代替省略。
 
 为每个售票亭使用独立兴趣点 ID，将 kind 设为 shop，interaction 设为 boatstation，properties.shopId 指向同一专用商店。该商店只出售已声明票种。管理处继续出售纸质地图，保留其 shopId 可使已登账的票据在移动售票点后继续使用。未设专用售票亭时可以在管理处售票。
 

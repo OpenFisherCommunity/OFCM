@@ -278,32 +278,65 @@ static void WaterPartitions()
 
 static void NativePiers()
 {
-    const string owner="example.docks", key=owner+".pier", level="level_docks";
-    string[] ids = {owner+".boat", owner+".bike"};
-    void Bind(string lastKind="boatstation", string lastShop=key, int category=39, int count=2)
+    const string owner = "example.docks", key = owner + ".pier", level = "level_docks";
+    const string office = owner + ".office", paper = owner + ".paper";
+    string[] ids = { owner + ".boat", owner + ".bike" };
+    void Bind(bool dedicated = true, bool admin = true, int count = 2, int category = 39,
+        string config = level, string attrs = level, object? minutes = null, bool missing = false,
+        string[]? fleet = null, bool transport = true, bool empty = false, bool extra = false,
+        string lastKind = "boatstation", string lastShop = key)
     {
-        var goods=ids.Select(x=>new ItemContentDefinition(x,x,x,category)).ToArray();
-        var store=new ContentDefinition(owner,key,"shop","Dock",
-            new Dictionary<string,string>{{"waterMapId",owner+".map"},{"nativeStoreId",key}},
-            JsonSerializer.Serialize(new {items=ids.Take(count).Select(x=>new { id=x,itemId=x,currency="silver",silver=350 })}));
-        var data=JsonSerializer.Serialize(new {
-            travel=new {mode="independent",defaultSpot=0},
-            waterRuntime=new {services=new {version=1,paperItemId="",marketPercent=100,ticketItemIds=new {skiff=ids[0],atv=ids[1]}}},
-            pointsOfInterest=Enumerable.Range(0,6).Select(j=>new {
-                id="Tickets"+j,kind="shop",displayName="Dock",interaction=j==5?lastKind:"boatstation",
-                position=new[]{j,1,2},rotation=new[]{0,0,0,1},properties=new {shopId=j==5?lastShop:key}})
+        ItemContentDefinition Item(string id, int type, string location, object fields) =>
+            new(id, id, id, type, configFields: new Dictionary<string, string> { ["dhaenhabecc"] = location },
+                serverAttributesJson: JsonSerializer.Serialize(fields));
+        var fields = new Dictionary<string, object> { ["dhaenhabecc"] = attrs };
+        if (!missing) fields["gloegohmand"] = minutes ?? 1440;
+        var goods = ids.Select(x => Item(x, category, config, fields))
+            .Append(Item(paper, 40, level, new { dhaenhabecc = level }));
+        var stores = new List<ContentDefinition>();
+        var points = new List<object>();
+        void Store(string id, IEnumerable<string> offers) => stores.Add(new ContentDefinition(owner, id, "shop", "Dock",
+            new Dictionary<string, string> { ["waterMapId"] = owner + ".map", ["nativeStoreId"] = id },
+            JsonSerializer.Serialize(new { items = offers.Select(x => new { id = x, itemId = x, currency = "silver", silver = 350 }) })));
+        void Point(string id, string interaction, string shopId) => points.Add(new {
+            id, kind = "shop", displayName = "Dock", interaction, position = new[] { points.Count, 1, 2 },
+            rotation = new[] { 0, 0, 0, 1 }, properties = new { shopId } });
+        if (admin)
+        {
+            Point("Office", "administration", office);
+            Store(office, ids.Take(dedicated ? (extra ? 1 : 0) : count).Prepend(paper));
+        }
+        if (dedicated)
+        {
+            Store(key, ids.Take(count));
+            for (int j = 0; j < 6; j++) Point("Tickets" + j, j == 5 ? lastKind : "boatstation", j == 5 ? lastShop : key);
+        }
+        var policy = new Dictionary<string, string>();
+        if (!empty) { policy["skiff"] = ids[0]; policy["atv"] = ids[1]; }
+        var runtime = new Dictionary<string, object> {
+            ["services"] = new { version = 1, paperItemId = admin ? paper : "", marketPercent = 100, ticketItemIds = policy }
+        };
+        if (transport) runtime["transport"] = new { version = 1, vehicles = (fleet ?? new[] { "skiff", "atv", "skiff" })
+            .Select((kind, i) => new { kind, node = "v" + i, name = "Vehicle", x = 8 * i, z = 0, yaw = 0 }) };
+        var data = JsonSerializer.Serialize(new {
+            travel = new { mode = "independent", defaultSpot = 0 }, waterRuntime = runtime, pointsOfInterest = points
         });
-        var map=new MapContentDefinition(owner+".map",level,"Dock",level,serverLocationKey:level,dataJson:data);
-        AssertEqual(6,map.PointsOfInterest.Count);
-        WaterServiceBindings.Validate(owner,new[]{map},new[]{store},goods);
+        var map = new MapContentDefinition(owner + ".map", level, "Dock", level, serverLocationKey: level, dataJson: data);
+        WaterServiceBindings.Validate(owner, new[] { map }, stores, goods);
     }
-    Bind();
-    foreach(var invalid in new Action[]{()=>Bind("food"),()=>Bind(lastShop:owner+".other"),
-        ()=>Bind(category:26),()=>Bind(count:1)})
+    Bind(minutes: 1);
+    Bind(dedicated: false, minutes: 10080);
+    foreach (var invalid in new Action[] {
+        () => Bind(lastKind: "food"), () => Bind(lastShop: owner + ".other"), () => Bind(admin: false),
+        () => Bind(empty: true), () => Bind(transport: false), () => Bind(fleet: new[] { "skiff" }),
+        () => Bind(fleet: new[] { "skiff", "atv", "other" }), () => Bind(extra: true), () => Bind(count: 1),
+        () => Bind(dedicated: false, count: 1), () => Bind(dedicated: false, category: 26),
+        () => Bind(config: "level_other"), () => Bind(attrs: "level_other"), () => Bind(missing: true),
+        () => Bind(minutes: 0), () => Bind(minutes: 10081), () => Bind(minutes: 1.5), () => Bind(minutes: "60") })
     {
-        try {invalid();}
-        catch(InvalidDataException){continue;}
-        throw new Exception("Invalid pier sharing or ticket inventory accepted.");
+        try { invalid(); }
+        catch (InvalidDataException) { continue; }
+        throw new Exception("Invalid water ticket contract accepted: " + invalid.Method.Name);
     }
 }
 
