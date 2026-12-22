@@ -88,6 +88,8 @@ var tests = new (string Name, Action Run)[]
     ("safety gate requires private server acknowledgement", SafetyGateRequiresAcknowledgement),
     ("safety gate rejects escaped mods directory", SafetyGateRejectsEscapedModsDirectory),
     ("safety gate allows in-root mods directory", SafetyGateAllowsInRootModsDirectory),
+    ("unified compatibility validates the adjacent backend", UnifiedCompatibilityValidatesBackend),
+    ("unified compatibility rejects a missing manifest without scanning", UnifiedCompatibilityRejectsMissingManifest),
     ("mod control file toggles mods", ModControlFileTogglesMods),
     ("mod control file reads legacy disabled file", ModControlFileReadsLegacyDisabledFile),
     ("mod control file migrates legacy file on write", ModControlFileMigratesLegacyFileOnWrite),
@@ -3005,6 +3007,31 @@ static void SafetyGateAllowsInRootModsDirectory()
         AssertEqual(
             Path.GetFullPath(Path.Combine(root, "Mods", "OFCM")),
             decision.ModsDirectory!);
+    });
+}
+
+static void UnifiedCompatibilityValidatesBackend()
+{
+    WithTempRoot(root =>
+    {
+        File.WriteAllText(Path.Combine(root, "ofcm-package.json"), """
+            {"schema":1,"gameVersion":"4.0.25034","apiVersion":"0.9.0","compatibility":{"ofcmCommit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","simulatorCommit":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","ofcmApi":"0.9.0","rf4ssHostApi":"1","capabilities":["build-info"]}}
+            """);
+        File.WriteAllText(Path.Combine(root, "rf4ss-compatibility.json"), """
+            {"schema":1,"component":"rf4ss","hostApi":"1","gameVersion":"4.0.25034","capabilities":["build-info"]}
+            """);
+        var result = UnifiedCompatibilityValidator.Validate(root, "ofcm-package.json", "rf4ss-compatibility.json", "4.0.25034", "0.9.0");
+        AssertTrue(result.IsValid);
+    });
+}
+
+static void UnifiedCompatibilityRejectsMissingManifest()
+{
+    WithTempRoot(root =>
+    {
+        var result = UnifiedCompatibilityValidator.Validate(root, "ofcm-package.json", "rf4ss-compatibility.json", "4.0.25034", "0.9.0");
+        AssertTrue(!result.IsValid);
+        AssertTrue(result.Issues.Any(issue => issue.Code == "compatibility.manifest.missing"));
     });
 }
 
