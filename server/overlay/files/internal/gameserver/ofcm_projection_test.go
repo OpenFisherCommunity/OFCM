@@ -42,29 +42,32 @@ func TestOfcmConsumableUsesNativeRulesAndKeepsIdentity(t *testing.T) {
 	def := store.OfcmItemDef{ItemID: "demo.tea", DisplayName: "Tea", Category: 26,
 		AttrsJSON: `{"ljnnpokapig":1,"ofcmUse":"consumable.v1"}`, ConfigJSON: `{"templateSystemId":"ab_tea_can"}`}
 	bindTestExtension(t, s.DB, "tea-v1", def)
-	setConditionForUse(t, s, store.PlayerCondition{Primary: 1, Secondary: 1, Comfort: 0.10})
+	setConditionForUse(t, s, store.PlayerCondition{Primary: 1, Secondary: 1, Comfort: 1})
 	tea, err := s.CreateItem(ctx, 1000001, def.ItemID, "backpack", 2)
 	check(err)
 	if tea.Qty != 2 || tea.ItemID != def.ItemID {
 		t.Fatal(tea)
 	}
 	check(s.DB.BindOfcmItemNumericIDs(ctx, 1000001, "tea-v1", []store.OfcmItemBinding{{SystemID: def.ItemID, NumericID: 50130}}))
-	assertPlayerFull(t, drinkUseTestCtx(t, s, 80, tea.GUID, 0), hItemUse)
+	// Tea restores comfort. Full satiety alone must not block a useful drink.
+	if _, handled := s.useAlcoholDrink(drinkUseTestCtx(t, s, 80, tea.GUID, 0)); handled {
+		t.Fatal("tea with no available comfort gain should fall back to the inventory snapshot")
+	}
 	before, err := s.DB.GetItemByGUID(ctx, tea.GUID)
 	check(err)
 	if before.Qty != 2 {
-		t.Fatal("full player consumed tea")
+		t.Fatal("tea consumed at maximum comfort")
 	}
-	setSatiety(t, s, 0.5)
+	setConditionForUse(t, s, store.PlayerCondition{Primary: 1, Secondary: 1, Comfort: 0.10})
 	for i := 0; i < 2; i++ {
-		body, handled := s.useAlcoholDrink(drinkUseTestCtx(t, s, 81, tea.GUID, 0))
+		body, handled := hItemUse(drinkUseTestCtx(t, s, 81, tea.GUID, 0))
 		if !handled || len(body) == 0 {
 			t.Fatal("missing action receipt")
 		}
 	}
 	row, err := s.DB.EnsurePlayerCondition(ctx, 1000001)
 	check(err)
-	if math.Abs(row.Comfort-0.4) > 1e-8 || row.Primary != 1 || row.Secondary != 0.5 {
+	if math.Abs(row.Comfort-0.4) > 1e-8 || row.Primary != 1 || row.Secondary != 1 {
 		t.Fatal(row)
 	}
 	saved, err := s.DB.GetItemByGUID(ctx, tea.GUID)

@@ -531,7 +531,7 @@ index 4bd6b068..830e51b6 100644
  					realCat, ok := effectiveCategoryTx(cctx, tx, it.ItemID)
  					match = ok && cats[realCat]
 diff --git a/internal/gameserver/drink_use.go b/internal/gameserver/drink_use.go
-index 60c4ff17..1604feeb 100644
+index e9eeea54..48bda4be 100644
 --- a/internal/gameserver/drink_use.go
 +++ b/internal/gameserver/drink_use.go
 @@ -98,10 +98,14 @@ func (s *Server) useAlcoholDrink(ctx *Ctx) ([]byte, bool) {
@@ -552,10 +552,10 @@ index 60c4ff17..1604feeb 100644
  		if isConsumable && !cond.Enabled {
  			isConsumable = false
 diff --git a/internal/gameserver/ecology_baitfirst.go b/internal/gameserver/ecology_baitfirst.go
-index 130dfe69..5404abfe 100644
+index aeb80569..960ddfaa 100644
 --- a/internal/gameserver/ecology_baitfirst.go
 +++ b/internal/gameserver/ecology_baitfirst.go
-@@ -108,6 +108,16 @@ func (s *Server) baitFirstTier(fishKey, baitID string, c fishRollContext) int {
+@@ -117,6 +117,16 @@ func (s *Server) baitFirstTier(fishKey, baitID string, c fishRollContext) int {
  		return baitfirst.TierBad
  	}
  	want := canonicalBaitID(baitID)
@@ -572,7 +572,7 @@ index 130dfe69..5404abfe 100644
  	// ① companion 证据等级优先；旧 id/新 id 都命中时取最好的一档。
  	best, found := baitfirst.TierBad, false
  	for _, e := range ev {
-@@ -209,7 +219,7 @@ func (s *Server) baitFirstCandidateTable(ctx context.Context, c fishRollContext,
+@@ -219,7 +229,7 @@ func (s *Server) baitFirstCandidateTable(ctx context.Context, c fishRollContext,
  	keys, wts := fishRosterWeights(roster)
  	strict := s.tunableF("fish_bait_rules_enabled", 0) == 1
  	distributionEnabled := s.tunableF("fish_distribution_enabled", 0) == 1
@@ -580,7 +580,7 @@ index 130dfe69..5404abfe 100644
 +	keys, wts = s.applyFishWeightOverrides(ctx, c.uid, statLoc, keys, wts, strict, distributionEnabled)
  	keys, wts, denomBase := s.baitFirstPointWeights(ctx, c, statLoc, keys, wts)
  	if len(keys) == 0 {
- 		return nil, nil, map[string]baitfirst.Candidate{}, 0, true
+ 		return nil, nil, nil, 0, true
 diff --git a/internal/gameserver/econ_market.go b/internal/gameserver/econ_market.go
 index fc7beac0..6d8a24d3 100644
 --- a/internal/gameserver/econ_market.go
@@ -794,7 +794,7 @@ index f17fdeb4..03facf2c 100644
  		if c.hasPos && !c.playerPosOnly && (c.query == nil || !c.query.regional) {
  			// 只在真源命中时覆盖：真源 miss 时 measured 保持 0（未知），
 diff --git a/internal/gameserver/fish_hunt.go b/internal/gameserver/fish_hunt.go
-index 3ad98809..627139be 100644
+index 49b545bc..0a0b9fbf 100644
 --- a/internal/gameserver/fish_hunt.go
 +++ b/internal/gameserver/fish_hunt.go
 @@ -872,7 +872,12 @@ func huntBandBounds(q, t, b float64, grade int64) (lo, hi, mode float64, ok bool
@@ -892,7 +892,7 @@ index 3abdbbe8..c1ee3d7d 100644
  	var excl, boost []store.FishZone
  	for _, z := range hits {
 diff --git a/internal/gameserver/fishing.go b/internal/gameserver/fishing.go
-index dc545f51..ec8c14dd 100644
+index 3a4d50d8..a7169a36 100644
 --- a/internal/gameserver/fishing.go
 +++ b/internal/gameserver/fishing.go
 @@ -28,6 +28,7 @@ type FishState struct {
@@ -903,7 +903,7 @@ index dc545f51..ec8c14dd 100644
  	DepthCM     int64 // 玩家设钓深（17/12 记入；14/1 的 158.f2 透传用）
  	ReelSetting int64 // 17/15 收线速度档（路亚族）；摩擦档位见 rod_setting.reel_drag_setting
  	// reelWear 是本竿搏鱼期间的渔轮磨损账（泄力打滑 + 锁轮过载）。仅进程内，
-@@ -1671,6 +1672,13 @@ func (s *Server) rollFishWithRules(loc, bait string, gearCapKg float64, bonus fi
+@@ -1705,6 +1706,13 @@ func (s *Server) rollFishWithRules(loc, bait string, gearCapKg float64, bonus fi
  	// 内置鱼池兜底去捞不属于本图的鱼。
  	gateBlocked := false
  	c.gateBlocked = &gateBlocked
@@ -917,7 +917,7 @@ index dc545f51..ec8c14dd 100644
  	if s.tunableF("fish_bait_rules_enabled", 0) == 1 {
  		if s.DB == nil {
  			return nil
-@@ -1777,7 +1785,7 @@ func (r *dbFishRoll) loadRoster(cctx context.Context, loc string) []*store.FishR
+@@ -1811,7 +1819,7 @@ func (r *dbFishRoll) loadRoster(cctx context.Context, loc string) []*store.FishR
  
  func (r *dbFishRoll) buildCandidates(cctx context.Context, roster []*store.FishRosterRow) {
  	keys, wts := fishRosterWeights(roster)
@@ -926,7 +926,7 @@ index dc545f51..ec8c14dd 100644
  }
  
  // 按静态名册顺序构建本轮独立的候选切片，后续调权不修改缓存。
-@@ -1791,7 +1799,7 @@ func fishRosterWeights(roster []*store.FishRosterRow) ([]string, []float64) {
+@@ -1825,7 +1833,7 @@ func fishRosterWeights(roster []*store.FishRosterRow) ([]string, []float64) {
  	return keys, wts
  }
  
@@ -935,7 +935,7 @@ index dc545f51..ec8c14dd 100644
  	if s.DB == nil {
  		return keys, wts
  	}
-@@ -1802,7 +1810,7 @@ func (s *Server) applyFishWeightOverrides(ctx context.Context, statLoc string, k
+@@ -1836,7 +1844,7 @@ func (s *Server) applyFishWeightOverrides(ctx context.Context, statLoc string, k
  	base := append([]float64(nil), wts...)
  	keys, wts, hasPositive := mergeFishWeightOverrides(keys, wts, ovs)
  	// 仅在三个开关均关闭且覆盖本身没有正权重时，恢复原权重并移除追加鱼种。
@@ -944,7 +944,7 @@ index dc545f51..ec8c14dd 100644
  		copy(wts, base)
  		keys = keys[:len(base)]
  		wts = wts[:len(base)]
-@@ -2044,7 +2052,7 @@ func (r *dbFishRoll) sampleFish(cctx context.Context, bonus fishingSkillBonus) *
+@@ -2082,7 +2090,7 @@ func (r *dbFishRoll) sampleFish(cctx context.Context, bonus fishingSkillBonus) *
  			r.markEmpty("逐鱼吃口骰未过")
  			return nil
  		}
@@ -953,7 +953,7 @@ index dc545f51..ec8c14dd 100644
  			grade = s.rollGradeForRoll(cctx, key, w, c)
  		}
  		lk, lp := s.cachedSpeciesLengthKP(cctx, c, key)
-@@ -2211,6 +2219,7 @@ func (s *Server) sampleWeightDB(ctx context.Context, key string, modeMult, scale
+@@ -2249,6 +2257,7 @@ func (s *Server) sampleWeightDB(ctx context.Context, key string, modeMult, scale
  	// 抽样与最终判档必须共用 settleStatics 同一真源，避免鱼档占比失真。
  	if s.tunableF("grade_ratio_enabled", 1) == 1 {
  		ratioLines := s.ratioLinesForRoll(ctx, key, c)
@@ -961,7 +961,7 @@ index dc545f51..ec8c14dd 100644
  		if w, ok := s.sampleWeightByGradeRatio(ratioLines, modeMult, scale, capG); ok {
  			return w
  		}
-@@ -2430,6 +2439,13 @@ func (s *Server) gradeRatioModel(l cachedGradeLines, modeMult, scale, capG float
+@@ -2468,6 +2477,13 @@ func (s *Server) gradeRatioModel(l cachedGradeLines, modeMult, scale, capG float
  		if !ok || w[b.grade] <= 0 {
  			continue
  		}
@@ -975,7 +975,7 @@ index dc545f51..ec8c14dd 100644
  		usable = append(usable, b)
  		wts = append(wts, w[b.grade])
  		total += w[b.grade]
-@@ -4085,7 +4101,7 @@ func (s *Server) prepareArmedBiteLocked(uid int64, sess *Session, st *FishState,
+@@ -4128,7 +4144,7 @@ func (s *Server) prepareArmedBiteLocked(uid int64, sess *Session, st *FishState,
  	f := st.Armed
  	f.HappyHour, f.HappyHourKnown = sess.currentHappyHour().Active, true
  	st.Armed = nil
@@ -984,7 +984,7 @@ index dc545f51..ec8c14dd 100644
  	f.LocChannel = sessChannel(sess).Name
  	f.DepthCM = marineCatchDepthCMLocked(st, st.effectiveBaitDepthCMLocked(now))
  	// 海钓绝对深度以 14/7 f1 实测为准；17/12 是钓棚设置，只做无实测时的
-@@ -4253,7 +4269,7 @@ func (s *Server) prepareBiteHitLocked(uid int64, sess *Session, st *FishState, f
+@@ -4305,7 +4321,7 @@ func (s *Server) prepareBiteHitLocked(uid int64, sess *Session, st *FishState, f
  		cancelDB()
  	}
  	f.HappyHour, f.HappyHourKnown = sess.currentHappyHour().Active, true
@@ -993,7 +993,7 @@ index dc545f51..ec8c14dd 100644
  	f.LocChannel = sessChannel(sess).Name
  	f.DepthCM = marineCatchDepthCMLocked(st, baitDepthCM)
  	// 海钓优先用 14/7 f1 实测绝对深度；17/12 钓棚设置只做无实测时的兜底。
-@@ -4762,16 +4778,19 @@ func (s *Server) liveSessionByUID(uid int64) *Session {
+@@ -4815,16 +4831,19 @@ func (s *Server) liveSessionByUID(uid int64) *Session {
  // 进程重启后也不会默认回到 1 图。无效地图统一回退出生图。
  func (s *Server) currentLevel(uid int64) string {
  	if v, ok := s.levelByUID(uid); ok {
@@ -1018,10 +1018,10 @@ index dc545f51..ec8c14dd 100644
  	}
  	return spawnLevelKey
 diff --git a/internal/gameserver/fishing_bait_rules.go b/internal/gameserver/fishing_bait_rules.go
-index 2e1286c6..1e4482b2 100644
+index c93bc3c6..67782cc0 100644
 --- a/internal/gameserver/fishing_bait_rules.go
 +++ b/internal/gameserver/fishing_bait_rules.go
-@@ -611,6 +611,18 @@ func (s *Server) filterFishBaitSet(loc string, ids []string, keys []string, weig
+@@ -625,6 +625,18 @@ func (s *Server) filterFishBaitSet(loc string, ids []string, keys []string, weig
  		if weights[i] <= 0 {
  			continue
  		}
@@ -1041,7 +1041,7 @@ index 2e1286c6..1e4482b2 100644
  			// 长短名的严格清单和动作条件可能不同，内置规则沿用全局选名。
  			r, ok := lookupStrictFishBaitRule(names.global[key])
 diff --git a/internal/gameserver/fishing_persist.go b/internal/gameserver/fishing_persist.go
-index 17e6c6df..ed2bf1ff 100644
+index 5cd260b1..50b71ff1 100644
 --- a/internal/gameserver/fishing_persist.go
 +++ b/internal/gameserver/fishing_persist.go
 @@ -126,16 +126,24 @@ func fishingStateSnapshot(st *FishState) *store.FishingState {
@@ -1086,7 +1086,7 @@ index 17e6c6df..ed2bf1ff 100644
  	}
  }
  
-@@ -296,6 +304,13 @@ func (s *Server) resumeFishingState(st *FishState) {
+@@ -298,6 +306,13 @@ func (s *Server) resumeFishingState(st *FishState) {
  	resumed := st.persist.sessionID != sess.ID
  	if resumed {
  		st.persist.sessionID = sess.ID
@@ -1391,7 +1391,7 @@ index 20302b7c..88ebcb7e 100644
  	if !ok {
  		return fishingWeather{kind: -1}
 diff --git a/internal/gameserver/gear_physics.go b/internal/gameserver/gear_physics.go
-index 9914ad6b..1c890e2c 100644
+index 3e611c13..fe1c37b5 100644
 --- a/internal/gameserver/gear_physics.go
 +++ b/internal/gameserver/gear_physics.go
 @@ -70,9 +70,11 @@ const (
@@ -1415,7 +1415,7 @@ index 9914ad6b..1c890e2c 100644
  	if !ok {
  		def, err := s.itemDefForRow(ctx, row)
  		if err != nil || def == nil {
-@@ -630,17 +632,6 @@ func (s *Server) loadGearSpec(ctx context.Context, ids rigGearIDs) gearPhysicsSp
+@@ -637,17 +639,6 @@ func (s *Server) loadGearSpec(ctx context.Context, ids rigGearIDs) gearPhysicsSp
  	if s == nil || s.DB == nil {
  		return spec
  	}
@@ -1433,7 +1433,7 @@ index 9914ad6b..1c890e2c 100644
  	applyDurability := func(v, durability float64) float64 {
  		if v <= 0 {
  			return 0
-@@ -653,25 +644,25 @@ func (s *Server) loadGearSpec(ctx context.Context, ids rigGearIDs) gearPhysicsSp
+@@ -660,25 +651,25 @@ func (s *Server) loadGearSpec(ctx context.Context, ids rigGearIDs) gearPhysicsSp
  		}
  		return v * durability
  	}
@@ -1465,7 +1465,7 @@ index 9914ad6b..1c890e2c 100644
  	return spec
  }
  
-@@ -690,7 +681,11 @@ func (s *Server) reelLockedDragForSpec(ctx context.Context, ids rigGearIDs, def
+@@ -697,7 +688,11 @@ func (s *Server) reelLockedDragForSpec(ctx context.Context, ids rigGearIDs, def
  			}
  		}
  	}
@@ -1478,7 +1478,7 @@ index 9914ad6b..1c890e2c 100644
  		return spec * clampUnit(ids.ReelDurability)
  	}
  	return reelDragMaxKg(def) * reelLockMultiplier(ids.ReelDurability)
-@@ -816,6 +811,7 @@ func (s *Server) rigGearIDs(ctx context.Context, uid int64, rodGUID string) rigG
+@@ -823,6 +818,7 @@ func (s *Server) rigGearIDs(ctx context.Context, uid int64, rodGUID string) rigG
  	if row == nil {
  		return out
  	}
@@ -1486,7 +1486,7 @@ index 9914ad6b..1c890e2c 100644
  	out.Rod = s.itemSystemID(ctx, row)
  	out.RodHandleDurability = 1
  
-@@ -850,7 +846,8 @@ func (s *Server) rigGearIDs(ctx context.Context, uid int64, rodGUID string) rigG
+@@ -857,7 +853,8 @@ func (s *Server) rigGearIDs(ctx context.Context, uid int64, rodGUID string) rigG
  
  	out.ReelGUID = compGUIDs[gearCatReel]
  	out.Reel, out.ReelDurability = s.itemSystemIDDurabilityByGUID(ctx, out.ReelGUID)
@@ -1521,7 +1521,7 @@ index c3aaae2b..bacb5c7e 100644
  	if err != nil {
  		return nil, err
 diff --git a/internal/gameserver/handlers_game.go b/internal/gameserver/handlers_game.go
-index 3338bf1a..1c5c17d0 100644
+index eef9af7d..841e8248 100644
 --- a/internal/gameserver/handlers_game.go
 +++ b/internal/gameserver/handlers_game.go
 @@ -83,6 +83,7 @@ func hItemCount(ctx *Ctx) ([]byte, bool) {
@@ -1573,10 +1573,10 @@ index 3338bf1a..1c5c17d0 100644
  	}
  	ctx.Sess.rememberWeather(key, nowUnix)
  	return body, true
-@@ -553,80 +566,111 @@ func hPlace(ctx *Ctx) ([]byte, bool) {
+@@ -553,94 +566,122 @@ func hPlace(ctx *Ctx) ([]byte, bool) {
  // 时已回业务错误，调用方必须中止切图。事务内先取得 profile 写锁再读当前地图，
  // 并发的重复切图因此串行执行，后一个请求能看到前一个已提交的位置而不重复扣款。
- func settleTravel(ctx *Ctx, level, scene string, spot int64, charge bool) (charged, ok bool) {
+ func settleTravel(ctx *Ctx, level, scene string, spot int64, charge bool) (balanceChanged, ok bool) {
 -	srv := ctx.Sess.Srv
 -	uid := ctx.Sess.Userid
 -	cctx, cancel := ctx.Sess.newPushContext()
@@ -1600,19 +1600,23 @@ index 3338bf1a..1c5c17d0 100644
 +		ctx.ReplyFailure("System.InvalidOperationException", "切图结算失败，请重试")
 +		return false, false
 +	}
-+	if result {
++	if result.aborted != nil {
++		notifyCompetitionUpdate(ctx, result.aborted)
++	}
++	if result.charged {
 +		ctx.Log.Info("切图扣银币", "level", level, "silver", -placeTravelCost(level))
 +	}
-+	return result, true
++	return result.charged || result.refunded, true
 +}
 +
 +// settleTravelTx 是切图结算的事务核心，供 1/14 处理器与 OFCM 传送桥共用：
 +// 写锁档案 → 免票/扣款 → 位置落库，全部在同一事务内。charge=false 时直接免
 +// 费落位（OFCM 传送按定义免旅费）。错误保留 errInsufficientFunds 语义。
 +func settleTravelTx(ctx context.Context, srv *Server, uid int64, level, scene string, spot int64, charge bool) (bool, error) {
-+	return settleDestinationTx(ctx, srv, uid, level, scene, spot, charge, ofcmVisit{})
++	result, err := settleDestinationTx(ctx, srv, uid, level, scene, spot, charge, ofcmVisit{})
++	return result.charged, err
 +}
-+func settleDestinationTx(ctx context.Context, srv *Server, uid int64, level, scene string, spot int64, charge bool, next ofcmVisit) (bool, error) {
++func settleDestinationTx(ctx context.Context, srv *Server, uid int64, level, scene string, spot int64, charge bool, next ofcmVisit) (destinationSettlement, error) {
  	cost := int64(0)
  	if charge {
  		cost = placeTravelCost(level)
@@ -1627,7 +1631,7 @@ index 3338bf1a..1c5c17d0 100644
 -		ctx.Log.Warn("切图开启事务失败", "level", level, "err", err)
 -		ctx.ReplyFailure("System.InvalidOperationException", "切图结算失败，请重试")
 -		return false, false
-+		return false, fmt.Errorf("begin tx: %w", err)
++		return destinationSettlement{}, fmt.Errorf("begin tx: %w", err)
  	}
  	defer func() { _ = tx.Rollback() }()
  
@@ -1638,14 +1642,14 @@ index 3338bf1a..1c5c17d0 100644
 -		ctx.ReplyFailure("System.InvalidOperationException", "切图结算失败，请重试")
 -		return false, false
 +	if _, err := tx.ExecContext(ctx, `UPDATE profile SET uid=uid WHERE uid=?`, uid); err != nil {
-+		return false, fmt.Errorf("lock profile: %w", err)
++		return destinationSettlement{}, fmt.Errorf("lock profile: %w", err)
  	}
 -	if err := ensureProfileTx(cctx, tx, uid); err != nil {
 -		ctx.Log.Warn("切图建立玩家档案失败", "level", level, "err", err)
 -		ctx.ReplyFailure("System.InvalidOperationException", "切图结算失败，请重试")
 -		return false, false
 +	if err := ensureProfileTx(ctx, tx, uid); err != nil {
-+		return false, fmt.Errorf("ensure profile: %w", err)
++		return destinationSettlement{}, fmt.Errorf("ensure profile: %w", err)
  	}
  	var current string
 -	if err := tx.QueryRowContext(cctx,
@@ -1654,10 +1658,11 @@ index 3338bf1a..1c5c17d0 100644
 -		ctx.Log.Warn("切图读取当前地图失败", "level", level, "err", err)
 -		ctx.ReplyFailure("System.InvalidOperationException", "切图结算失败，请重试")
 -		return false, false
-+		return false, fmt.Errorf("read location: %w", err)
++		return destinationSettlement{}, fmt.Errorf("read location: %w", err)
  	}
 -	sameLevel := travelLevelKey(current) == level
 -
+-	var charged, refunded bool
 -	if cost > 0 && !sameLevel {
 -		free, err := hasFreeTravelAccessTx(cctx, tx, uid, level)
 +	if !validLevelKey(level) {
@@ -1666,33 +1671,33 @@ index 3338bf1a..1c5c17d0 100644
 -			ctx.Log.Warn("切图免费通行判定失败", "level", level, "err", err)
 -			ctx.ReplyFailure("System.InvalidOperationException", "切图结算失败，请重试")
 -			return false, false
-+			return false, err
++			return destinationSettlement{}, err
 +		}
 +		if !found || dest.LevelKey != level || dest.SceneName != scene {
-+			return false, fmt.Errorf("level_invalid: destination changed before travel")
++			return destinationSettlement{}, fmt.Errorf("level_invalid: destination changed before travel")
 +		}
 +		if dest.TemplateKey == "" {
 +			if dest.MapID != next.ID || dest.ContentHash != next.Hash || dest.Location != next.Key || dest.ModID != next.Mod {
-+				return false, errWaterNotBound
++				return destinationSettlement{}, errWaterNotBound
 +			}
 +		} else if next.Key != "" {
-+			return false, errWaterNotBound
++			return destinationSettlement{}, errWaterNotBound
 +		}
 +		if err := store.CheckOfcmSpot(ctx, tx, dest, spot); err != nil {
-+			return false, err
++			return destinationSettlement{}, err
  		}
 -		if !free {
 -			if err := applyWalletTx(cctx, tx, uid, -cost, 0,
 +	}
 +	sameLevel := current == level
 +
-+	charged := false
++	var result destinationSettlement
 +	if cost > 0 && !sameLevel {
 +		if teleportBound {
 +			// 免旅费通行：绑定传送 Mod 的玩家跨湖切图不扣款。
 +			cost = 0
 +		} else if free, freeErr := hasFreeTravelAccessTx(ctx, tx, uid, level); freeErr != nil {
-+			return false, fmt.Errorf("free access check: %w", freeErr)
++			return destinationSettlement{}, fmt.Errorf("free access check: %w", freeErr)
 +		} else if !free {
 +			if err := applyWalletTx(ctx, tx, uid, -cost, 0,
  				"buy", level, "", "place_travel"); err != nil {
@@ -1702,12 +1707,13 @@ index 3338bf1a..1c5c17d0 100644
 -				} else {
 -					ctx.Log.Warn("切图银币扣款失败", "level", level, "err", err)
 -					ctx.ReplyFailure("System.InvalidOperationException", "切图结算失败，请重试")
-+					return false, err
++					return destinationSettlement{}, err
  				}
 -				return false, false
-+				return false, fmt.Errorf("charge wallet: %w", err)
++				return destinationSettlement{}, fmt.Errorf("charge wallet: %w", err)
  			}
- 			charged = true
+-			charged = true
++			result.charged = true
  		}
  	}
 -	if err := srv.DB.SetPlayerLocationTx(cctx, tx, uid, level, scene, spot); err != nil {
@@ -1715,23 +1721,38 @@ index 3338bf1a..1c5c17d0 100644
 -		ctx.ReplyFailure("System.InvalidOperationException", "切图结算失败，请重试")
 -		return false, false
 +	if err := srv.DB.SetPlayerLocationTx(ctx, tx, uid, level, scene, spot); err != nil {
-+		return false, fmt.Errorf("set location: %w", err)
++		return destinationSettlement{}, fmt.Errorf("set location: %w", err)
+ 	}
+ 	// TAB 只关闭准备面板，可能没有 6/8。仅主动换到另一水域时结束单人等待赛。
+-	var aborted *store.Competition
+ 	if charge && !sameLevel {
+-		aborted, refunded, err = store.EndSoloWaitingCompetitionsTx(cctx, tx, uid)
++		result.aborted, result.refunded, err = store.EndSoloWaitingCompetitionsTx(ctx, tx, uid)
+ 		if err != nil {
+-			ctx.Log.Warn("切图结束单人等待赛失败", "level", level, "err", err)
+-			ctx.ReplyFailure("System.InvalidOperationException", "切图结算失败，请重试")
+-			return false, false
++			return destinationSettlement{}, fmt.Errorf("end waiting competition: %w", err)
+ 		}
  	}
  	if err := tx.Commit(); err != nil {
 -		ctx.Log.Warn("切图事务提交失败，扣款已回滚", "level", level, "err", err)
 -		ctx.ReplyFailure("System.InvalidOperationException", "切图结算失败，请重试")
 -		return false, false
-+		return false, fmt.Errorf("commit: %w", err)
- 	}
+-	}
+-	if aborted != nil {
+-		notifyCompetitionUpdate(ctx, aborted)
+-	}
 -	if charged {
 -		ctx.Log.Info("切图扣银币", "level", level, "silver", -cost)
--	}
--	return charged, true
-+	return charged, nil
++		return destinationSettlement{}, fmt.Errorf("commit: %w", err)
+ 	}
+-	return charged || refunded, true
++	return result, nil
  }
  
  // hTravel 处理 1/14 切图，返回 [dob(205), 护网快照(800), 玩家档案(307), null]。
-@@ -642,9 +686,12 @@ func hTravel(ctx *Ctx) ([]byte, bool) {
+@@ -656,9 +697,12 @@ func hTravel(ctx *Ctx) ([]byte, bool) {
  			key = v
  		}
  	}
@@ -1746,7 +1767,7 @@ index 3338bf1a..1c5c17d0 100644
  	// 凭证地图不再在入口一律拒绝：settleTravel 在同一事务内判断有效
  	// trip/buyout/house 是否免票；无有效凭证时按普通切图费收费，余额不足
  	// 则整体回滚。这样票到期后可以重新付费进入，也不会无扣款绕过切图结算。
-@@ -653,10 +700,10 @@ func hTravel(ctx *Ctx) ([]byte, bool) {
+@@ -667,10 +711,10 @@ func hTravel(ctx *Ctx) ([]byte, bool) {
  	body, err := sess.Srv.buildTravelBodyAt(sess, key, nowUnix)
  	if err != nil {
  		ctx.Log.Warn("1/14 travel 构造失败", "level", key, "err", err)
@@ -1760,16 +1781,16 @@ index 3338bf1a..1c5c17d0 100644
  	if ints := treeIntsDeep(ctx.Tree); len(ints) > 0 {
  		spot = int64(ints[0])
  	}
-@@ -674,8 +721,6 @@ func hTravel(ctx *Ctx) ([]byte, bool) {
- 			sess.Push2_1()
- 		}
+@@ -691,8 +735,6 @@ func hTravel(ctx *Ctx) ([]byte, bool) {
+ 		// 响应会保留预构造档案，所有在线会话都需要收到新余额。
+ 		notifyCompetitionBalance(ctx, sess.Userid)
  	}
 -	sess.Srv.moveLocationMember(sess.Userid, oldLevel, key)
 -	sess.SetState("chat.entered", key)
  	sess.rememberWeather(key, nowUnix)
  	// 兼容旧存档：只对 last_consume_ts=0 的历史已购行补启表；新购票已在
  	// 3/38 购买事务中启表。
-@@ -703,39 +748,61 @@ func hEnterMap(ctx *Ctx) ([]byte, bool) {
+@@ -720,39 +762,61 @@ func hEnterMap(ctx *Ctx) ([]byte, bool) {
  	}
  	sess := ctx.Sess
  	uid := sess.Userid
@@ -1850,7 +1871,7 @@ index 3338bf1a..1c5c17d0 100644
  		expired := srv.loginRestoreTripExpired(pushCtx, uid, level)
  		cancelPush()
  		if expired {
-@@ -748,7 +815,13 @@ func hEnterMap(ctx *Ctx) ([]byte, bool) {
+@@ -765,7 +829,13 @@ func hEnterMap(ctx *Ctx) ([]byte, bool) {
  	body, err := srv.buildSpawnLocatorBody(uid, level, scene, nowUnix)
  	if err != nil {
  		ctx.Log.Warn("1/13 出生点定位构造失败", "level", level, "err", err)
@@ -1863,18 +1884,18 @@ index 3338bf1a..1c5c17d0 100644
 +		sess.rememberWeather(level, nowUnix)
 +		return body, true
  	}
- 	charged, ok := settleTravel(ctx, level, scene, spot, charge)
+ 	balanceChanged, ok := settleTravel(ctx, level, scene, spot, charge)
  	if !ok {
-@@ -758,8 +831,6 @@ func hEnterMap(ctx *Ctx) ([]byte, bool) {
- 		// 1/13 的 206 响应不含档案；切图事务提交成功后才推送 2/1 刷新余额。
- 		sess.Push2_1()
+@@ -775,8 +845,6 @@ func hEnterMap(ctx *Ctx) ([]byte, bool) {
+ 		// 1/13 的 206 响应不含档案，在应答后推送 2/1 刷新余额和比赛额度。
+ 		notifyCompetitionBalance(ctx, uid)
  	}
 -	srv.moveLocationMember(uid, oldLevel, level)
 -	sess.SetState("chat.entered", level)
  	sess.rememberWeather(level, nowUnix)
  	// 兼容旧存档：重登时补启 last_consume_ts=0 的历史已购行。
  	pushCtx, cancelPush = sess.newPushContext()
-@@ -897,6 +968,8 @@ func treeStrsDeep(v *proto.Value) []string {
+@@ -914,6 +982,8 @@ func treeStrsDeep(v *proto.Value) []string {
  
  func hCastPrepare(ctx *Ctx) ([]byte, bool) {
  	srv := ctx.Sess.Srv
@@ -1883,7 +1904,7 @@ index 3338bf1a..1c5c17d0 100644
  	if !srv.requireDB(ctx) {
  		return nil, false
  	}
-@@ -909,6 +982,11 @@ func hCastPrepare(ctx *Ctx) ([]byte, bool) {
+@@ -926,6 +996,11 @@ func hCastPrepare(ctx *Ctx) ([]byte, bool) {
  	if !srv.pendingCatchAllowsCast(ctx, st) {
  		return nil, true
  	}
@@ -1895,7 +1916,7 @@ index 3338bf1a..1c5c17d0 100644
  	st = srv.selectFishingRod(ctx.Sess.Userid, gear)
  	// 与 17/15 串行，避免读到旧档位后覆盖刚提交的在线速度。
  	st.mu.Lock()
-@@ -1014,9 +1092,16 @@ func hCastPrepare(ctx *Ctx) ([]byte, bool) {
+@@ -1031,9 +1106,16 @@ func hCastPrepare(ctx *Ctx) ([]byte, bool) {
  
  func hCast(ctx *Ctx) ([]byte, bool) {
  	srv := ctx.Sess.Srv
@@ -1912,7 +1933,7 @@ index 3338bf1a..1c5c17d0 100644
  	// loc/spot：顶层 obj olieodeoaof 第一个非空 str = loc，第二个 u32 存 spot。
  	// 协议注释里该槽典型取值是 0..16 的 float（按 U32 承载位型），
  	// 不能确认是钓点编号，判鱼不再拿它去对攻略点位；海图区号改用抛竿落点定位。
-@@ -1030,9 +1115,14 @@ func hCast(ctx *Ctx) ([]byte, bool) {
+@@ -1047,9 +1129,14 @@ func hCast(ctx *Ctx) ([]byte, bool) {
  		return nil, true
  	}
  	st = srv.selectFishingRod(ctx.Sess.Userid, gear)
@@ -1928,7 +1949,7 @@ index 3338bf1a..1c5c17d0 100644
  			st.Loc = loc
  		}
  		if spot := findObjNthU32(ctx.Tree, "olieodeoaof", 1); spot != 0 {
-@@ -1040,6 +1130,7 @@ func hCast(ctx *Ctx) ([]byte, bool) {
+@@ -1057,6 +1144,7 @@ func hCast(ctx *Ctx) ([]byte, bool) {
  		}
  	}
  	castX, castZ, hasCastPos := castLandingPosition(ctx.Tree, st.Loc)
@@ -1936,7 +1957,7 @@ index 3338bf1a..1c5c17d0 100644
  	st.GearGuid = gear
  	st.CastPosX, st.CastPosZ, st.HasCastPos = castX, castZ, hasCastPos
  	pushCtx, cancelPush := ctx.Sess.newPushContext()
-@@ -1155,27 +1246,32 @@ func hCast(ctx *Ctx) ([]byte, bool) {
+@@ -1172,27 +1260,32 @@ func hCast(ctx *Ctx) ([]byte, bool) {
  	st.mu.Lock()
  	hasPos, px, pz, locNow := st.HasPos, st.PosX, st.PosZ, st.Loc
  	st.mu.Unlock()
@@ -1984,7 +2005,7 @@ index 3338bf1a..1c5c17d0 100644
  		if !srv.scheduleBiteWithHook(ctx.Sess, st, func() {
  			activated = ctx.Sess.startHappyHourForAction()
  		}) {
-@@ -1360,6 +1456,7 @@ func hFishingStep(ctx *Ctx) ([]byte, bool) {
+@@ -1377,6 +1470,7 @@ func hFishingStep(ctx *Ctx) ([]byte, bool) {
  				seq = u64Of(o.Field(14).Num)
  			}
  			strs := treeStrsDeep(o)
@@ -1992,7 +2013,7 @@ index 3338bf1a..1c5c17d0 100644
  			st := ctx.Sess.Srv.fishingStateForRequest(ctx)
  			st.mu.Lock()
  			st.TickSeen = true
-@@ -1367,10 +1464,15 @@ func hFishingStep(ctx *Ctx) ([]byte, bool) {
+@@ -1384,10 +1478,15 @@ func hFishingStep(ctx *Ctx) ([]byte, bool) {
  			// 每帧按当前动画位重算，不保留上一帧的就位状态。
  			st.RigSettled = settled
  			// 从 lobemkloehp 的第一个非空 STR 更新当前水域，避免跨图后沿用上一地点。
@@ -2135,10 +2156,10 @@ index 1b22fcc3..7bbfa851 100644
  }
  
 diff --git a/internal/gameserver/profilebuild.go b/internal/gameserver/profilebuild.go
-index 0ce7a0be..e52b838c 100644
+index d7065912..61bed916 100644
 --- a/internal/gameserver/profilebuild.go
 +++ b/internal/gameserver/profilebuild.go
-@@ -1067,3 +1067,16 @@ func (s *Session) newPushContext() (context.Context, context.CancelFunc) {
+@@ -1079,3 +1079,16 @@ func (s *Session) newPushContext() (context.Context, context.CancelFunc) {
  	ctx, cancel := newDBContext()
  	return s.Srv.itemContext(ctx, s.Userid), cancel
  }
@@ -2156,7 +2177,7 @@ index 0ce7a0be..e52b838c 100644
 +	return s.Srv.itemContext(ctx, s.Userid)
 +}
 diff --git a/internal/gameserver/progress_ops.go b/internal/gameserver/progress_ops.go
-index bdcb478c..0675cafe 100644
+index 291cc552..adae2edd 100644
 --- a/internal/gameserver/progress_ops.go
 +++ b/internal/gameserver/progress_ops.go
 @@ -255,6 +255,11 @@ func (s *Server) settleStatics(ctx context.Context, species string) [6]int64 {
@@ -2178,8 +2199,8 @@ index bdcb478c..0675cafe 100644
 -	statics := s.settleStatics(ctx, f.Species)
 +	statics := s.settleStatics(store.WithItemOwner(ctx, uid), f.Species)
  	f4 := int64(float64(statics[4]) * (0.9 + rand.Float64()*0.2)) // 向下取整
- 	// 813.f7 是该鱼银价（分），由单位重量价格计算。
- 	silverRate := silverRateFor(f.Species, f.Grade)
+ 	// 813.f7(iageilabecd) 客户端在结算弹窗「放生」按钮旁显示成"+xx XP"，
+ 	// 是放生可得经验预览，不是银币分。用结算经验 × release_xp_ratio，与实际放生入账一致。
 diff --git a/internal/gameserver/reel_fight_wear.go b/internal/gameserver/reel_fight_wear.go
 index 9132a16b..b85d6e8b 100644
 --- a/internal/gameserver/reel_fight_wear.go
@@ -2245,10 +2266,10 @@ index 7e19f5cf..49e49fa0 100644
  	var best *store.ItemDef
  	bestScore := int64(math.MaxInt64)
 diff --git a/internal/gameserver/reel_performance.go b/internal/gameserver/reel_performance.go
-index 32cd3c49..a9d7adfc 100644
+index 4b24327b..bafd7489 100644
 --- a/internal/gameserver/reel_performance.go
 +++ b/internal/gameserver/reel_performance.go
-@@ -183,7 +183,7 @@ func (s *Server) reelEffectiveLockedDragInFields(ctx context.Context, row *store
+@@ -182,7 +182,7 @@ func (s *Server) reelEffectiveLockedDragInFields(ctx context.Context, row *store
  	base, durability, bearingFactor, gearFactor float64) float64 {
  	mechanical := 0.0
  	if row != nil {
@@ -2257,7 +2278,7 @@ index 32cd3c49..a9d7adfc 100644
  			if durability > 0 {
  				_, _, bearingDur := s.reelPartStateFromRow(ctx, row, reelPartCatBearing)
  				mechanical = spec * clampUnit(bearingDur)
-@@ -234,6 +234,10 @@ func reelCastFriction(bearingQuality, bearingDurability, oilQuality, oilDurabili
+@@ -233,6 +233,10 @@ func reelCastFriction(bearingQuality, bearingDurability, oilQuality, oilDurabili
  
  // reelPartDef 返回内嵌轮子零件对应的静态定义。
  func (s *Server) reelPartDef(ctx context.Context, child *proto.Value) *store.ItemDef {
@@ -2268,7 +2289,7 @@ index 32cd3c49..a9d7adfc 100644
  	if s == nil || s.DB == nil || child == nil || child.Kind != proto.KindObj {
  		return nil
  	}
-@@ -241,7 +245,11 @@ func (s *Server) reelPartDef(ctx context.Context, child *proto.Value) *store.Ite
+@@ -240,7 +244,11 @@ func (s *Server) reelPartDef(ctx context.Context, child *proto.Value) *store.Ite
  	if idx < 0 || idx >= child.FieldCount() || child.Fields[idx].Num == nil {
  		return nil
  	}
@@ -2281,7 +2302,7 @@ index 32cd3c49..a9d7adfc 100644
  	if err != nil {
  		return nil
  	}
-@@ -455,6 +463,7 @@ func (s *Server) reelPartQualityFromRow(ctx context.Context, row *store.Item, ca
+@@ -454,6 +462,7 @@ func (s *Server) reelPartQualityFromRow(ctx context.Context, row *store.Item, ca
  // buildReelPerformance 按当前物品树计算轮子物理参数，但不写库。
  // 经济事务需要先完成所有依赖 item_def 的读取，再在事务内统一落盘。
  func (s *Server) buildReelPerformance(ctx context.Context, row *store.Item) (*store.ReelPerformance, error) {
@@ -2289,7 +2310,7 @@ index 32cd3c49..a9d7adfc 100644
  	base := s.reelBaseDragFromRow(ctx, row)
  	bearingItemID, bearingQuality, bearingDurability := s.reelPartStateFromRow(ctx, row, reelPartCatBearing)
  	_, gearQuality, gearDurability := s.reelPartStateFromRow(ctx, row, reelPartCatGear)
-@@ -587,6 +596,7 @@ func (s *Server) reelLockedDragFromRow(ctx context.Context, row *store.Item) flo
+@@ -586,6 +595,7 @@ func (s *Server) reelLockedDragFromRow(ctx context.Context, row *store.Item) flo
  	if row == nil {
  		return 0
  	}
@@ -2298,7 +2319,7 @@ index 32cd3c49..a9d7adfc 100644
  	if err != nil {
  		return 0
 diff --git a/internal/gameserver/rigops.go b/internal/gameserver/rigops.go
-index 8c1f974e..8a3db490 100644
+index b6b897ed..dce77a93 100644
 --- a/internal/gameserver/rigops.go
 +++ b/internal/gameserver/rigops.go
 @@ -1500,6 +1500,10 @@ func (s *Server) setPlayerRigType(ctx context.Context, uid int64, rodGUID string
@@ -2380,7 +2401,7 @@ index 8c1f974e..8a3db490 100644
  	body, err := proto.EncodeValue(
  		srv.buildRigSnapshotForParent(cctx, rodGUID, "", "", released), ctx.Sess.Table())
 diff --git a/internal/gameserver/server.go b/internal/gameserver/server.go
-index c8576b74..b7778d79 100644
+index 0cf5f0a2..5ee57733 100644
 --- a/internal/gameserver/server.go
 +++ b/internal/gameserver/server.go
 @@ -36,6 +36,9 @@ type Server struct {
@@ -2401,7 +2422,7 @@ index c8576b74..b7778d79 100644
  		cfg:             cfg,
  		log:             log,
  		table:           wiregen.Table(),
-@@ -307,7 +311,8 @@ func (s *Server) openSession(c *tunnel.Conn, sid uint64, payload []byte) {
+@@ -310,7 +314,8 @@ func (s *Server) openSession(c *tunnel.Conn, sid uint64, payload []byte) {
  
  	s.registerSession(sess)
  
@@ -2412,7 +2433,7 @@ index c8576b74..b7778d79 100644
  	// 会停留在「载入个人资料」且无法被主服本地 Close 踢出。
  	if sess.Closed() || s.CheckBanned(sess) {
 diff --git a/internal/gameserver/session.go b/internal/gameserver/session.go
-index 84ca5305..1ea724e8 100644
+index 41ddbbb9..22404d16 100644
 --- a/internal/gameserver/session.go
 +++ b/internal/gameserver/session.go
 @@ -35,6 +35,9 @@ type Session struct {
@@ -2425,7 +2446,7 @@ index 84ca5305..1ea724e8 100644
  	gatewaySID        uint64 // 仅在所属隧道上有意义的网关编号
  	tunnel            *tunnel.Conn
  	sendMu            sync.Mutex
-@@ -380,6 +383,9 @@ func (s *Session) closeLocal(reason string) bool {
+@@ -381,6 +384,9 @@ func (s *Session) closeLocal(reason string) bool {
  	if !s.closed.CompareAndSwap(false, true) {
  		return false
  	}
@@ -2704,10 +2725,10 @@ index 921d3e90..ee1a8fd7 100644
  	}
  	if legacy > 0 {
 diff --git a/internal/store/repos2.go b/internal/store/repos2.go
-index f77ca17c..f7aa1caa 100644
+index 21c2e081..509abaef 100644
 --- a/internal/store/repos2.go
 +++ b/internal/store/repos2.go
-@@ -432,31 +432,41 @@ func (d *DB) DeleteItems(ctx context.Context, guid []string) error {
+@@ -434,31 +434,41 @@ func (d *DB) DeleteItems(ctx context.Context, guid []string) error {
  func (d *DB) CountItemsByContainers(ctx context.Context, uid int64, containers []string) (int64, error) {
  	var n int64
  	q, args := placeholders(`SELECT COUNT(*) FROM item WHERE uid=? AND container IN (`, containers, ")")
@@ -2760,7 +2781,7 @@ index f77ca17c..f7aa1caa 100644
  	if err != nil {
  		return nil, err
  	}
-@@ -489,7 +499,7 @@ func scanItemsTolerant(rows *sql.Rows) ([]*Item, error) {
+@@ -491,7 +501,7 @@ func scanItemsTolerant(rows *sql.Rows) ([]*Item, error) {
  // ListSnapshotItems 按 ItemGUIDsByContainers 的顺序返回可读实例和全部 GUID。
  // 即使个别实例损坏，调用方仍可使用部分结果，3/31 需要保留损坏行的 GUID。
  func (d *DB) ListSnapshotItems(ctx context.Context, uid int64, containers []string) ([]*Item, []string, error) {
@@ -2769,7 +2790,7 @@ index f77ca17c..f7aa1caa 100644
  	return readSnapshotItems(ctx, d.SQL, query, args)
  }
  
-@@ -501,6 +511,7 @@ func (d *DB) ItemsByGUIDs(ctx context.Context, uid int64, guids []string) (map[s
+@@ -503,6 +513,7 @@ func (d *DB) ItemsByGUIDs(ctx context.Context, uid int64, guids []string) (map[s
  	// 一元 + 使 SQLite 不用 uid 索引扫描整份库存，改按 GUID 主键查找。uid 列和参数均为整数。
  	for batch := range slices.Chunk(guids, 500) {
  		query, args := placeholders("SELECT "+ItemCols+" FROM item WHERE +uid=? AND guid IN (", batch, ")")
@@ -2777,7 +2798,7 @@ index f77ca17c..f7aa1caa 100644
  		rows, _, err := readSnapshotItems(ctx, d.SQL, query, append([]any{uid}, args...))
  		if err != nil && firstErr == nil {
  			firstErr = err
-@@ -910,16 +921,20 @@ func upsertRodSetting(ctx context.Context, q dbtx, rodGUID, key, value string) (
+@@ -912,16 +923,20 @@ func upsertRodSetting(ctx context.Context, q dbtx, rodGUID, key, value string) (
  
  // ShopPrice 货架价（分）。
  type ShopPrice struct {

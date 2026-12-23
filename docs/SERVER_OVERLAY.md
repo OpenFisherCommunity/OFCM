@@ -180,6 +180,8 @@ SDK 和服务端加载内容文件时逐项检查 `data.fishRoster` 数组。空
 
 ## 地图落点
 
+主动切换水域时，旅费、位置和单人等待赛退款在同一次事务中结算。提交后再通知比赛状态，扣费或退款都会刷新余额。登录恢复和 OFCM 传送接口不会触发主动切图的退赛逻辑。
+
 `data.travel` 的 `templateLevelKey`、`defaultSpot` 以及 `data.spotSpawns` 每行的 `spot`、`poiId` 区分大小写。省略 `defaultSpot` 时取 0；显式填写时必须是无符号 32 位整数。SDK 和服务端在安装前按[客户端落点约定](CONTENT_API.md#绑定独立地图的出生点)检查这些字段。
 
 ## 地图鱼种名册

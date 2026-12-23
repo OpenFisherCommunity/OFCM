@@ -215,10 +215,15 @@ func (s *Server) restoreWater(ctx context.Context, uid int64, key string) (bool,
 var errWaterNotBound = errors.New("water_destination_unavailable")
 var errWaterCatalogPending = errors.New("water_catalog_pending")
 
+type destinationSettlement struct {
+	charged, refunded bool
+	aborted           *store.Competition
+}
+
 // commitDestination is shared by normal travel, profile restore and the
 // capability-gated teleport bridge. A failed lookup or settlement retains the
 // previous map and its active fishing area. Publish only after the SQL commit.
-func (sess *Session) commitDestination(ctx context.Context, level, scene string, spot int64, charge bool) (bool, error) {
+func (sess *Session) commitDestination(ctx context.Context, level, scene string, spot int64, charge bool) (destinationSettlement, error) {
 	sess.visitMu.Lock()
 	defer sess.visitMu.Unlock()
 
@@ -227,33 +232,33 @@ func (sess *Session) commitDestination(ctx context.Context, level, scene string,
 	if !validLevelKey(level) {
 		route, ok, err := srv.mapDestination(uid, level)
 		if err != nil {
-			return false, err
+			return destinationSettlement{}, err
 		}
 		if !ok {
-			return false, errWaterNotBound
+			return destinationSettlement{}, errWaterNotBound
 		}
 		if route.TemplateKey == "" {
 			next, err = srv.primaryWater(ctx, uid, level)
 			if err != nil {
-				return false, err
+				return destinationSettlement{}, err
 			}
 		}
 	}
 	if current := sess.ofcmVisit(); current.Key != "" || next.Key != "" {
 		if current.driving() {
-			return false, errWaterDriving
+			return destinationSettlement{}, errWaterDriving
 		}
 		if srv.busyOnWater(uid) {
-			return false, errFishingInProgress
+			return destinationSettlement{}, errFishingInProgress
 		}
 		if !srv.currentSession(sess) {
-			return false, errors.New("water_session_replaced")
+			return destinationSettlement{}, errors.New("water_session_replaced")
 		}
 	}
 	before := srv.currentLevel(uid)
-	charged, err := settleDestinationTx(ctx, srv, uid, level, scene, spot, charge, next)
+	result, err := settleDestinationTx(ctx, srv, uid, level, scene, spot, charge, next)
 	if err != nil {
-		return false, err
+		return destinationSettlement{}, err
 	}
 
 	sess.enterDestination(before, level)
@@ -262,7 +267,7 @@ func (sess *Session) commitDestination(ctx context.Context, level, scene string,
 	} else {
 		sess.endOfcmVisit()
 	}
-	return charged, nil
+	return result, nil
 }
 
 // Publish the channel marker together with the location, including on RPC

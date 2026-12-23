@@ -74,7 +74,7 @@ func (s *Server) TeleportOfcmMap(ctx context.Context, userID int64, levelKey str
 		return result, fmt.Errorf("level_invalid: %w", err)
 	}
 	cctx := sess.pushCtx()
-	charged, err := sess.commitDestination(cctx, key, scene, spot, false)
+	settlement, err := sess.commitDestination(cctx, key, scene, spot, false)
 	if err != nil {
 		return result, err
 	}
@@ -94,6 +94,6 @@ func (s *Server) TeleportOfcmMap(ctx context.Context, userID int64, levelKey str
 			}
 		}
 	}
-	result = OfcmTeleportResult{UserID: userID, Level: key, Scene: scene, Spot: spot, Charged: charged}
+	result = OfcmTeleportResult{UserID: userID, Level: key, Scene: scene, Spot: spot, Charged: settlement.charged}
 	return result, nil
 }
