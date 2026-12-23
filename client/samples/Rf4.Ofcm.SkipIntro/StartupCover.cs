@@ -152,6 +152,8 @@ internal sealed class StartupCover
                 }
                 if (_hwnd == IntPtr.Zero)
                 {
+                    // 最小化启动或窗口迟迟没有就绪时也要结束轮询。
+                    if (_clock.ElapsedMilliseconds >= MaxLifetimeMs) break;
                     ShowCover();
                 }
                 else if (_released)

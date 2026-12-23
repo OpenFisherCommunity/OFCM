@@ -259,6 +259,25 @@ try {
         $dev = "$root\bin\ofcm-dev.exe"
         Test-ContentPreflight $dev $temp
         Test-AuthorChecks $dev $temp
+        $catalog = "$temp\hub-catalog"
+        Invoke-PackageTest $dev @('new','example.catalog',$catalog,'--template','declarative')
+        $rows = "$catalog\shared\content.json"
+        Set-Content $rows '{"content":[{"kind":"gear","gearKind":"rod","item":{"localId":"rod","categoryId":3}},{"kind":"example","localId":"test"}]}'
+        $original = (Get-FileHash $rows).Hash
+        $hubZip = "$temp\catalog-hub.zip"
+        $hub = Invoke-PackageTest $dev @('pack',$catalog,$hubZip,'--hub-compatible','--json') | ConvertFrom-Json
+        if (!$hub.ok -or $hub.export.expandedIds -ne 3 -or (Get-FileHash $rows).Hash -ne $original) {
+            throw 'Hub export failed to expand IDs or modified the source directory'
+        }
+        [IO.Compression.ZipFile]::ExtractToDirectory($hubZip,"$temp\hub-result")
+        $expanded = (Get-Content "$temp\hub-result\shared\content.json" -Raw | ConvertFrom-Json).content
+        if ($expanded[0].kind -ne 'item' -or !$expanded[0].id -or $expanded[0].id -ne $expanded[1].item.id -or !$expanded[2].id) {
+            throw 'Hub export lost item identity or generated IDs'
+        }
+        Invoke-PackageTest $dev @('check',$hubZip,'--sha256',$hub.sha256)
+        Set-Content "$catalog\ofcm-signature.json" '{}'
+        $bad = Invoke-PackageTest $dev @('pack',$catalog,"$temp\signed-hub.zip",'--hub-compatible','--json') 1 | ConvertFrom-Json
+        if (!$bad.error -or (Test-Path "$temp\signed-hub.zip")) { throw 'Rewrote a signed package' }
         $content = "$temp\declarative\example.shared"
         Invoke-PackageTest $dev @('new','example.shared',$content,'--template','declarative')
         if (!(Test-Path "$content\LICENSE")) { throw 'Declarative template is missing LICENSE' }
@@ -276,6 +295,8 @@ try {
         Set-Content "$out\stale.txt" 'not a project input'
         $zip = "$temp\demo.zip"
         $built = Test-ZipReport $dev build $project $zip 'example.demo'
+        $hubBuild = Invoke-PackageTest $dev @('build',$project,"$temp\demo-hub.zip",'--json','--hub-compatible') | ConvertFrom-Json
+        if (!$hubBuild.ok -or $hubBuild.export.expandedIds -ne 0) { throw 'Managed Hub export failed' }
         $duplicate = Invoke-PackageTest $dev @('build',$project,$zip,'--json') 1 | ConvertFrom-Json
         if ($duplicate.ok -or !$duplicate.error -or (Get-FileHash $zip).Hash -ne $built.sha256) { throw 'Overwrote existing ZIP' }
         $dest = "$temp\mods\example.demo"

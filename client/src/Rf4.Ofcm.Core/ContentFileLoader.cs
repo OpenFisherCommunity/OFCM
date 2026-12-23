@@ -127,7 +127,7 @@ internal static class ContentFileLoader
 
     // Keep this format in sync with ofcmmod. Array positions and translated names
     // cannot identify saved content when files are reordered or a pack is updated.
-    private static string ContentId(string owner, string kind, JsonElement entry, string path)
+    internal static string ContentId(string owner, string kind, JsonElement entry, string path)
     {
         if (entry.TryGetProperty("id", out _)) return RequiredString(entry, "id", path);
         kind = kind.ToLowerInvariant();
@@ -149,7 +149,7 @@ internal static class ContentFileLoader
         return id;
     }
 
-    private static string ContentKey(JsonElement entry, string field, string path)
+    internal static string ContentKey(JsonElement entry, string field, string path)
     {
         if (entry.TryGetProperty(field, out _) || entry.TryGetProperty("id", out _))
             return RequiredString(entry, field, path);

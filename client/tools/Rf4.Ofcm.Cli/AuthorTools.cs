@@ -12,15 +12,17 @@ internal static class AuthorTools
         if (args[0] == "check") return Check(args);
         if (args[0] == "new") return CreateProject(args);
         var build = args[0] == "build";
-        if (args.Length is not (3 or 4) || args[1].StartsWith("--") || args[2].StartsWith("--") ||
-            (args.Length == 4 && args[3] != "--json"))
+        var flags = args.Skip(3).ToArray();
+        if (args.Length < 3 || args[1].StartsWith("--") || args[2].StartsWith("--") ||
+            flags.Distinct().Count() != flags.Length || flags.Any(f => f is not ("--json" or "--hub-compatible")))
         {
             Console.Error.WriteLine(build
-                ? "Usage: build <project-directory|project.csproj> <output.zip> [--json]"
-                : "Usage: pack <staged-mod-directory> <output.zip> [--json]");
+                ? "Usage: build <project-directory|project.csproj> <output.zip> [--hub-compatible] [--json]"
+                : "Usage: pack <staged-mod-directory> <output.zip> [--hub-compatible] [--json]");
             return 2;
         }
-        var json = args.Length == 4;
+        var json = flags.Contains("--json");
+        var hub = flags.Contains("--hub-compatible");
         try
         {
             var root = Path.GetFullPath(args[1]);
@@ -28,13 +30,28 @@ internal static class AuthorTools
             if (!Path.GetExtension(output).Equals(".zip", StringComparison.OrdinalIgnoreCase) ||
                 !Directory.Exists(Path.GetDirectoryName(output)) || Path.Exists(output))
                 throw new ArgumentException("Choose a new .zip in an existing directory.");
-            if (!build) return Pack(root, output, json);
+            if (!build && !hub) return Pack(root, output, json);
 
             var stage = Directory.CreateTempSubdirectory("ofcm-build-");
             try
             {
-                ManagedBuild.Compile(root, stage.FullName);
-                return Pack(stage.FullName, output, json);
+                if (build) ManagedBuild.Compile(root, stage.FullName);
+                else
+                {
+                    CheckOutput(root, output);
+                    foreach (var file in Inspect(root).Files)
+                    {
+                        var target = Path.Combine(stage.FullName, file);
+                        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                        File.Copy(Path.Combine(root, file), target);
+                    }
+                }
+                if (!hub) return Pack(stage.FullName, output, json);
+                var staged = Inspect(stage.FullName);
+                if (staged.Files.Overlaps(["ofcm-signature.json", "mod.json.sig", "mod.sig"]))
+                    throw new InvalidDataException("Export the unsigned package first, then sign the final files.");
+                var expanded = HubExport.Materialize(staged.Mod);
+                return Pack(stage.FullName, output, json, expanded);
             }
             finally
             {
@@ -53,14 +70,21 @@ internal static class AuthorTools
         }
     }
 
-    private static int Pack(string root, string output, bool json)
+    private static void CheckOutput(string root, string output)
     {
         var relative = Path.GetRelativePath(root, output);
         if (!Path.IsPathRooted(relative) && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal))
         {
             throw new ArgumentException("Choose a .zip outside the staged directory.");
         }
+    }
+
+    private static int Pack(string root, string output, bool json, int? expanded = null)
+    {
+        CheckOutput(root, output);
         var package = Inspect(root);
+        if (expanded != null && (package.Bytes > ModArchive.MaxUnpackedBytes || package.Files.Count > ModArchive.MaxEntries))
+            throw new InvalidDataException("RF4 Hub accepts at most 8192 files and 2 GiB unpacked.");
         var temporary = output + "." + Guid.NewGuid().ToString("N") + ".tmp";
         long zipBytes;
         string? sha256 = null;
@@ -72,6 +96,8 @@ internal static class AuthorTools
                     zip.CreateEntryFromFile(Path.Combine(root, file), file);
             }
             zipBytes = new FileInfo(temporary).Length;
+            if (expanded != null && zipBytes > ModArchive.MaxZipBytes)
+                throw new InvalidDataException("RF4 Hub accepts ZIPs up to 1 GiB.");
             if (json)
             {
                 using var stream = File.OpenRead(temporary);
@@ -87,10 +113,11 @@ internal static class AuthorTools
             package.Warnings.Add("ZIP exceeds the server Web Manager limit of 1 GiB. Use directory deployment.");
         if (json)
         {
-            WriteReport(package, zipBytes, sha256, output);
+            WriteReport(package, zipBytes, sha256, output, expanded);
             return 0;
         }
         foreach (var warning in package.Warnings) Console.Error.WriteLine($"Warning: {warning}");
+        if (expanded != null) Console.WriteLine($"Hub export: {expanded} generated IDs.");
         Console.WriteLine($"Packed {package.Mod.Id} {package.Mod.Version}: {package.Files.Count} files -> {output}");
         return 0;
     }
@@ -128,10 +155,10 @@ internal static class AuthorTools
     private sealed record Package(ModManifest Mod, HashSet<string> Files, long Bytes, int DeclaredContent,
         Dictionary<string, string> Digests, List<string> Warnings);
 
-    private static void WriteReport(Package package, long? zipBytes, string? sha256, string? output = null)
+    private static void WriteReport(Package package, long? zipBytes, string? sha256, string? output = null, int? expanded = null)
     {
         var mod = package.Mod;
-        Console.WriteLine(JsonSerializer.Serialize(new
+        var report = JsonSerializer.SerializeToNode(new
         {
             schema = 1, ok = true, id = mod.Id, version = mod.Version, apiVersion = mod.ApiVersion,
             gameVersion = mod.GameVersion, dependencies = mod.Dependencies, loadAfter = mod.LoadAfter,
@@ -141,7 +168,9 @@ internal static class AuthorTools
             fileCount = package.Files.Count, unpackedBytes = package.Bytes, output, zipBytes, sha256,
             declaredClientContent = package.DeclaredContent, requiresNativePreparation = mod.Native != null,
             digests = package.Digests, warnings = package.Warnings
-        }));
+        })!;
+        if (expanded != null) report["export"] = JsonSerializer.SerializeToNode(new { expandedIds = expanded.Value });
+        Console.WriteLine(report.ToJsonString());
     }
 
     private static int Check(string[] args)
