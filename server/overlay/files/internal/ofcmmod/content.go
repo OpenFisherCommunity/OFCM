@@ -67,7 +67,11 @@ func LoadContent(manifest *Manifest) (PackageContent, error) {
 		if err := json.Unmarshal(data, &file); err != nil {
 			return PackageContent{}, fmt.Errorf("parse content file %s: %w", relative, err)
 		}
-		for _, raw := range file.Content {
+		entries, err := expandContentIDs(manifest.ID, file.Content)
+		if err != nil {
+			return PackageContent{}, fmt.Errorf("content file %s: %w", relative, err)
+		}
+		for _, raw := range entries {
 			var header contentHeader
 			if err := json.Unmarshal(raw, &header); err != nil {
 				return PackageContent{}, fmt.Errorf("parse content header in %s: %w", relative, err)
@@ -185,6 +189,21 @@ func normalizeFishAndMapFields(manifest *Manifest, kind string, raw json.RawMess
 			}
 			entry.Properties[key] = text
 		}
+		if key := entry.Properties["mapKey"]; strings.HasPrefix(key, "@") {
+			resolved, err := resolveSystemID(owner, key)
+			if err != nil {
+				return err
+			}
+			entry.Properties["mapKey"] = resolved
+			for _, alias := range []string{"mapKey", "map_key"} {
+				if entry.Properties[alias] == key {
+					entry.Properties[alias] = resolved
+				}
+				if text, ok := data[alias].(string); ok && strings.TrimSpace(text) == key {
+					data[alias] = resolved
+				}
+			}
+		}
 	}
 	if strings.EqualFold(kind, "fish") {
 		for _, key := range []string{"fishKey", "scientificName", "mapKeys", "weight", "minWeightG", "maxWeightG",
@@ -192,6 +211,17 @@ func normalizeFishAndMapFields(manifest *Manifest, kind string, raw json.RawMess
 			value, ok := fields[key]
 			if _, nested := data[key]; ok && !nested {
 				data[key] = value
+			}
+		}
+		if maps, ok := data["mapKeys"].([]any); ok {
+			for i, value := range maps {
+				if key, ok := value.(string); ok && strings.HasPrefix(strings.TrimSpace(key), "@") {
+					resolved, err := resolveSystemID(owner, key)
+					if err != nil {
+						return err
+					}
+					maps[i] = resolved
+				}
 			}
 		}
 		var canonical string

@@ -20,6 +20,37 @@ public override void OnLoad(IModContext context)
 
 `Index.All` 按内容 ID 排序，`Find(id)` 和 `ByOwner(modId)` 区分大小写，`ByKind(kind)` 忽略大小写，也支持自定义种类。快照只含归属、ID 和种类，包含入口在加载期动态注册的内容。之后的实时查询使用 `context.Content`。快照不代表服务端已接受该包，也不代表场景已就绪。地图交互需等待对应场景和会话；默认旅行用 `TeleportAsync`，仅对 `data.spotSpawns` 声明的编号使用 `TeleportToSpotAsync`。
 
+## 自动分配内容 ID
+
+新包可以省略内容条目的 `id`。给每项内容一个包内稳定的 `localId`，让 OFCM 生成完整 ID。两位作者可以都把鱼竿叫作 `rod`，只要各自的 `mod.json` 使用不同的 Mod ID。
+
+```json
+{
+  "content": [
+    { "kind": "gear", "gearKind": "rod", "displayName": "溪流竿",
+      "item": { "localId": "rod", "categoryId": 3 } },
+    { "kind": "item", "localId": "float", "categoryId": 28 },
+    { "kind": "fish", "localId": "silver", "mapKeys": ["@lake"] },
+    { "kind": "map", "localId": "lake", "sceneName": "author_alpha_lake",
+      "data": { "fishRoster": ["@silver"] } },
+    { "kind": "marker", "localId": "dock" }
+  ]
+}
+```
+
+在 `example.alpha` 中，这支竿的装备和物品分别是 `example.alpha.auto.gear.rod` 和 `example.alpha.auto.item.rod`。另一个包 `example.beta` 的同名物品是 `example.beta.auto.item.rod`。生成规则为 `<Mod ID>.auto.<小写 kind>.<局部名>`，不取决于时间、文件位置、显示名称或加载顺序。已发布的包请保留原来的显式 `id`，避免更换存档和跨包引用使用的标识。
+
+- 推荐用 1 到 74 个小写字母、数字或下划线作为 `localId`。省略 `id` 和对应的 `systemId`、`fishKey` 或 `mapKey` 时，框架按 `@局部名` 生成包内键。物品模板、鱼种名册和鱼的 `mapKeys` 可以用 `@局部名` 引用同包内容。
+- 已有 `systemId`、`fishKey` 或 `mapKey` 时也可只省略 `id`。没有 `localId` 时取对应键并去掉开头的 `@`。装备默认沿用内嵌物品的局部名或系统键。自动 ID 的类型和名称只接受英文字母、数字、下划线和连字符，完整 ID 最长 256 个 UTF-8 字节。同包同类型重名会报错。
+- 显式填写的全局键仍指向原内容。相同的原生场景名、场景路径或资源覆盖目标仍可能冲突。独立水域继续遵循[原生场景命名规则](INDEPENDENT_WATERS.md)，保留匹配场景的 `mapKey` 和服务端地点键。
+- 客户端与服务端应同时升级再使用省略 ID 的共享文件。服务端会导入自动编号装备的内嵌物品，请勿重复声明该物品。其他种类也可用 `localId` 生成内容 ID。地图内部的 POI、钓点和商店行仍遵循各自的引用规则。
+
+### 运行时顺序号
+
+所有成功注册的内容共用一组 `RuntimeId`。处理完加载失败和依赖回滚后，框架按完整内容 ID 排序（`StringComparer.Ordinal`），从 1 连续编号。托管 Mod 可以用 `ready.Index.Find(id)?.RuntimeId` 查询，也可用 `ready.Index.FindByRuntimeId(number)` 反查，越界返回 `null`。
+
+同一组内容重排后编号不变。增删内容可能改变顺序号，存档和跨端引用请使用稳定 ID。背包中的物品数字编号仍由 OFCM 对照游戏目录和持久化绑定分配。
+
 ## 声明式内容文件
 
 内容文件使用 `content` 数组：
@@ -48,7 +79,7 @@ public override void OnLoad(IModContext context)
 }
 ```
 
-`kind=item` 的必填字段是 `systemId`、`displayName` 和 `categoryId`。不要写 `numericId`：
+`kind=item` 需要 `categoryId` 和物品系统键。可以用上面的 `localId` 自动生成系统键。不要写 `numericId`：
 OFCM 在真实游戏物品目录中按稳定顺序为所有已启用 Mod 分配数字 ID，并保存到
 `<mods>/.ofcm/content/item-bindings.json`。显式声明会被忽略并记录警告，实际绑定由客户端
 通过 `/ofcm/v1/item-bindings` 回传。`configType` 必须是客户端存在的 IL2CPP 配置类型，服务端不会猜测配置结构。
@@ -137,7 +168,7 @@ OFCM 在真实游戏物品目录中按稳定顺序为所有已启用 Mod 分配�
 地图未声明路径时按场景名匹配。地图 ID、地图键和服务端地点键可用于订阅，
 不能单独触发回调。内置场景只触发未绑定外部 Bundle 的地图回调，即使外部地图的完整场景路径也相同。
 
-双端共用内容文件时，客户端要求在顶层填写 `mapKey` 和 `sceneName`。
+双端共用内容文件时，客户端要求在顶层填写 `sceneName` 和显式或自动生成的 `mapKey`。
 `serverLocationKey` 和 `sceneAssetPath` 可以写在顶层，也可以放在 `properties` 或 `data` 中。
 后两处还接受 `map_key`、`scene_name`、`server_location_key` 和 `scene_asset_path` 旧写法。
 同一字段在多处填写时，去掉首尾空白后的非空值必须完全一致；不同地图的别名查找仍忽略大小写。
@@ -294,7 +325,7 @@ OFCM 在真实游戏物品目录中按稳定顺序为所有已启用 Mod 分配�
 
 
 `kind=fish` 会进入客户端的强类型 fish 目录，并由服务端投影为玩家绑定的
-鱼种参数。鱼类必须声明 `fishKey`，除明确导出的鱼种外还需要至少一个 `mapKeys`；`weight` 是该鱼在
+鱼种参数。鱼类可以声明 `fishKey` 或使用自动生成的鱼种键。除明确导出的鱼种外还需要至少一个 `mapKeys`。`weight` 是该鱼在
 这些地图中的基础权重。
 
 ```json

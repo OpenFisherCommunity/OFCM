@@ -52,7 +52,7 @@ internal sealed class ContentRegistry : IContentCatalog
         }
     }
 
-    private static string ResolveSystemId(string owner, string id)
+    internal static string ResolveSystemId(string owner, string id)
     {
         id = id.Trim();
         if (!id.StartsWith('@')) return id;

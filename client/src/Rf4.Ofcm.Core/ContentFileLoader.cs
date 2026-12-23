@@ -76,8 +76,8 @@ internal static class ContentFileLoader
                         $"Content file '{relativePath}' contains a non-object entry.");
                 }
 
-                var id = RequiredString(entry, "id", relativePath);
                 var kind = RequiredString(entry, "kind", relativePath);
+                var id = ContentId(manifest.Id, kind, entry, relativePath);
                 var displayName = OptionalString(entry, "displayName") ?? id;
 
                 switch (kind.Trim().ToLowerInvariant())
@@ -86,20 +86,20 @@ internal static class ContentFileLoader
                         var asset = ParseAsset(id, entry, relativePath);
                         registry.RegisterAsset(manifest.Id, asset, Inspect(asset.BundleFile, "bundleFile"));
                         break;
-                    case "item" when entry.TryGetProperty("systemId", out _) &&
-                                       entry.TryGetProperty("categoryId", out _):
+                    case "item" when !entry.TryGetProperty("id", out _) ||
+                                      (entry.TryGetProperty("systemId", out _) && entry.TryGetProperty("categoryId", out _)):
                         registry.RegisterItem(manifest.Id, ParseItem(id, displayName, entry, relativePath));
                         break;
                     case "gear":
-                        registry.RegisterGear(manifest.Id, ParseGear(id, displayName, entry, relativePath));
+                        registry.RegisterGear(manifest.Id, ParseGear(manifest.Id, id, displayName, entry, relativePath));
                         break;
                     case "map":
-                        var map = ParseMap(id, displayName, entry, relativePath);
+                        var map = ParseMap(manifest.Id, id, displayName, entry, relativePath);
                         registry.RegisterMap(manifest.Id, map, string.IsNullOrWhiteSpace(map.AssetBundleFile)
                             ? null : Inspect(map.AssetBundleFile, "assetBundleFile"));
                         break;
                     case "fish":
-                        registry.RegisterFish(manifest.Id, ParseFish(id, displayName, entry, relativePath));
+                        registry.RegisterFish(manifest.Id, ParseFish(manifest.Id, id, displayName, entry, relativePath));
                         break;
                     default:
                         registry.Register(
@@ -115,13 +115,44 @@ internal static class ContentFileLoader
         }
     }
 
+    // Keep this format in sync with ofcmmod. Array positions and translated names
+    // cannot identify saved content when files are reordered or a pack is updated.
+    private static string ContentId(string owner, string kind, JsonElement entry, string path)
+    {
+        if (entry.TryGetProperty("id", out _)) return RequiredString(entry, "id", path);
+        kind = kind.ToLowerInvariant();
+        var name = entry.TryGetProperty("localId", out _) ? RequiredString(entry, "localId", path) : kind switch
+        {
+            "item" => OptionalString(entry, "systemId"),
+            "fish" => OptionalString(entry, "fishKey"),
+            "map" => OptionalString(entry, "mapKey"),
+            "gear" when entry.TryGetProperty("item", out var item) && item.ValueKind == JsonValueKind.Object
+                => OptionalString(item, "localId") ?? OptionalString(item, "systemId"),
+            _ => null
+        };
+        if (name?.StartsWith('@') == true) name = name[1..];
+        static bool Token(string? value) => !string.IsNullOrEmpty(value) &&
+            value.All(c => c is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9' or '_' or '-');
+        var id = $"{owner}.auto.{kind}.{name}";
+        if (!Token(kind) || !Token(name) || System.Text.Encoding.UTF8.GetByteCount(id) > 256)
+            throw new InvalidDataException($"Cannot derive {kind} id in '{path}'. Supply a stable localId or an explicit id.");
+        return id;
+    }
+
+    private static string ContentKey(JsonElement entry, string field, string path)
+    {
+        if (entry.TryGetProperty(field, out _) || entry.TryGetProperty("id", out _))
+            return RequiredString(entry, field, path);
+        return "@" + RequiredString(entry, "localId", path).TrimStart('@');
+    }
+
     private static ItemContentDefinition ParseItem(
         string id,
         string displayName,
         JsonElement entry,
         string relativePath)
     {
-        var systemId = RequiredString(entry, "systemId", relativePath);
+        var systemId = ContentKey(entry, "systemId", relativePath);
         var categoryId = RequiredInt(entry, "categoryId", relativePath);
         return new ItemContentDefinition(
             id,
@@ -142,6 +173,7 @@ internal static class ContentFileLoader
     }
 
     private static GearContentDefinition ParseGear(
+        string owner,
         string id,
         string displayName,
         JsonElement entry,
@@ -153,8 +185,7 @@ internal static class ContentFileLoader
             throw new InvalidDataException($"Gear '{id}' must contain an 'item' object in '{relativePath}'.");
         }
 
-        var itemId = OptionalString(itemElement, "id") ??
-                     throw new InvalidDataException($"Gear item in '{relativePath}' is missing 'id'.");
+        var itemId = ContentId(owner, "item", itemElement, relativePath);
         var itemDisplayName = OptionalString(itemElement, "displayName") ?? displayName;
         var item = ParseItem(itemId, itemDisplayName, itemElement, relativePath);
         return new GearContentDefinition(
@@ -167,6 +198,7 @@ internal static class ContentFileLoader
     }
 
     private static MapContentDefinition ParseMap(
+        string owner,
         string id,
         string displayName,
         JsonElement entry,
@@ -175,7 +207,8 @@ internal static class ContentFileLoader
         // Match the server's claimMapAliases rules for shared content files.
         string? MapField(string name, string legacy, bool required = false)
         {
-            var value = required ? RequiredString(entry, name, relativePath) : OptionalString(entry, name);
+            var value = name == "mapKey" ? ContentKey(entry, name, relativePath) :
+                required ? RequiredString(entry, name, relativePath) : OptionalString(entry, name);
             foreach (var section in new[] { "properties", "data" })
             {
                 if (!entry.TryGetProperty(section, out var source) || source.ValueKind != JsonValueKind.Object)
@@ -195,18 +228,35 @@ internal static class ContentFileLoader
             return value;
         }
 
+        var key = MapField("mapKey", "map_key")!;
+        var mapKey = ContentRegistry.ResolveSystemId(owner, key);
+        var properties = ReadProperties(entry, "properties", relativePath);
+        var dataJson = ReadRawObjectJson(entry, "data", relativePath);
+        if (key != mapKey)
+        {
+            // Keep duplicated aliases in the handshake consistent with the typed map.
+            var scoped = new Dictionary<string, string>(properties, StringComparer.Ordinal);
+            var data = dataJson == null ? null : System.Text.Json.Nodes.JsonNode.Parse(dataJson);
+            foreach (var alias in new[] { "mapKey", "map_key" })
+            {
+                if (scoped.GetValueOrDefault(alias)?.Trim() == key) scoped[alias] = mapKey;
+                if (data?[alias]?.GetValue<string>().Trim() == key) data[alias] = mapKey;
+            }
+            properties = scoped;
+            dataJson = data?.ToJsonString();
+        }
         return new MapContentDefinition(
             id,
-            MapField("mapKey", "map_key", required: true)!,
+            mapKey,
             displayName,
             MapField("sceneName", "scene_name", required: true)!,
             OptionalString(entry, "assetBundleFile"),
             MapField("sceneAssetPath", "scene_asset_path"),
             OptionalString(entry, "thumbnailAssetId"),
             MapField("serverLocationKey", "server_location_key"),
-            ReadProperties(entry, "properties", relativePath),
+            properties,
             ReadStringArray(entry, "dependencies"),
-            ReadRawObjectJson(entry, "data", relativePath));
+            dataJson);
     }
 
     private static AssetContentDefinition ParseAsset(
@@ -232,6 +282,7 @@ internal static class ContentFileLoader
     }
 
     private static FishContentDefinition ParseFish(
+        string owner,
         string id,
         string displayName,
         JsonElement entry,
@@ -239,10 +290,10 @@ internal static class ContentFileLoader
     {
         return new FishContentDefinition(
             id,
-            RequiredString(entry, "fishKey", relativePath),
+            ContentKey(entry, "fishKey", relativePath),
             displayName,
             OptionalString(entry, "scientificName"),
-            ReadStringArray(entry, "mapKeys"),
+            ReadStringArray(entry, "mapKeys").Select(key => ContentRegistry.ResolveSystemId(owner, key)).ToArray(),
             OptionalDouble(entry, "weight") ?? 1,
             OptionalLong(entry, "minWeightG") ?? 0,
             OptionalLong(entry, "maxWeightG") ?? 0,

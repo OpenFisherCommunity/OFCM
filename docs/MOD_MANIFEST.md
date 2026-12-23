@@ -134,7 +134,7 @@ Hook 必须提供 `export`、`rva` 或 `pattern` 之一。Pattern 必须唯一�
 - Mod ID 必须唯一。
 - 依赖必须存在；循环依赖整组拒绝。
 - 路径必须位于包内，拒绝符号链接逃逸和 ZIP Slip。
-- 内容 ID 必须以 `mod.id + "."` 开头。
+- 内容 ID 必须以 `mod.id + "."` 开头。新包可以省略内容条目的 `id`，让 OFCM 按 Mod、种类和局部名[自动分配内容 ID](CONTENT_API.md#自动分配内容-id)。Mod 本身的 ID 仍须唯一。
 - 物品 numeric ID 由 OFCM 客户端在真实游戏目录上统一分配并持久化；Mod 内容文件不得自行声明或占用固定 ID。分配结果通过 `/ofcm/v1/item-bindings` 回传服务端。
 - 声明 `hook.install` 才能提交 Hook 状态和安装 Hook。
 

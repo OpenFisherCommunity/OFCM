@@ -1,7 +1,11 @@
 namespace Rf4.Ofcm.Api;
 
-/// <summary>Stable registration identity. Runtime handles and player-specific IDs are not part of the index.</summary>
-public sealed record ContentRegistration(string OwnerModId, string Id, string Kind);
+/// <summary>Stable content identity and its position in this registration pass.</summary>
+public sealed record ContentRegistration(string OwnerModId, string Id, string Kind)
+{
+    /// <summary>One-based, snapshot-local ID. Never use it as a saved item or network ID.</summary>
+    public int RuntimeId { get; internal init; }
+}
 
 /// <summary>A read-only view of one registration pass, including custom content kinds.</summary>
 public sealed class ContentIndex
@@ -14,8 +18,9 @@ public sealed class ContentIndex
 
     public ContentIndex(IEnumerable<ContentDefinition> definitions)
     {
-        var entries = definitions.Select(d => new ContentRegistration(d.OwnerModId, d.Id, d.Kind))
-            .OrderBy(entry => entry.Id, StringComparer.Ordinal).ToArray();
+        var entries = definitions.OrderBy(d => d.Id, StringComparer.Ordinal)
+            .Select((d, index) => new ContentRegistration(d.OwnerModId, d.Id, d.Kind) { RuntimeId = index + 1 })
+            .ToArray();
         All = Array.AsReadOnly(entries);
         _ids = entries.ToDictionary(entry => entry.Id, StringComparer.Ordinal);
         _owners = entries.ToLookup(entry => entry.OwnerModId, StringComparer.Ordinal);
@@ -24,6 +29,8 @@ public sealed class ContentIndex
 
     public IReadOnlyList<ContentRegistration> All { get; }
     public ContentRegistration? Find(string id) => _ids.GetValueOrDefault(id);
+    public ContentRegistration? FindByRuntimeId(int runtimeId) =>
+        runtimeId > 0 && runtimeId <= All.Count ? All[runtimeId - 1] : null;
     public IEnumerable<ContentRegistration> ByOwner(string modId) => _owners[modId];
     public IEnumerable<ContentRegistration> ByKind(string kind) => _kinds[kind];
 }
