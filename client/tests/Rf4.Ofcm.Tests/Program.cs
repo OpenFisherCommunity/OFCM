@@ -1832,7 +1832,12 @@ static void InvalidGeneratedIds()
             """{"kind":"item","localId":"rod"}""",
             """{"kind":"fish","localId":"silver","fishKey":null,"mapKeys":["a"]}""",
             """{"kind":"marker","localId":"a"},{"kind":"marker","id":"example.alpha.auto.marker.a"}""",
-            """{"kind":"item","localId":"a","categoryId":3},{"kind":"item","systemId":"@a","categoryId":3}"""
+            """{"kind":"item","localId":"a","categoryId":3},{"kind":"item","systemId":"@a","categoryId":3}""",
+            """{"kind":"item","localId":"rod","categoryId":3},{"kind":"gear","gearKind":"rod","item":{"localId":"rod","categoryId":3}}""",
+            """{"kind":"gear","gearKind":"rod","item":{"localId":"rod","categoryId":3}},{"kind":"item","localId":"rod","categoryId":3}""",
+            """{"kind":"gear","localId":"rodA","gearKind":"rod","item":{"localId":"rod","categoryId":3}},{"kind":"gear","localId":"rodB","gearKind":"rod","item":{"localId":"rod","categoryId":3}}""",
+            """{"kind":"item","localId":"rod","categoryId":3},{"kind":"gear","id":"example.alpha.explicit","gearKind":"rod","item":{"localId":"rod","categoryId":3}}""",
+            """{"kind":"item","id":"example.alpha.item.rod","systemId":"@rod","categoryId":3},{"kind":"gear","gearKind":"rod","item":{"id":"example.alpha.item.rod","systemId":"@rod","categoryId":3}}"""
         })
         {
             File.WriteAllText(Path.Combine(dir, "pack.json"), "{\"content\":[" + rows + "]}");

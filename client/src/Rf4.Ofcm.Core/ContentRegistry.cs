@@ -522,6 +522,14 @@ internal sealed class ContentRegistry : IContentCatalog
         }
     }
 
+    internal bool ContainsItem(string id)
+    {
+        lock (_gate)
+        {
+            return _items.ContainsKey(id);
+        }
+    }
+
     private static void ReserveUnique(
         IDictionary<string, string> owners,
         string key,

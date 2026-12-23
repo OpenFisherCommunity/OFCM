@@ -91,7 +91,17 @@ internal static class ContentFileLoader
                         registry.RegisterItem(manifest.Id, ParseItem(id, displayName, entry, relativePath));
                         break;
                     case "gear":
-                        registry.RegisterGear(manifest.Id, ParseGear(manifest.Id, id, displayName, entry, relativePath));
+                        var gear = ParseGear(manifest.Id, id, displayName, entry, relativePath);
+                        // The server emits the embedded item as its own declaration
+                        // when either the gear or item omits id. Mirror its duplicate
+                        // check so order does not change whether a repeat is accepted.
+                        var gearHasExplicitId = entry.TryGetProperty("id", out _);
+                        var itemHasExplicitId = entry.TryGetProperty("item", out var itemElement) &&
+                            itemElement.ValueKind == JsonValueKind.Object &&
+                            itemElement.TryGetProperty("id", out _);
+                        if ((!gearHasExplicitId || !itemHasExplicitId) && registry.ContainsItem(gear.Item.Id))
+                            throw new InvalidDataException($"Content id is already registered: {gear.Item.Id}");
+                        registry.RegisterGear(manifest.Id, gear);
                         break;
                     case "map":
                         var map = ParseMap(manifest.Id, id, displayName, entry, relativePath);
