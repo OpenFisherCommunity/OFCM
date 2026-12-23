@@ -46,7 +46,7 @@ internal sealed record ModValidation(int Manifests, int Disabled, IReadOnlyList<
                 contentProviders = Ordered.Where(mod => mod.Client?.ContentProvider != null)
                     .Select(mod => new { modId = mod.Id, providerModId = mod.Client!.ContentProvider }),
                 declaredContent = DeclaredContent.All.Select(row =>
-                    new { modId = row.OwnerModId, contentId = row.Id, kind = row.Kind }),
+                    new { modId = row.OwnerModId, contentId = row.Id, kind = row.Kind, runtimeId = row.RuntimeId }),
                 nativeFiles = Ordered.SelectMany(mod => (mod.Native?.Files ?? Array.Empty<NativeClientFile>())
                     .Select(f => new { modId = mod.Id, path = f.Path.Replace('\\', '/'), mode = f.Mode,
                         merge = f.Merge, baseSha256 = f.BaseSha256 })).OrderBy(f => f.path, StringComparer.OrdinalIgnoreCase)

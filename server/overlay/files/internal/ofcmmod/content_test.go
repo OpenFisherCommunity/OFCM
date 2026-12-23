@@ -5,6 +5,71 @@ import (
 	"testing"
 )
 
+func TestFrameworkContentIDs(t *testing.T) {
+	dir := t.TempDir()
+	writePackageFile(t, dir, "mod.json", `{"id":"example.alpha","version":"1.0.0","server":{"contentFiles":["pack.json"]}}`)
+	writePackageFile(t, dir, "pack.json", `{"content":[
+		{"kind":"map","localId":"lake","sceneName":"north","data":{"map_key":" @lake ","fishRoster":["@silver"]}},
+		{"kind":"fish","localId":"silver","mapKeys":["@lake"]},
+		{"kind":"gear","gearKind":"rod","item":{"localId":"rod","categoryId":3,"numericId":99,"serverAttributes":{"large":9007199254740993}}},
+		{"kind":"item","systemId":"@float","categoryId":28,"numericId":99},
+		{"kind":"marker","localId":"lake"},
+		{"kind":"marker","id":"example.alpha.legacy"}
+	]}`)
+	manifest, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkg, err := LoadContent(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"auto.fish.silver", "auto.gear.rod", "auto.item.float", "auto.item.rod", "auto.map.lake", "auto.marker.lake", "legacy"}
+	if len(pkg.Definitions) != len(want) || len(pkg.Items) != 2 {
+		t.Fatalf("unexpected package: %+v", pkg)
+	}
+	for i, d := range pkg.Definitions {
+		if d.ID != "example.alpha."+want[i] {
+			t.Errorf("wrong ID: %s", d.ID)
+		}
+	}
+	const prefix = "ofcm_63321a3533541def_"
+	if pkg.Definitions[4].Properties["mapKey"] != prefix+"lake" {
+		t.Fatal("map key not scoped")
+	}
+	var fish struct {
+		FishKey string
+		MapKeys []string
+	}
+	var lake struct{ FishRoster []string }
+	if json.Unmarshal(pkg.Definitions[0].Data, &fish) != nil || json.Unmarshal(pkg.Definitions[4].Data, &lake) != nil ||
+		fish.FishKey != prefix+"silver" || len(fish.MapKeys) != 1 || fish.MapKeys[0] != prefix+"lake" ||
+		len(lake.FishRoster) != 1 || lake.FishRoster[0] != fish.FishKey {
+		t.Fatalf("fish=%+v lake=%+v", fish, lake)
+	}
+	for _, item := range pkg.Items {
+		if item.NumericID != 0 {
+			t.Fatal("mod assigned numeric ID")
+		}
+		if item.ID == "example.alpha.auto.item.rod" && (item.SystemID != prefix+"rod" || string(item.ServerAttributes) != `{"large":9007199254740993}`) {
+			t.Fatalf("bad gear item: %+v", item)
+		}
+	}
+	for _, invalid := range []string{
+		`{"kind":"marker"}`, `{"kind":"marker","id":"","localId":"test"}`,
+		`{"kind":"marker","localId":"../other"}`,
+		`{"kind":"item","localId":"rod"}`,
+		`{"kind":"fish","localId":"silver","fishKey":null,"mapKeys":["a"]}`,
+		`{"kind":"marker","localId":"a"},{"kind":"marker","id":"example.alpha.auto.marker.a"}`,
+		`{"kind":"item","localId":"a","categoryId":3},{"kind":"item","systemId":"@a","categoryId":3}`,
+	} {
+		writePackageFile(t, dir, "pack.json", `{"content":[`+invalid+`]}`)
+		if _, err := LoadContent(manifest); err == nil {
+			t.Errorf("accepted %s", invalid)
+		}
+	}
+}
+
 func TestLocalItemSystemID(t *testing.T) {
 	item, err := parseItem("example.alpha", rawContentEntry{ID: "example.alpha.item.float",
 		SystemID: "@float", TemplateSystemID: "@base", CategoryID: 28, NumericID: 123})

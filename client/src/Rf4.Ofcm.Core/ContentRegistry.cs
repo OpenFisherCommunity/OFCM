@@ -52,7 +52,7 @@ internal sealed class ContentRegistry : IContentCatalog
         }
     }
 
-    private static string ResolveSystemId(string owner, string id)
+    internal static string ResolveSystemId(string owner, string id)
     {
         id = id.Trim();
         if (!id.StartsWith('@')) return id;
@@ -519,6 +519,14 @@ internal sealed class ContentRegistry : IContentCatalog
             foreach (var key in _mapIdsByAlias.Where(pair => !_maps.ContainsKey(pair.Value)).Select(pair => pair.Key).ToList())
                 _mapIdsByAlias.Remove(key);
             RemoveOwnedKeys(_assetOverrideOwners, ownerModId);
+        }
+    }
+
+    internal bool ContainsItem(string id)
+    {
+        lock (_gate)
+        {
+            return _items.ContainsKey(id);
         }
     }
 

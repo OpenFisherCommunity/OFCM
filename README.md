@@ -60,7 +60,8 @@ if ($LASTEXITCODE) { throw '请先修正检查报告中的错误' }
 | --- | --- |
 | RF4 / Unity / BepInEx | `4.0.25034` / `2022.3.62f3` / `6.0.0-be.793+dbc82f0` |
 | OFCM API | `0.9.0`，兼容满足能力要求的 0.8 清单。独立水域需 0.9 双端支持。 |
-| 服务端增强 | 按[接口范围、游戏版本和能力](server/overlay/compatibility.json)选择 RF4SS，构建时用 Go `1.27.3`。[模拟器与 OFCM 分开报告版本](docs/SERVER_OVERLAY.md#版本锁定)。 |
+| [自动分配内容 ID](docs/CONTENT_API.md#自动分配内容-id) | 新包可在各自的 Mod 命名空间中复用局部名。共享声明省略内容 ID 时，请同时更新客户端和服务端。 |
+| 服务端增强 | 按[接口范围、游戏版本和能力](server/overlay/compatibility.json)选择 RF4SS，源码复现使用[锁定的提交](server/overlay/upstream.lock.json)和 Go `1.27.3`。[模拟器与 OFCM 分开报告版本](docs/SERVER_OVERLAY.md#版本锁定)。 |
 | 独立水域后台 | 与游戏服配套构建，参见[地图安装与联动验收](docs/INDEPENDENT_WATERS.md#地图安装与联动验收)。 |
 | 工具链 | .NET 10 SDK x64 · PowerShell 7.2+。BepInEx 适配器目标为 `net6.0`。 |
 

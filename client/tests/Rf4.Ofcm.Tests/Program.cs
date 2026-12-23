@@ -72,6 +72,8 @@ var tests = new (string Name, Action Run)[]
     ("items inherit concrete template properties without sharing mutable parts", ItemTemplateInheritance),
     ("item numeric IDs are allocated and persisted by OFCM", ItemNumericIdsAreAllocatedAndPersisted),
     ("independent Mods can share local names", IndependentContentNames),
+    ("framework assigns stable content IDs and dense runtime IDs across authors", FrameworkContentIds),
+    ("generated IDs cannot hide invalid or duplicate declarations", InvalidGeneratedIds),
     ("preflight blocks all conflicting owners before activation", ConflictingOwners),
     ("allocation reserves catalog and inactive IDs", ReserveItemIds),
     ("game api defaults unavailable", GameApiDefaultsUnavailable),
@@ -1749,6 +1751,103 @@ static void ResourceProviderOrder()
     });
 }
 
+static void FrameworkContentIds()
+{
+    WithTempRoot(root =>
+    {
+        void Pack(string owner, bool reverse)
+        {
+            var dir = Directory.CreateDirectory(Path.Combine(root, owner)).FullName;
+            WriteManifest(dir, JsonSerializer.Serialize(new { id = owner, version = "1.0.0", contentFiles = new[] { "pack.json" } }));
+            object[] rows = {
+                new { kind = "gear", gearKind = "rod", item = new { localId = "rod", categoryId = 3, numericId = 99 } },
+                new { kind = "item", systemId = "@float", categoryId = 28, numericId = 99 },
+                new { kind = "fish", localId = "silver", mapKeys = new[] { "@lake" } },
+                new { kind = "map", localId = "lake", sceneName = owner + "_scene",
+                    data = new { map_key = " @lake ", fishRoster = new[] { "@silver" } } },
+                new { kind = "marker", localId = "lake", runtimeId = 99 },
+                new { kind = "marker", id = owner + ".legacy" }
+            };
+            if (reverse) Array.Reverse(rows);
+            File.WriteAllText(Path.Combine(dir, "pack.json"), JsonSerializer.Serialize(new { content = rows }));
+        }
+        Pack("example.beta", false);
+        Pack("example.alpha", true);
+        var plan = ContentPreflight.Inspect(new DependencyResolver().Resolve(
+            ModDiscovery.Discover(root).Manifests, "4.0.25034", OfcmApi.ParsedVersion));
+        AssertEqual(0, plan.Issues.Count);
+        AssertEqual(14, plan.DeclaredContent.All.Count);
+        Pack("example.alpha", false);
+        using var host = new OfcmHost(new OfcmHostOptions(root));
+        AssertEqual(0, host.Load().Issues.Count);
+        var index = host.RegisteredContent;
+        AssertSequence(plan.DeclaredContent.All, index.All);
+        AssertSequence(Enumerable.Range(1, 14), index.All.Select(r => r.RuntimeId));
+        AssertTrue(index.FindByRuntimeId(0) == null && index.FindByRuntimeId(15) == null);
+        foreach (var row in index.All)
+            AssertEqual(row, index.FindByRuntimeId(row.RuntimeId));
+        AssertEqual(2, index.ByKind("gear.rod").Count());
+        AssertEqual(2, host.Content.Fish.Select(f => f.FishKey).Distinct().Count());
+        AssertEqual(2, host.Content.Maps.Select(m => m.MapKey).Distinct().Count());
+        AssertEqual("ofcm_63321a3533541def_rod", host.Content.Items.Single(i => i.Id == "example.alpha.auto.item.rod").SystemId);
+        foreach (var owner in new[] { "example.alpha", "example.beta" })
+        {
+            AssertTrue(index.Find(owner + ".legacy") != null);
+            AssertEqual(owner + ".auto.item.rod", host.Content.Gears.Single(g => g.Id == owner + ".auto.gear.rod").Item.Id);
+            var fish = host.Content.Fish.Single(f => f.Id == owner + ".auto.fish.silver");
+            var map = host.Content.Maps.Single(m => m.Id == owner + ".auto.map.lake");
+            AssertEqual(map.MapKey, fish.MapKeys.Single());
+            using var data = JsonDocument.Parse(map.DataJson);
+            AssertEqual(map.MapKey, data.RootElement.GetProperty("map_key").GetString());
+            AssertEqual(fish.FishKey, map.FishRoster.Single().FishKey);
+        }
+        var bindings = ItemNumericIdAllocator.Allocate(root, host.Content.Items, new[] { 99 }, new Dictionary<string, int>());
+        AssertSequence(Enumerable.Range(100, 4), bindings.BySystemId.Values.OrderBy(id => id));
+        AssertTrue(host.CreateContentManifest().Items.All(i => i.NumericId == 0));
+
+        // A second copy cannot silently claim the same namespace, even if
+        // it lives in another directory and declares different content.
+        var copy = Directory.CreateDirectory(Path.Combine(root, "other-folder")).FullName;
+        WriteManifest(copy, """{"id":"example.alpha","version":"1.0.0","contentFiles":["other.json"]}""");
+        File.WriteAllText(Path.Combine(copy, "other.json"), """{"content":[{"kind":"marker","localId":"new"}]}""");
+        var duplicate = ContentPreflight.Inspect(new DependencyResolver().Resolve(
+            ModDiscovery.Discover(root).Manifests, "4.0.25034", OfcmApi.ParsedVersion));
+        AssertTrue(duplicate.Issues.Any(i => i.ModId == "example.alpha" && i.Message.Contains("Duplicate mod id")));
+        AssertEqual(7, duplicate.DeclaredContent.All.Count);
+        AssertTrue(duplicate.DeclaredContent.All.All(r => r.OwnerModId == "example.beta"));
+    });
+}
+
+static void InvalidGeneratedIds()
+{
+    WithTempRoot(root =>
+    {
+        var dir = Directory.CreateDirectory(Path.Combine(root, "example.alpha")).FullName;
+        WriteManifest(dir, """{"id":"example.alpha","version":"1.0.0","contentFiles":["pack.json"]}""");
+        foreach (var rows in new[]
+        {
+            """{"kind":"marker"}""",
+            """{"kind":"marker","id":"","localId":"test"}""",
+            """{"kind":"marker","localId":"../other"}""",
+            """{"kind":"item","localId":"rod"}""",
+            """{"kind":"fish","localId":"silver","fishKey":null,"mapKeys":["a"]}""",
+            """{"kind":"marker","localId":"a"},{"kind":"marker","id":"example.alpha.auto.marker.a"}""",
+            """{"kind":"item","localId":"a","categoryId":3},{"kind":"item","systemId":"@a","categoryId":3}""",
+            """{"kind":"item","localId":"rod","categoryId":3},{"kind":"gear","gearKind":"rod","item":{"localId":"rod","categoryId":3}}""",
+            """{"kind":"gear","gearKind":"rod","item":{"localId":"rod","categoryId":3}},{"kind":"item","localId":"rod","categoryId":3}""",
+            """{"kind":"gear","localId":"rodA","gearKind":"rod","item":{"localId":"rod","categoryId":3}},{"kind":"gear","localId":"rodB","gearKind":"rod","item":{"localId":"rod","categoryId":3}}""",
+            """{"kind":"item","localId":"rod","categoryId":3},{"kind":"gear","id":"example.alpha.explicit","gearKind":"rod","item":{"localId":"rod","categoryId":3}}""",
+            """{"kind":"item","id":"example.alpha.item.rod","systemId":"@rod","categoryId":3},{"kind":"gear","gearKind":"rod","item":{"id":"example.alpha.item.rod","systemId":"@rod","categoryId":3}}"""
+        })
+        {
+            File.WriteAllText(Path.Combine(dir, "pack.json"), "{\"content\":[" + rows + "]}");
+            using var host = new OfcmHost(new OfcmHostOptions(root));
+            AssertTrue(host.Load().HasIssues);
+            AssertEqual(0, host.RegisteredContent.All.Count);
+        }
+    });
+}
+
 static void IndependentContentNames()
 {
     WithTempRoot(root =>
@@ -2862,6 +2961,7 @@ static void IndexFollowsActivation()
         AssertTrue(result.Issues.Any(x => x.Stage == "load" && x.ModId == "demo.base"));
         var active = host.RegisteredContent;
         AssertSequence(new[] { "demo.other.bell", "demo.other.pier" }, active.All.Select(row => row.Id));
+        AssertSequence(new[] { 1, 2 }, active.All.Select(row => row.RuntimeId));
         AssertEqual("demo.other", active.ByKind("MARKER").Single().OwnerModId);
         AssertEqual("custom.sound", active.Find("demo.other.bell")!.Kind);
         AssertTrue(!active.ByOwner("demo.base").Any() && active.Find("demo.link.bell") == null);
