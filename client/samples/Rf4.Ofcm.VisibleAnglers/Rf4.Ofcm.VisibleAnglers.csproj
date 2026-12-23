@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Version>0.5.2</Version>
+    <Authors>Quu</Authors>
+    <Company>Quu</Company>
+    <TargetFramework>net6.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UnityInteropRoot Condition="'$(UnityInteropRoot)' == ''">$(MSBuildProjectDirectory)\..\..\.deps\interop-rf4-4.0.25034</UnityInteropRoot>
+    <LoaderCore Condition="'$(LoaderCore)' == ''">$(MSBuildProjectDirectory)\..\..\.deps\bepinex-be793\extracted\BepInEx\core</LoaderCore>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../../sdk/unity/Shared/WaterHelmPose.cs" Link="WaterHelmPose.cs" />
+    <ProjectReference Include="..\..\src\Rf4.Ofcm.Api\Rf4.Ofcm.Api.csproj" Private="false" />
+    <Reference Include="0Harmony" HintPath="$(LoaderCore)\0Harmony.dll" Private="false" />
+    <Reference Include="Il2CppInterop.Runtime" HintPath="$(LoaderCore)\Il2CppInterop.Runtime.dll" Private="false" />
+    <Reference Include="Il2Cppmscorlib;Assembly-CSharp;UnityEngine.CoreModule;UnityEngine.AnimationModule;UnityEngine.AssetBundleModule;UnityEngine.TextRenderingModule">
+      <HintPath>$(UnityInteropRoot)\%(Identity).dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <None Update="mod.json;README.md" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

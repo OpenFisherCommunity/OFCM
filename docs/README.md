@@ -15,6 +15,7 @@
 - [SDK 快速开始](SDK.md)
 - [Mod 开发](MOD_AUTHORING.md)
 - [集成模式](INTEGRATION_PATTERNS.md)
+- [多人可见 0.5.2 · 功能与实现](VISIBLE_ANGLERS.md)
 - [清单规范](MOD_MANIFEST.md)
 - [内容与聊天 API](CONTENT_API.md)
 - [资产与资源接入规范](ASSET_RESOURCE_SPEC.md)
