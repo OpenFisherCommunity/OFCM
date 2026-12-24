@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../../sdk/unity/Shared/WaterHelmPose.cs" Link="WaterHelmPose.cs" />
+    <ProjectReference Include="../../src/Rf4.Ofcm.Api/Rf4.Ofcm.Api.csproj" />
+    <Compile Include="../../samples/Rf4.Ofcm.VisibleAnglers/Equipment.cs" Link="Equipment.cs" />
+    <Compile Include="../../samples/Rf4.Ofcm.VisibleAnglers/Room.cs" Link="Room.cs" />
+    <Compile Include="../../samples/Rf4.Ofcm.VisibleAnglers/Ride.cs" Link="Ride.cs" />
+    <Compile Include="../../samples/Rf4.Ofcm.VisibleAnglers/FishingNotice.cs" Link="FishingNotice.cs" />
+    <Compile Include="../../samples/Rf4.Ofcm.VisibleAnglers/Pose.cs" Link="Pose.cs" />
+  </ItemGroup>
+</Project>

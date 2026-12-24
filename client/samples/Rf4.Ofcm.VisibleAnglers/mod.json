@@ -1,0 +1,16 @@
+{
+  "id": "community.ofcm.visible-anglers",
+  "name": "多人可见",
+  "author": "Quu",
+  "version": "0.5.2",
+  "apiVersion": "0.8.0",
+  "gameVersion": "4.0.25034",
+  "scope": "player",
+  "enabled": true,
+  "client": {
+    "enabled": true,
+    "runtime": "managed",
+    "entry": "Rf4.Ofcm.VisibleAnglers.dll",
+    "entryType": "Rf4.Ofcm.VisibleAnglers.VisibleAnglersMod"
+  }
+}

@@ -2,6 +2,18 @@
   "schema": 1,
   "mods": [
     {
+      "id": "community.ofcm.visible-anglers",
+      "name": "多人可见",
+      "author": "Quu",
+      "repo": "https://github.com/OpenFisherCommunity/OFCM",
+      "path": "client/samples/Rf4.Ofcm.VisibleAnglers",
+      "version": "0.5.2",
+      "apiVersion": "0.8.0",
+      "sides": ["client"],
+      "categories": ["tool"],
+      "description": "局域网同步人物、装备、东湖车船坐姿及脱钩断件提示，中鱼和钓获沿用游戏服务端播报。"
+    },
+    {
       "id": "community.ofcm.remote-shop",
       "name": "OFCM Remote Shop Sample",
       "author": "OFCM Team",
