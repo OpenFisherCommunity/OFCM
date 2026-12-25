@@ -162,23 +162,26 @@ func (l *rpcRateLimiter) allow(userID int64, limit int) bool {
 type RPCForwarder func(context.Context, int64, ofcmcontent.RPCRequest) (ofcmcontent.RPCResponse, error)
 
 type RPCService struct {
-	cfg       config.OFCM
-	db        *Persistence
-	tokens    TokenStore
-	log       *slog.Logger
-	mu        sync.RWMutex
-	methods   map[string]rpcMethod
-	limiter   rpcRateLimiter
-	events    *eventHub
-	forwarder RPCForwarder
+	cfg              config.OFCM
+	db               *Persistence
+	tokens           TokenStore
+	log              *slog.Logger
+	mu               sync.RWMutex
+	methods          map[string]rpcMethod
+	limiter          rpcRateLimiter
+	events           *eventHub
+	forwarder        RPCForwarder
+	renewMu          sync.Mutex
+	lastBindingRenew map[int64]time.Time
 }
 
 func newRPCService(cfg config.OFCM, db *Persistence, tokens TokenStore, log *slog.Logger) *RPCService {
 	service := &RPCService{
 		cfg: cfg, db: db, tokens: tokens, log: log,
-		methods: map[string]rpcMethod{},
-		limiter: rpcRateLimiter{windows: map[int64]rpcRateWindow{}},
-		events:  newEventHub(),
+		methods:          map[string]rpcMethod{},
+		limiter:          rpcRateLimiter{windows: map[int64]rpcRateWindow{}},
+		events:           newEventHub(),
+		lastBindingRenew: map[int64]time.Time{},
 	}
 	service.Register("ofcm.ping", "", func(_ context.Context, _ RPCContext, _ json.RawMessage) (json.RawMessage, error) {
 		return json.RawMessage(`{"pong":true}`), nil
@@ -703,9 +706,25 @@ func (s *RPCService) handleEvents(w http.ResponseWriter, r *http.Request) {
 			writeOfcmSSEEvent(w, event)
 			flusher.Flush()
 		case <-ticker.C:
+			s.maybeRenewBinding(r.Context(), info.Userid)
 			_, _ = fmt.Fprint(w, ": heartbeat\n\n")
 			flusher.Flush()
 		}
+	}
+}
+
+// maybeRenewBinding 按用户内存节流（每分钟最多一次尝试）调用滑动续期，避免热路径重复下发 SQL。
+func (s *RPCService) maybeRenewBinding(ctx context.Context, userID int64) {
+	now := time.Now()
+	s.renewMu.Lock()
+	if last, ok := s.lastBindingRenew[userID]; ok && now.Sub(last) < time.Minute {
+		s.renewMu.Unlock()
+		return
+	}
+	s.lastBindingRenew[userID] = now
+	s.renewMu.Unlock()
+	if _, err := s.db.RenewOfcmBindingIfNeeded(ctx, userID, ofcmHandshakeTTL(s.cfg)); err != nil {
+		s.log.Warn("OFCM 绑定续期失败", "userid", userID, "err", err)
 	}
 }
 
@@ -808,6 +827,8 @@ func (s *RPCService) dispatch(w http.ResponseWriter, r *http.Request, objects ma
 		})
 		return
 	}
+	// 只在通过限流及前置校验后尝试滑动续期，避免被判 rate_limited 或注定失败的请求下发 0 行 UPDATE。
+	s.maybeRenewBinding(r.Context(), info.Userid)
 	timeout := time.Duration(s.cfg.RPCTimeoutSeconds) * time.Second
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()

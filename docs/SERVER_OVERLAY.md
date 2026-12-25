@@ -118,6 +118,10 @@ git -C D:\Code\rf4_server_simulator checkout --detach $pin
 
 品类、配置类型、种类、品牌、属性、配置或资源列表不同的物品分开存放。JSON 字段按已保存的文本比较。缺少来源记录的旧堆保留原样，新物品另建一堆。
 
+## 内容绑定滑动续期
+
+`gw_ofcm_binding` 默认有效期 24h，此前只在握手写入，连续在线超过 TTL 会让 Mod 物品可见性与商店货架判定失效。网关现在通过限流的前置检查后的 RPC 和 SSE 心跳尝试滑动续期：内存中按用户每分钟最多一次节流，数据库只在剩余有效期不足一半且绑定仍有效时原子顺延 `expires_at`。已过期绑定不会被复活（须重新握手），也不修改 `content_hash`、`mods_json` 或登录批次。滑动续期不复核当前策略（含 `required_content_hash`），策略变更在下次连接准入时生效。
+
 ## 独立验证
 
 ```powershell
