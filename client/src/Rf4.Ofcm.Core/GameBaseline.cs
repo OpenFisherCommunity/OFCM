@@ -55,29 +55,17 @@ public static class GameBaseline
             throw new InvalidDataException($"'{id}' uses a reserved original bundle or CAB name. Export with a unique identity.");
     }
 
-    public static FileStream OpenVerified(string root, string version, string? expectedSha256 = null)
+    public static FileStream OpenVerified(string root, string version)
     {
-        string expected;
-        if (string.IsNullOrWhiteSpace(expectedSha256))
-        {
-            if (version != Version) throw new InvalidDataException($"Unsupported GameAssembly.dll version '{version}'.");
-            expected = AssemblySha256;
-        }
-        else
-        {
-            // Explicit operator pin keeps full hash verification for private or test builds on another game version.
-            expected = expectedSha256.Trim().ToLowerInvariant();
-            if (expected.Length != 64 || expected.Any(c => !Uri.IsHexDigit(c)))
-                throw new InvalidDataException("GameAssemblySha256 pin must be 64 hexadecimal characters.");
-        }
+        if (version != Version) throw new InvalidDataException($"Unsupported GameAssembly.dll version '{version}'.");
         var path = Path.Combine(root, AssemblyName);
         var handle = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         try
         {
             using var sha = System.Security.Cryptography.SHA256.Create();
             var hash = Convert.ToHexString(sha.ComputeHash(handle)).ToLowerInvariant();
-            if (hash != expected)
-                throw new InvalidDataException($"GameAssembly.dll does not match expected SHA-256 (actual {hash}) for RF4 {version}. Restore the expected client before loading Mods.");
+            if (hash != AssemblySha256)
+                throw new InvalidDataException($"GameAssembly.dll does not match RF4 {Version} (SHA-256 {hash}). Restore the original client before loading Mods.");
             return handle;
         }
         catch
