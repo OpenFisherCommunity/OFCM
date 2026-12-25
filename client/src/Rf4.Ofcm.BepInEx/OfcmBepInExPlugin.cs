@@ -101,6 +101,22 @@ public sealed class OfcmBepInExPlugin : BasePlugin
             "4.0.25034",
             "Target RF4 client version used for manifest compatibility checks.");
 
+        var compatibilityDirectory = Config.Bind(
+            "General",
+            "CompatibilityDirectory",
+            ".",
+            "Backend service directory relative to the game root. OFCM reads only this directory and never scans the disk.");
+        var compatibilityManifest = Config.Bind(
+            "General",
+            "CompatibilityManifest",
+            "ofcm-package.json",
+            "Unified compatibility manifest relative to CompatibilityDirectory.");
+        var backendBuildInfo = Config.Bind(
+            "General",
+            "BackendBuildInfo",
+            "rf4ss-compatibility.json",
+            "Backend build-info relative to CompatibilityDirectory.");
+
         var sessionEndpointLabel = Config.Bind(
             "Diagnostics",
             "SessionEndpointLabel",
@@ -176,6 +192,27 @@ public sealed class OfcmBepInExPlugin : BasePlugin
 
             return;
         }
+
+        if (Path.IsPathRooted(compatibilityDirectory.Value))
+        {
+            Log.LogError("OFCM compatibility validation blocked: CompatibilityDirectory must be relative to the game root.");
+            return;
+        }
+        var compatibilityRoot = Path.GetFullPath(Path.Combine(root, compatibilityDirectory.Value));
+        var compatibility = UnifiedCompatibilityValidator.Validate(
+            compatibilityRoot,
+            compatibilityManifest.Value,
+            backendBuildInfo.Value,
+            gameVersion.Value,
+            OfcmApi.CurrentVersion);
+        if (!compatibility.IsValid)
+        {
+            Log.LogError($"OFCM startup blocked by compatibility validation. Manifest={compatibility.ManifestPath}");
+            foreach (var issue in compatibility.Issues)
+                Log.LogError($"[{issue.Code}] {issue.Message} ({issue.Path})");
+            return;
+        }
+        Log.LogInfo($"OFCM compatibility verified. Manifest={compatibility.ManifestPath}, backend={compatibility.BackendInfoPath}");
 
         try { _assemblyGuard = GameBaseline.OpenVerified(root, gameVersion.Value); }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException)
