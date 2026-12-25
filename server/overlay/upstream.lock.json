@@ -1,8 +1,8 @@
 {
   "repository": "https://github.com/OpenFisherCommunity/rf4_server_simulator",
   "ref": "main",
-  "commit": "02c31aa31bdbcf6bd26383c6cd0a3060822d86fe",
-  "observedAt": "2026-12-23",
+  "commit": "1fec7c47038de7f50603fcb86522766beb3c69d9",
+  "observedAt": "2026-12-25",
   "stableRelease": "v1.0.0",
   "gameClientVersion": "4.0.25034",
   "goVersion": "1.27.3",
