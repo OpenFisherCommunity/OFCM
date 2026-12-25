@@ -275,6 +275,18 @@ try {
             throw 'Hub export lost item identity or generated IDs'
         }
         Invoke-PackageTest $dev @('check',$hubZip,'--sha256',$hub.sha256)
+        foreach ($case in @(
+            @{ Name='dependency'; Field='dependencies'; Value=@('bad.') },
+            @{ Name='loadAfter'; Field='loadAfter'; Value=@('bad.') })) {
+            $dir = "$temp\hub-bad-$($case.Name)"
+            Copy-Item $catalog $dir -Recurse
+            $manifest = Get-Content "$dir\mod.json" -Raw | ConvertFrom-Json
+            $manifest | Add-Member -NotePropertyName $case.Field -NotePropertyValue $case.Value -Force
+            $manifest | ConvertTo-Json -Depth 20 | Set-Content "$dir\mod.json"
+            $badZip = "$temp\hub-bad-$($case.Name).zip"
+            $bad = Invoke-PackageTest $dev @('pack',$dir,$badZip,'--hub-compatible','--json') 1 | ConvertFrom-Json
+            if ($bad.ok -or $bad.error -notmatch $case.Field -or (Test-Path $badZip)) { throw "Hub export accepted invalid $($case.Field) ID" }
+        }
         Set-Content "$catalog\ofcm-signature.json" '{}'
         $bad = Invoke-PackageTest $dev @('pack',$catalog,"$temp\signed-hub.zip",'--hub-compatible','--json') 1 | ConvertFrom-Json
         if (!$bad.error -or (Test-Path "$temp\signed-hub.zip")) { throw 'Rewrote a signed package' }
@@ -297,6 +309,24 @@ try {
         $built = Test-ZipReport $dev build $project $zip 'example.demo'
         $hubBuild = Invoke-PackageTest $dev @('build',$project,"$temp\demo-hub.zip",'--json','--hub-compatible') | ConvertFrom-Json
         if (!$hubBuild.ok -or $hubBuild.export.expandedIds -ne 0) { throw 'Managed Hub export failed' }
+        $projectManifest = "$project\mod.json"
+        $originalProjectManifest = Get-Content $projectManifest -Raw
+        foreach ($case in @(
+            @{ Name='feature'; Value=@{ client=@('bad') }; Error='runtime features' },
+            @{ Name='api'; Value=@{ client=@('map.primary@1') }; Api='0.8.0'; Error='apiVersion 0\.9\.0' },
+            @{ Name='server'; Value=@{ server=@('water.habitat@1') }; Error='enabled server section' })) {
+            try {
+                $manifest = $originalProjectManifest | ConvertFrom-Json
+                $manifest | Add-Member -NotePropertyName requiresRuntime -NotePropertyValue $case.Value -Force
+                if ($case.ContainsKey('Api')) { $manifest | Add-Member -NotePropertyName apiVersion -NotePropertyValue $case.Api -Force }
+                $manifest | ConvertTo-Json -Depth 20 | Set-Content $projectManifest
+                $badZip = "$temp\hub-bad-$($case.Name).zip"
+                $bad = Invoke-PackageTest $dev @('build',$project,$badZip,'--hub-compatible','--json') 1 | ConvertFrom-Json
+                if ($bad.ok -or $bad.error -notmatch $case.Error -or (Test-Path $badZip)) { throw "Hub export accepted invalid $($case.Name) requiresRuntime" }
+            } finally {
+                Set-Content $projectManifest $originalProjectManifest
+            }
+        }
         $duplicate = Invoke-PackageTest $dev @('build',$project,$zip,'--json') 1 | ConvertFrom-Json
         if ($duplicate.ok -or !$duplicate.error -or (Get-FileHash $zip).Hash -ne $built.sha256) { throw 'Overwrote existing ZIP' }
         $dest = "$temp\mods\example.demo"
