@@ -13,9 +13,7 @@ namespace Rf4.Ofcm.BepInEx;
 
 internal sealed class BepInExOfcmTokenSource : IOfcmTokenSource
 {
-    // Session-token string holders by obfuscated type name: 4.0.25034 ("nnfmkefpbdi") and 4.0.25696 ("JJIJJIJIJIII...").
-    // Candidates from static properties are filtered by LooksLikeSessionToken before use.
-    private static readonly string[] CandidateTypeNames = { "nnfmkefpbdi", "JJIJJIJIJIIIJIIIJJJJJJIIJJJIIJIIJJJJJJIJJJJIIII" };
+    private static readonly string[] CandidateTypeNames = { "nnfmkefpbdi" };
     // The game can log out and in without unloading BepInEx. Keep only the
     // current session. Older candidates must never win a later negotiation.
     private static OfcmTokenCandidate? _currentLogin;
