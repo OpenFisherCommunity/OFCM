@@ -164,9 +164,9 @@ internal sealed class BepInExChatCommandBridge : IDisposable
     {
         try
         {
-            var messageType = FindType("clllmakjgcg");
-            var levelType = FindType("khlnaplhjbe");
-            var timeType = FindType("donpgkimldc");
+            var messageType = FindType(OfcmGameSymbols.Map("clllmakjgcg"));
+            var levelType = FindType(OfcmGameSymbols.Map("khlnaplhjbe"));
+            var timeType = FindType(OfcmGameSymbols.Map("donpgkimldc"));
             if (messageType is null || levelType is null || timeType is null)
             {
                 log.LogInfo(message);
@@ -177,7 +177,7 @@ internal sealed class BepInExChatCommandBridge : IDisposable
                 .FirstOrDefault(candidate =>
                 {
                     var parameters = candidate.GetParameters();
-                    return candidate.Name == "abnpfjldhld" &&
+                    return candidate.Name == OfcmGameSymbols.Map("abnpfjldhld") &&
                            parameters.Length == 3 &&
                            parameters[0].ParameterType == levelType &&
                            parameters[1].ParameterType == typeof(string) &&
@@ -189,8 +189,8 @@ internal sealed class BepInExChatCommandBridge : IDisposable
                 return;
             }
 
-            var level = Enum.Parse(levelType, "nnfagicdine");
-            var time = Enum.Parse(timeType, "npjbloigmen");
+            var level = Enum.Parse(levelType, OfcmGameSymbols.Map("nnfagicdine"));
+            var time = Enum.Parse(timeType, OfcmGameSymbols.Map("npjbloigmen"));
             method.Invoke(null, new[] { level, message, time });
         }
         catch (Exception exception)

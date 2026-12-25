@@ -89,7 +89,7 @@ internal sealed partial class BepInExAssetService
         var type = widget.GetType();
         if (!PreviewWidgetMembers.TryGetValue(type, out var members))
         {
-            members = (FindInstanceMember(type, "gegnmcbngjg"), FindInstanceMember(type, "dhjnaahddhd"));
+            members = (FindInstanceMember(type, OfcmGameSymbols.Map("gegnmcbngjg")), FindInstanceMember(type, OfcmGameSymbols.Map("dhjnaahddhd")));
             PreviewWidgetMembers[type] = members;
         }
 

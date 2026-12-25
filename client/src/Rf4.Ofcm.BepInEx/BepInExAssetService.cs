@@ -377,7 +377,7 @@ internal sealed partial class BepInExAssetService : IAssetService
             return false;
         }
 
-        var instance = GetStaticMember(type, "ehjeienekge");
+        var instance = GetStaticMember(type, OfcmGameSymbols.Map("ehjeienekge"));
         if (instance is null)
         {
             _nextFishCatalogRetryUtc = DateTime.UtcNow.AddSeconds(2);
