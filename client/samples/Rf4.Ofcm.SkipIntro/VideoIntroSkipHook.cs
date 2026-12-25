@@ -42,7 +42,12 @@ internal sealed class VideoIntroSkipHook
     private StartupCover? _cover;
     private string _targetScene = "login_scene";
     private bool _sceneRequested;
-    private bool _scaledDone;
+    private bool _scenePatched;
+    private bool _traced;
+    private bool _sceneFinished;
+    private bool _sceneActivated;
+    private bool _targetReadyLastPoll;
+    private long _nextScenePoll;
     private long _sceneRequestedAt;
     private long _lastDiagTick;
 
@@ -69,7 +74,7 @@ internal sealed class VideoIntroSkipHook
 
         if (context.Settings.TryGetValue("fastForwardSpeed", out var speed) &&
             float.TryParse(speed, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) &&
-            parsed > 1f)
+            float.IsFinite(parsed) && parsed > 1f)
         {
             _fastForwardSpeed = parsed;
         }
@@ -101,11 +106,11 @@ internal sealed class VideoIntroSkipHook
         }
     }
 
-    public bool Installed => _patchedTypes.Count > 0;
+    public bool Installed => _scenePatched || _patchedTypes.Count > 0;
 
     public void TryInstall()
     {
-        if (Installed)
+        if (_patchedTypes.Count == PlayerTypes.Length && (!_skipToLogin || _scenePatched))
         {
             return;
         }
@@ -119,6 +124,7 @@ internal sealed class VideoIntroSkipHook
         var missing = new List<string>();
         foreach (var typeName in PlayerTypes)
         {
+            if (_patchedTypes.Contains(typeName)) continue;
             if (TryPatchPlayerType(typeName) > 0)
             {
                 _patchedTypes.Add(typeName);
@@ -129,25 +135,26 @@ internal sealed class VideoIntroSkipHook
             }
         }
 
+        // 直进场景独立于视频回退。GameReady 只补装先前未就绪的部分。
+        if (_skipToLogin && !_scenePatched)
+            _scenePatched = TryPatchSplashFlow() > 0;
         if (!Installed)
         {
-            _context.Logger.Warn("Skip intro: 未找到可补丁的播放器 Play()，开场视频不会被跳过。");
+            _context.Logger.Warn("Skip intro 未找到可用的场景或播放器补丁，保留原开场。");
             return;
         }
 
         _active = this;
 
-        // 首选：在开场场景的入口直接请求加载登录场景，白屏 / 提示页 / Logo 视频都不会被创建。
-        var blocked = _skipToLogin ? TryPatchSplashFlow() : 0;
-        if (_debug)
+        if (_debug && !_traced)
         {
-            blocked += TraceIntroFlow();
+            _traced = TraceIntroFlow() > 0;
         }
 
         _context.Logger.Info(
-            $"Skip intro 已安装：{string.Join(", ", _patchedTypes)} 的 Play() 补丁，模式=[{string.Join(", ", _patterns)}]，" +
+            $"Skip intro 已安装：播放器补丁={_patchedTypes.Count}，模式=[{string.Join(", ", _patterns)}]，" +
             $"快进倍率={_fastForwardSpeed.ToString(CultureInfo.InvariantCulture)}" +
-            (_skipToLogin ? $"；开场加速补丁={blocked}" : "；开场加速已关闭") +
+            (_skipToLogin ? $"；开场加速补丁={(_scenePatched ? 1 : 0)}" : "；开场加速已关闭") +
             (missing.Count > 0 ? $"；未找到 {string.Join(", ", missing)}" : "") + "。");
     }
 
@@ -157,6 +164,7 @@ internal sealed class VideoIntroSkipHook
         _cover = null;
         _harmony?.UnpatchAll(HarmonyId);
         _harmony = null;
+        _scenePatched = _traced = false;
         _patchedTypes.Clear();
         if (_active == this)
         {
@@ -201,8 +209,10 @@ internal sealed class VideoIntroSkipHook
         {
             return "跳过开场：hook 未安装（interop 未就绪或未找到播放器）";
         }
-        return $"跳过开场：已安装（{string.Join(", ", _patchedTypes)}），命中 {_skipped} 次；" +
-               $"开场加速={(_skipToLogin ? (_scaledDone ? "已生效" : "待触发") : "关闭")}；" +
+        var state = !_skipToLogin ? "关闭" : _sceneActivated ? "已生效" :
+            !_scenePatched || _sceneFinished ? "已回退" : _sceneRequested ? "加载中" : "待触发";
+        return $"跳过开场：播放器补丁={_patchedTypes.Count}，命中 {_skipped} 次；" +
+               $"开场加速={state}；" +
                $"模式=[{string.Join(", ", _patterns)}]；快进倍率={_fastForwardSpeed.ToString(CultureInfo.InvariantCulture)}";
     }
 
@@ -406,79 +416,61 @@ internal sealed class VideoIntroSkipHook
         "RF4.Client.UI.RUILoginGeneralPanel",
     };
 
-    private int PatchPrefix(string typeName, string methodName, string prefixName)
-    {
-        try
-        {
-            var method = ResolveNoArgMethod(typeName, methodName);
-            if (method is null)
-            {
-                return 0;
-            }
-            var prefix = typeof(VideoIntroSkipHook).GetMethod(
-                prefixName, BindingFlags.NonPublic | BindingFlags.Static);
-            _harmony!.Patch(method, prefix: new HarmonyMethod(prefix));
-            return 1;
-        }
-        catch (Exception ex)
-        {
-            _context.Logger.Warn($"Skip intro 拦截 {typeName}.{methodName} 失败: {ex.Message}");
-            return 0;
-        }
-    }
-
-    private MethodInfo? ResolveNoArgMethod(string typeName, string methodName)
-    {
-        var type = AccessTools.TypeByName(typeName);
-        if (type is null)
-        {
-            if (_debug)
-            {
-                _context.Logger.Info($"[debug] 未找到类型 {typeName}");
-            }
-            return null;
-        }
-        var method = AccessTools.Method(type, methodName, Type.EmptyTypes);
-        if (method is null && _debug)
-        {
-            _context.Logger.Info($"[debug] 未找到方法 {typeName}.{methodName}()");
-        }
-        return method;
-    }
-
     private void TickSplash()
     {
-        if (!_skipToLogin || _scaledDone)
+        if (!_skipToLogin || _sceneFinished)
         {
             return;
         }
         var now = _clock.ElapsedMilliseconds;
+        if (now < 300 || now < _nextScenePoll) return;
+        _nextScenePoll = now + 50;
+        if (now - _sceneRequestedAt >= 15000)
+        {
+            _sceneFinished = true;
+            _context.Logger.Warn($"Skip intro 等待 {_targetScene} 超时，保留原开场流程。");
+            return;
+        }
+        // 延迟加载或重载 Mod 时不能把已进入游戏的玩家拉回登录页。
+        if (!IsSceneLoaded("start_scene"))
+        {
+            if (_sceneRequested) _sceneFinished = true;
+            return;
+        }
         if (!_sceneRequested)
         {
-            if (now < 300)
+            // isLoaded becomes true before RF4's GameLevelLoader finishes activating
+            // start_scene. Unloading it in that gap breaks the pending activation.
+            if (!IsStartSceneActive()) return;
+            if (_targetScene is "start_scene" or "root_scene")
             {
+                _sceneFinished = true;
+                _context.Logger.Warn($"Skip intro 目标场景 {_targetScene} 无效，保留原开场流程。");
                 return;
             }
-            if (RequestLoginScene(now))
+            if (IsSceneLoaded(_targetScene) || RequestLoginScene(now))
             {
                 _sceneRequested = true;
                 _sceneRequestedAt = now;
             }
-            else if (now > 15000)
-            {
-                _scaledDone = true;
-                WarnOnce("15 秒内未能请求加载 login_scene，回退到只快进开场视频");
-            }
             return;
         }
 
-        if (now - _sceneRequestedAt < 150 || !IsSceneLoaded(_targetScene))
+        if (!IsSceneLoaded(_targetScene))
         {
+            _targetReadyLastPoll = false;
+            return;
+        }
+        // Update runs before the game's coroutine resumes. Let that coroutine
+        // finish restoring the previous scene before we request its unload.
+        if (!_targetReadyLastPoll)
+        {
+            _targetReadyLastPoll = true;
             return;
         }
 
-        _scaledDone = true;
-        SwitchActiveScene(now);
+        _sceneFinished = true;
+        _sceneActivated = SwitchActiveScene(now);
     }
 
     // 用游戏自己的 GameLevelLoader 加载 login_scene（不走开场视频流程）。
@@ -502,7 +494,7 @@ internal sealed class VideoIntroSkipHook
                     continue;
                 }
                 method.Invoke(loader, new object?[] { _targetScene, null, null });
-                _context.Logger.Info($"[debug] +{now}ms 已请求加载 {_targetScene}。");
+                _context.Logger.Info($"Skip intro +{now}ms 已请求加载 {_targetScene}。");
                 return true;
             }
         }
@@ -510,10 +502,25 @@ internal sealed class VideoIntroSkipHook
         {
             if (_debug)
             {
-                _context.Logger.Warn($"[debug] 请求加载 login_scene 失败: {Unwrap(ex).Message}");
+                _context.Logger.Warn($"[debug] 请求加载 {_targetScene} 失败: {Unwrap(ex).Message}");
             }
         }
         return false;
+    }
+
+    private static bool IsStartSceneActive()
+    {
+        try
+        {
+            var manager = AccessTools.TypeByName("UnityEngine.SceneManagement.SceneManager");
+            var active = manager?.GetMethod("GetActiveScene", Type.EmptyTypes)?.Invoke(null, null);
+            return active?.GetType().GetProperty("name")?.GetValue(active) is "start_scene";
+        }
+        catch
+        {
+            // Keep the original flow if the active scene cannot be queried.
+            return false;
+        }
     }
 
     private static bool IsSceneLoaded(string sceneName)
@@ -538,39 +545,41 @@ internal sealed class VideoIntroSkipHook
     }
 
     // 把 login_scene 设为活动场景并卸载 start_scene：开场 UI、提示页、视频对话框随场景消失。
-    private void SwitchActiveScene(long now)
+    private bool SwitchActiveScene(long now)
     {
         try
         {
             var manager = AccessTools.TypeByName("UnityEngine.SceneManagement.SceneManager");
             if (manager is null)
             {
-                WarnOnce("未找到 SceneManager，无法直接切换登录场景");
-                return;
+                _context.Logger.Warn("Skip intro 未找到 SceneManager，保留原开场流程。");
+                return false;
             }
 
             var sceneType = AccessTools.TypeByName("UnityEngine.SceneManagement.Scene");
-            LogLoadedScenes(manager, sceneType, now);
+            if (_debug) LogLoadedScenes(manager, sceneType, now);
             var getScene = manager.GetMethod("GetSceneByName", new[] { typeof(string) });
             var setActive = sceneType is null ? null : manager.GetMethod("SetActiveScene", new[] { sceneType });
             var unload = manager.GetMethod("UnloadSceneAsync", new[] { typeof(string) });
 
-            if (getScene is not null && setActive is not null)
+            var scene = getScene?.Invoke(null, new object[] { _targetScene });
+            if (scene is null || unload is null || setActive?.Invoke(null, new[] { scene }) is not true)
             {
-                var scene = getScene.Invoke(null, new object[] { _targetScene });
-                if (scene is not null)
-                {
-                    setActive.Invoke(null, new[] { scene });
-                }
+                _context.Logger.Warn($"Skip intro 无法切换到 {_targetScene}，保留 start_scene。");
+                return false;
             }
-
-            unload?.Invoke(null, new object[] { "start_scene" });
-            _context.Logger.Info(
-                $"[debug] +{now}ms 已切换活动场景为 {_targetScene} 并卸载 start_scene（setActive={setActive is not null}, unload={unload is not null}）。");
+            if (unload.Invoke(null, new object[] { "start_scene" }) is null)
+            {
+                _context.Logger.Warn("Skip intro 未能提交 start_scene 卸载请求。");
+                return false;
+            }
+            _context.Logger.Info($"Skip intro +{now}ms 已激活 {_targetScene}，已请求卸载 start_scene。");
+            return true;
         }
         catch (Exception ex)
         {
             _context.Logger.Warn($"Skip intro 切换登录场景失败: {Unwrap(ex).Message}");
+            return false;
         }
     }
 
@@ -596,25 +605,6 @@ internal sealed class VideoIntroSkipHook
         catch (Exception ex)
         {
             _context.Logger.Warn($"[debug] 读取场景列表失败: {Unwrap(ex).Message}");
-        }
-    }
-
-    // 视频时长一旦可用就 Seek 到结尾，让游戏的 FinishedPlaying 立刻触发。
-    private void FinishIntroVideos(long now)
-    {
-        foreach (var item in _context.Interop.FindObjects("RenderHeads.Media.AVProVideo.MediaPlayer", includeInactive: true))
-        {
-            var instance = item.UnderlyingObject;
-            if (instance is null)
-            {
-                continue;
-            }
-            var durationMs = TryReadDurationMs(instance);
-            if (durationMs <= 0 || !TryReadProperty(instance, "Control", out var control) || control is null)
-            {
-                continue;
-            }
-            TryInvoke(control, "Seek", durationMs - 1.0);
         }
     }
 
