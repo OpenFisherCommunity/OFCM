@@ -84,10 +84,6 @@ git -C D:\Code\rf4_server_simulator checkout --detach $pin
 .\server\overlay\apply.ps1 -Target ..\rf4_server_simulator -CheckOnly
 ```
 
-## 背包查询可见性口径
-
-所有背包列表、计数、快照与按容器/类型取 GUID 的查询（包括 `ItemGUIDsByContainerType`）共用 `visibleInventory` 谓词，避免按类型扫描候选（如船票）时拿到当前目录不可见的实例 GUID。
-
 ## 双端内容包的版本检查
 
 服务端部分启用时，握手策略会识别顶层 `contentFiles` 和已启用的 `client.contentFiles`。省略 `client.enabled` 时按启用处理。两处同时声明时，同一个 Mod 只列一次。
