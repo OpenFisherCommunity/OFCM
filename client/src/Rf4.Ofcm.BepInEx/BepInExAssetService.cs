@@ -203,7 +203,7 @@ internal sealed partial class BepInExAssetService : IAssetService
         if (_gearIdentity.Count == 0 || meta == null || callback == typeof(object)) return null;
         try
         {
-            if (meta.GetType().GetProperty("chfafilgifj")?.GetValue(meta) is string id &&
+            if (meta.GetType().GetProperty(OfcmGameSymbols.Map("chfafilgifj"))?.GetValue(meta) is string id &&
                 _gearIdentity.TryGetValue(id, out var gear) &&
                 FindType("RF4.Client.Assets." + gear.Component) is { } component &&
                 callback.IsAssignableFrom(component))
@@ -456,7 +456,7 @@ internal sealed partial class BepInExAssetService : IAssetService
             return false;
         }
 
-        var type = FindType("chjdjiohcbo");
+        var type = FindType(OfcmGameSymbols.Map("chjdjiohcbo"));
         if (type is null || _mapsByScene.Count == 0)
         {
             _nextMapCatalogRetryUtc = DateTime.UtcNow.AddSeconds(2);
@@ -478,7 +478,7 @@ internal sealed partial class BepInExAssetService : IAssetService
 
         var injected = 0;
         var changed = 0;
-        foreach (var memberName in new[] { "difbojhlonk", "lnoceaahppi", "oekoihiijjj" })
+        foreach (var memberName in new[] { "difbojhlonk", "lnoceaahppi", "oekoihiijjj" }.Select(OfcmGameSymbols.Map))
         {
             var member = FindStaticMember(type, memberName);
             if (member is null)

@@ -153,7 +153,8 @@ var tests = new (string Name, Action Run)[]
     ("native panel shutdown settles requests even during enqueue", NativePanelShutdownResolvesPendingRequests),
     ("native panel opens matching object", NativePanelOpensMatchingObject),
     ("native cafe uses static action", NativeCafeUsesStaticAction),
-    ("Mod state refresh and CAS update", ModStateRefreshAndCasUpdate)
+    ("Mod state refresh and CAS update", ModStateRefreshAndCasUpdate),
+    ("client game symbols profile mapping", ClientGameSymbolsProfileMapping)
 };
 
 var failures = 0;
@@ -2544,6 +2545,27 @@ static void StaleBindings()
         }
         throw new Exception("Stale binding writer accepted.");
     });
+}
+
+static void ClientGameSymbolsProfileMapping()
+{
+    string[] canonical =
+    {
+        "ggpihadkneh", "eionfooedch", "nkjkfcopapo", "jjpjbijlcgl", "nnfmkefpbdi", "hdnfafhbdnn", "nbkhfhenbag",
+        "chfafilgifj", "iofbjlaadfg", "lleaklpfafc", "mgkfaekpnoj", "mnaoppceedb", "icjbboidfga", "hbeoppcmhgg",
+        "nhjofmmmngl", "chjdjiohcbo", "difbojhlonk", "lnoceaahppi", "oekoihiijjj", "hpkjgmkmkdf", "aeeldfdmmhb",
+        "mfmfphahkne", "kdnajnloahj"
+    };
+    foreach (var name in canonical)
+    {
+        AssertTrue(OfcmGameSymbols.MapCore(false, name) == name);
+        var mapped = OfcmGameSymbols.MapCore(true, name);
+        AssertTrue(mapped != name && mapped.Length > 10);
+    }
+    AssertTrue(OfcmGameSymbols.MapCore(true, "chfafilgifj") == "JIJIIJIIIIJJIJJJJJJJIIIJJIJIIJJJIIJJIJJIIJIJJIJ");
+    AssertTrue(OfcmGameSymbols.MapCore(true, "iofbjlaadfg") == "IJIJJIIJIJJIJIJJIJIJIIJJJIJIJJJJJJIJIJJIJJIIIJJ");
+    AssertTrue(OfcmGameSymbols.MapCore(true, "systemId") == "systemId");
+    AssertTrue(OfcmGameSymbols.MapCore(true, "Value") == "Value");
 }
 
 static void ProtectedBaselines()

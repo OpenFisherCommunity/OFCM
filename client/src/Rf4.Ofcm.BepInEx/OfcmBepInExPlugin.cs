@@ -471,7 +471,7 @@ public sealed class OfcmBepInExPlugin : BasePlugin
     {
         try
         {
-            var rpcType = FindLoadedType("kdnajnloahj");
+            var rpcType = FindLoadedType(OfcmGameSymbols.Map("kdnajnloahj"));
             if (rpcType is null)
             {
                 Log.LogWarning("OFCM token capture: kdnajnloahj type not found.");
@@ -489,14 +489,7 @@ public sealed class OfcmBepInExPlugin : BasePlugin
                          System.Reflection.BindingFlags.NonPublic |
                          System.Reflection.BindingFlags.Static))
             {
-                if (!string.Equals(method.Name, "dcekhfpjehi", StringComparison.Ordinal))
-                {
-                    continue;
-                }
-
-                var parameters = method.GetParameters();
-                if (parameters.Length >= 3 &&
-                    parameters[2].ParameterType == typeof(string))
+                if (OfcmGameSymbols.IsTokenCaptureMethod(rpcType, method))
                 {
                     _tokenCaptureHarmony.Patch(method, prefix: prefix);
                     patched++;
@@ -517,7 +510,7 @@ public sealed class OfcmBepInExPlugin : BasePlugin
     {
         try
         {
-            var catalogType = FindLoadedType("ggpihadkneh");
+            var catalogType = FindLoadedType(OfcmGameSymbols.Map("ggpihadkneh"));
             if (catalogType is null)
             {
                 Log.LogWarning("OFCM catalog capture: ggpihadkneh type not found.");
@@ -529,7 +522,7 @@ public sealed class OfcmBepInExPlugin : BasePlugin
                     System.Reflection.BindingFlags.NonPublic |
                     System.Reflection.BindingFlags.Static)
                 .FirstOrDefault(candidate =>
-                    candidate.Name == "nkjkfcopapo" &&
+                    candidate.Name == OfcmGameSymbols.Map("nkjkfcopapo") &&
                     candidate.GetParameters().Length == 1);
             if (method is null)
             {
@@ -704,7 +697,7 @@ public sealed class OfcmBepInExPlugin : BasePlugin
 
         try
         {
-            var sceneType = FindLoadedType("chjdjiohcbo");
+            var sceneType = FindLoadedType(OfcmGameSymbols.Map("chjdjiohcbo"));
             if (sceneType is null)
             {
                 Log.LogWarning("OFCM map compatibility: chjdjiohcbo type not found.");
@@ -716,15 +709,15 @@ public sealed class OfcmBepInExPlugin : BasePlugin
             var patched = 0;
             patched += PatchMapMethod(
                 sceneType,
-                "hpkjgmkmkdf",
+                OfcmGameSymbols.Map("hpkjgmkmkdf"),
                 nameof(OfcmMapCompatibilityPatch.ValidScenePostfix));
             patched += PatchMapMethod(
                 sceneType,
-                "aeeldfdmmhb",
+                OfcmGameSymbols.Map("aeeldfdmmhb"),
                 nameof(OfcmMapCompatibilityPatch.SceneListPostfix));
             patched += PatchMapMethod(
                 sceneType,
-                "mfmfphahkne",
+                OfcmGameSymbols.Map("mfmfphahkne"),
                 nameof(OfcmMapCompatibilityPatch.NewOceanPostfix));
             if (patched == 0)
             {
