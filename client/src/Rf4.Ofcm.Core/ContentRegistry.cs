@@ -13,7 +13,7 @@ internal sealed class ContentRegistry : IContentCatalog
     private readonly Dictionary<string, TypedEntry<FishContentDefinition>> _fish = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _itemSystemOwners = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _fishKeyOwners = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, string> _mapKeyOwners = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, (string Owner, string Id)> _mapAliases = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _assetResourceOwners = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _assetOverrideOwners = new(StringComparer.OrdinalIgnoreCase);
 
@@ -122,12 +122,6 @@ internal sealed class ContentRegistry : IContentCatalog
 
         lock (_gate)
         {
-            ReserveUnique(_mapKeyOwners, map.MapKey, owner, "map key");
-            ReserveUnique(_mapKeyOwners, map.SceneName, owner, "map scene");
-            if (!string.IsNullOrWhiteSpace(map.ServerLocationKey))
-            {
-                ReserveUnique(_mapKeyOwners, map.ServerLocationKey, owner, "map server location");
-            }
             AddEntry(owner, new ContentDefinition(
                 owner,
                 map.Id,
@@ -229,12 +223,8 @@ internal sealed class ContentRegistry : IContentCatalog
         return false;
     }
 
-    public void ValidateOwnerReferences(string ownerModId, bool standalonePackage = false)
+    public void ValidateOwnerReferences(string ownerModId)
     {
-        // Static inspection cannot resolve assets supplied by other packages.
-        bool Missing(string id) => !_assets.ContainsKey(id) &&
-            (!standalonePackage || id.StartsWith(ownerModId + ".", StringComparison.Ordinal));
-
         lock (_gate)
         {
             var ownedAssets = _assets.Values
@@ -249,7 +239,7 @@ internal sealed class ContentRegistry : IContentCatalog
                     {
                         throw new InvalidDataException($"OFCM asset dependency cycle: asset '{asset.Id}' depends on itself.");
                     }
-                    if (Missing(dependency))
+                    if (!_assets.ContainsKey(dependency))
                     {
                         throw new InvalidDataException(
                             $"OFCM asset dependency missing: '{asset.Id}' requires '{dependency}'.");
@@ -263,7 +253,7 @@ internal sealed class ContentRegistry : IContentCatalog
             {
                 foreach (var assetId in fish.ModelAssetIds)
                 {
-                    if (Missing(assetId))
+                    if (!_assets.ContainsKey(assetId))
                     {
                         throw new InvalidDataException(
                             $"OFCM fish model asset missing: fish '{fish.Id}' requires '{assetId}'.");
@@ -325,7 +315,8 @@ internal sealed class ContentRegistry : IContentCatalog
             RemoveOwned(_fish, ownerModId);
             RemoveOwnedKeys(_itemSystemOwners, ownerModId);
             RemoveOwnedKeys(_fishKeyOwners, ownerModId);
-            RemoveOwnedKeys(_mapKeyOwners, ownerModId);
+            foreach (var alias in _mapAliases.Where(x => x.Value.Owner == ownerModId).Select(x => x.Key).ToArray())
+                _mapAliases.Remove(alias);
             RemoveOwnedKeys(_assetResourceOwners, ownerModId);
             RemoveOwnedKeys(_assetOverrideOwners, ownerModId);
         }
@@ -378,6 +369,15 @@ internal sealed class ContentRegistry : IContentCatalog
             throw new InvalidOperationException($"Content id is already registered: {definition.Id}");
         }
 
+        if (definition.Kind.Equals("map", StringComparison.OrdinalIgnoreCase))
+        {
+            var keys = MapRegistration.Aliases(definition.Id, definition.Properties);
+            foreach (var key in keys)
+                if (_mapAliases.TryGetValue(key, out var other))
+                    throw new InvalidOperationException(MapRegistration.Conflict(key, other.Id, definition.Id));
+            foreach (var key in keys)
+                _mapAliases.Add(key, (ownerModId, definition.Id));
+        }
         _entries.Add(definition.Id, new ContentEntry(ownerModId, definition));
     }
 
@@ -462,7 +462,7 @@ internal sealed class ContentRegistry : IContentCatalog
         return properties;
     }
 
-    private static IReadOnlyDictionary<string, string> BuildMapProperties(MapContentDefinition map)
+    internal static IReadOnlyDictionary<string, string> BuildMapProperties(MapContentDefinition map)
     {
         var properties = new Dictionary<string, string>(map.Properties, StringComparer.Ordinal)
         {

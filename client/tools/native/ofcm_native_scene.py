@@ -69,10 +69,18 @@ def merge(request: dict[str, Any]) -> dict[str, Any]:
 
     merged_paths = list(baseline_paths)
     assigned: dict[int, str] = {}
+    reserved = {Path(p.replace("\\", "/")).stem.casefold() for p in baseline_paths if p}
+    paths = {p.replace("\\", "/").casefold() for p in baseline_paths if p}
     for row in rows:
         build_index = int(row["buildIndex"])
         scene_path = str(row["sceneAssetPath"]).strip()
         scene_name = str(row.get("sceneName") or "")
+        canonical = scene_path.replace("\\", "/")
+        names = {scene_name.strip().casefold(), Path(canonical).stem.casefold()}
+        if not all(names) or names & reserved or canonical.casefold() in paths:
+            raise RuntimeError(f"Conflicting scene name or path in active BuildSettings: {scene_name}, {scene_path}")
+        reserved.update(names)
+        paths.add(canonical.casefold())
         if build_index < expected_count:
             raise RuntimeError(
                 f"Managed scene '{scene_name}' index {build_index} overlaps the baseline scene range."
@@ -99,6 +107,10 @@ def merge(request: dict[str, Any]) -> dict[str, Any]:
     build_settings.save()
 
     output.parent.mkdir(parents=True, exist_ok=True)
+    media = {}
+    if request.get("media"):
+        from ofcm_map_media import merge_media, verify_bindings
+        media = merge_media(request, env)
     with tempfile.TemporaryDirectory(prefix="ofcm-native-scene-") as temp_dir:
         temp_path = Path(temp_dir)
         env.save(pack="none", out_path=str(temp_path))
@@ -119,7 +131,10 @@ def merge(request: dict[str, Any]) -> dict[str, Any]:
                 f"Merged BuildSettings verification failed at index {build_index}: expected '{scene_path}', got '{actual}'."
             )
 
+    if media:
+        verify_bindings(output, media)
     return {
+        **media,
         "baseline": str(baseline),
         "baselineSha256": sha256_file(baseline),
         "baselineSceneCount": expected_count,

@@ -79,6 +79,7 @@ public sealed class OfcmHost : IDisposable
     }
 
     public IContentCatalog Content => _contentRegistry;
+    public FishModelCatalog? FishModels { get; private set; }
     public IMapRuntimeService Maps => _mapRuntime;
     public INativePanelService NativePanels => _nativePanels;
     public IOfcmUiService Ui => _ui;
@@ -119,6 +120,14 @@ public sealed class OfcmHost : IDisposable
             _options.GameVersion,
             _options.ApiVersion);
         issues.AddRange(resolution.Issues);
+        var fish = new FishModelPlan();
+        var mapIssues = MapRegistration.Check(resolution.Ordered, fish: fish);
+        if (mapIssues.Count != 0)
+        {
+            issues.AddRange(mapIssues);
+            foreach (var issue in mapIssues) _logger.Error(issue.ToString());
+            return new OfcmLoadResult(Array.Empty<LoadedModInfo>(), issues);
+        }
 
         _logger.Info(
             $"Resolved {resolution.Ordered.Count} loadable mod(s) for game " +
@@ -162,6 +171,8 @@ public sealed class OfcmHost : IDisposable
             }
         }
 
+        FishModels = fish.ForLoaded(_loaded.Select(mod => mod.Manifest.Id));
+        FishModels.Publish();
         return new OfcmLoadResult(
             _loaded.Select(mod => new LoadedModInfo(mod.Manifest, mod.Instance)).ToList(),
             issues);
@@ -304,6 +315,8 @@ public sealed class OfcmHost : IDisposable
             }
         }
 
+        FishModels?.Withdraw();
+        FishModels = null;
         _loaded.Clear();
     }
 

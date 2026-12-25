@@ -38,6 +38,8 @@ public sealed class NativeSceneMergeResult
 public static class NativeSceneMergeService
 {
     private const string StateDirectoryName = ".ofcm/native";
+    private const string AssetsBaselineHash = "ea1ad1937f0b849e8839a84e32611075aa3a2403a6d32a7253e666a5e01b2885";
+    private const string ChartsBaselineHash = "bb896dab75afa0643f596a297ba9ebe198685bb5ba5aa1a9d8354a0adc6d8d33";
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
@@ -82,6 +84,8 @@ public static class NativeSceneMergeService
                 nativeStateDirectory,
                 baselineSceneCount,
                 assigned,
+                plan.Media,
+                gameRoot,
                 pythonExecutable,
                 toolPath);
 
@@ -89,17 +93,11 @@ public static class NativeSceneMergeService
             {
                 UpdatedUtc = DateTime.UtcNow.ToString("O"),
                 BaselineSceneCount = baselineSceneCount,
-                NextBuildIndex = Math.Max(
-                    bindings.NextBuildIndex,
-                    assigned.Count == 0 ? baselineSceneCount : assigned.Max(row => row.BuildIndex) + 1),
-                Scenes = MergeBindings(bindings.Scenes, assigned)
+                NextBuildIndex = checked(baselineSceneCount + assigned.Count),
+                Scenes = assigned.OrderBy(row => row.BuildIndex).ToArray()
             };
-            if (persistBindings)
-            {
-                WriteJson(bindingPath, nextBindings);
-            }
-
-            var preparedPlan = AddGeneratedFiles(plan, assigned, generatedPath, gameRoot);
+            // Preparing or inspecting a candidate must never replace working bindings.
+            var preparedPlan = AddGeneratedFiles(plan, assigned, generatedPath, gameRoot, persistBindings ? nextBindings : null);
             return new NativeSceneMergeResult
             {
                 Ok = true,
@@ -170,7 +168,7 @@ public static class NativeSceneMergeService
         File.Move(temporary, baselinePath, overwrite: true);
     }
 
-    private static string? FindInstalledBackup(string statePath, string expectedHash)
+    private static string? FindInstalledBackup(string statePath, string expectedHash, string target = "rf4_x64_Data/globalgamemanagers")
     {
         if (!File.Exists(statePath))
         {
@@ -187,7 +185,7 @@ public static class NativeSceneMergeService
             return null;
         }
         var entry = state?.Files.FirstOrDefault(file =>
-            string.Equals(file.TargetRelativePath, "rf4_x64_Data/globalgamemanagers", StringComparison.OrdinalIgnoreCase));
+            string.Equals(file.TargetRelativePath, target, StringComparison.OrdinalIgnoreCase));
         if (entry is null || !File.Exists(entry.BackupPath))
         {
             return null;
@@ -227,21 +225,31 @@ public static class NativeSceneMergeService
         NativeSceneBindingState state,
         int baselineSceneCount)
     {
-        var previous = state.Scenes.ToDictionary(row => row.SceneKey, StringComparer.Ordinal);
-        var used = new HashSet<int>(state.Scenes.Select(row => row.BuildIndex));
-        var next = Math.Max(
-            baselineSceneCount,
-            Math.Max(state.NextBuildIndex, used.Count == 0 ? baselineSceneCount : used.Max() + 1));
+        // Only active scenes occupy the dense append range. An old key never claims another map's slot.
+        var limit = checked(baselineSceneCount + claims.Count);
+        var active = claims.Select(row => $"{row.OwnerModId}\n{row.SceneName}").ToHashSet(StringComparer.Ordinal);
+        if (active.Count != claims.Count) throw new InvalidDataException("Duplicate managed scene identity.");
+        var previous = new Dictionary<string, int>(StringComparer.Ordinal);
+        var used = new HashSet<int>();
+        foreach (var row in state.Scenes.Where(row => active.Contains(row.SceneKey)).OrderBy(row => row.SceneKey, StringComparer.Ordinal))
+        {
+            if (row.BuildIndex < baselineSceneCount || row.BuildIndex >= limit) continue;
+            if (!previous.TryAdd(row.SceneKey, row.BuildIndex) || !used.Add(row.BuildIndex))
+                throw new InvalidDataException("Conflicting active scene bindings. Restore the last valid scene bindings.");
+        }
+        int next = baselineSceneCount;
         var result = new List<NativeSceneBinding>();
         foreach (var claim in claims
                      .OrderBy(row => row.OwnerModId, StringComparer.Ordinal)
                      .ThenBy(row => row.SceneName, StringComparer.Ordinal))
         {
             var key = $"{claim.OwnerModId}\n{claim.SceneName}";
-            var buildIndex = previous.TryGetValue(key, out var bound) && bound.BuildIndex >= baselineSceneCount
-                ? bound.BuildIndex
-                : AllocateIndex(used, ref next, baselineSceneCount);
-            used.Add(buildIndex);
+            if (!previous.TryGetValue(key, out var buildIndex))
+            {
+                while (used.Contains(next)) next++;
+                buildIndex = next++;
+                used.Add(buildIndex);
+            }
             result.Add(new NativeSceneBinding
             {
                 SceneKey = key,
@@ -257,29 +265,13 @@ public static class NativeSceneMergeService
         return result;
     }
 
-    private static int AllocateIndex(HashSet<int> used, ref int next, int baselineSceneCount)
-    {
-        next = Math.Max(next, baselineSceneCount);
-        while (used.Contains(next))
-        {
-            next++;
-        }
-        return next++;
-    }
 
-    private static IReadOnlyList<NativeSceneBinding> MergeBindings(
-        IReadOnlyList<NativeSceneBinding> existing,
-        IReadOnlyList<NativeSceneBinding> active)
+
+    private static string MediaBaseline(string gameRoot, string state, string target, string hash)
     {
-        var rows = existing.ToDictionary(row => row.SceneKey, StringComparer.Ordinal);
-        foreach (var binding in active)
-        {
-            rows[binding.SceneKey] = binding;
-        }
-        return rows.Values
-            .OrderBy(row => row.BuildIndex)
-            .ThenBy(row => row.SceneKey, StringComparer.Ordinal)
-            .ToArray();
+        var statePath = Path.Combine(state,"state.json");
+        return FindInstalledBackup(statePath,hash,target) ?? FindMatchingFile(Path.Combine(gameRoot,target),hash)
+            ?? throw new InvalidDataException($"OFCM cannot locate the original 4.0.25034 CN file: {target}");
     }
 
     private static string GenerateMergedGlobal(
@@ -287,6 +279,8 @@ public static class NativeSceneMergeService
         string nativeStateDirectory,
         int baselineSceneCount,
         IReadOnlyList<NativeSceneBinding> assigned,
+        IReadOnlyList<MapMedia> media,
+        string gameRoot,
         string pythonExecutable,
         string toolPath)
     {
@@ -296,6 +290,19 @@ public static class NativeSceneMergeService
             ";",
             assigned.OrderBy(row => row.BuildIndex)
                 .Select(row => $"{row.BuildIndex}:{row.SceneAssetPath}"));
+        string? resourceBase = null, chartBase = null;
+        if (media.Count > 0)
+        {
+            resourceBase=MediaBaseline(gameRoot,nativeStateDirectory,MapMedia.Assets,
+                AssetsBaselineHash);
+            if (media.Any(x=>x.Paper!=null))
+                chartBase=MediaBaseline(gameRoot,nativeStateDirectory,MapMedia.Charts,
+                    ChartsBaselineHash);
+            assignmentKey+=JsonSerializer.Serialize(media,JsonOptions);
+            foreach(var row in media)
+                foreach (var src in new[]{row.Card,row.Banner,row.Hero,row.Paper?.Source,row.Paper?.Preview})
+                    if (src!=null) assignmentKey+=Sha256File(src);
+        }
         var assignmentHash = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(assignmentKey)))
             .ToLowerInvariant()[..16];
         var generatedPath = Path.Combine(generatedDirectory, $"globalgamemanagers.{assignmentHash}");
@@ -306,6 +313,7 @@ public static class NativeSceneMergeService
             baseline = baselinePath,
             output = generatedPath,
             expectedBaselineSceneCount = baselineSceneCount,
+            media, resourceBase, chartBase,
             scenes = assigned.OrderBy(row => row.BuildIndex).Select(row => new
             {
                 ownerModId = row.OwnerModId,
@@ -333,6 +341,13 @@ public static class NativeSceneMergeService
                 throw new InvalidOperationException(
                     $"Merged globalgamemanagers hash mismatch. Tool={reportedHash}, actual={actualHash}.");
             }
+            if (media.Count>0)
+            {
+                if (ReadRequiredString(report,"resourceSha256")!=Sha256File(generatedPath+".resources"))
+                    throw new InvalidDataException("Travel resources failed validation.");
+                if (chartBase!=null && ReadRequiredString(report,"chartSha256")!=Sha256File(generatedPath+".maps"))
+                    throw new InvalidDataException("Paper map bundle failed validation.");
+            }
             return generatedPath;
         }
         finally
@@ -345,7 +360,8 @@ public static class NativeSceneMergeService
         NativeClientPatchPlan plan,
         IReadOnlyList<NativeSceneBinding> assigned,
         string generatedGlobalPath,
-        string gameRoot)
+        string gameRoot,
+        NativeSceneBindingState? nextBindings)
     {
         var files = plan.Files.ToList();
         var targets = new HashSet<string>(
@@ -359,6 +375,12 @@ public static class NativeSceneMergeService
             generatedGlobalPath,
             "rf4_x64_Data/globalgamemanagers",
             gameRoot);
+        if (plan.Media.Count>0)
+        {
+            AddGeneratedFile(files,targets,"ofcm.native","map-media",generatedGlobalPath+".resources",MapMedia.Assets,gameRoot);
+            if (plan.Media.Any(x=>x.Paper!=null))
+                AddGeneratedFile(files,targets,"ofcm.native","map-charts",generatedGlobalPath+".maps",MapMedia.Charts,gameRoot);
+        }
         var sources = plan.ManagedScenes.ToDictionary(
             scene => $"{scene.OwnerModId}\n{scene.SceneName}",
             scene => scene.SourcePath,
@@ -387,6 +409,10 @@ public static class NativeSceneMergeService
             Files = files,
             BuildScenes = plan.BuildScenes,
             ManagedScenes = plan.ManagedScenes,
+            Media = plan.Media,
+            NextBindings = nextBindings,
+            Resources = plan.Resources.Concat(assigned.Select(scene => new NativeResourceClaim(
+                $"rf4_x64_Data/level{scene.BuildIndex}", "", "scene-file", scene.OwnerModId, scene.SceneName))).ToArray(),
             Issues = plan.Issues,
             Region = plan.Region,
             BaselineGlobalGameManagersSha256 = plan.BaselineGlobalGameManagersSha256
@@ -415,6 +441,13 @@ public static class NativeSceneMergeService
             TargetPath = Path.Combine(gameRoot, target.Replace('/', Path.DirectorySeparatorChar)),
             Mode = "copy",
             TargetSha256 = Sha256File(source),
+            BaseSha256 = target switch
+            {
+                NativeResourceRegistry.Global => Sha256File(Path.Combine(gameRoot,StateDirectoryName,"baseline","globalgamemanagers")),
+                MapMedia.Assets => AssetsBaselineHash,
+                MapMedia.Charts => ChartsBaselineHash,
+                _ => null
+            },
             Backup = true,
             Required = true,
             Status = NativePatchStatuses.Pending,

@@ -161,22 +161,64 @@ internal static class ContentFileLoader
             ReadProperties(entry, "properties", relativePath));
     }
 
+    // Collect counter references during the existing scan, before any resources are patched.
+    internal static IEnumerable<MapContentDefinition> DeclaredMaps(ModManifest manifest, CounterRegistration counters, FishModelPlan fish, NativeResourceRegistry resources)
+    {
+        foreach (var relativePath in manifest.ContentFiles)
+        {
+            var path = PathSafety.ResolveExistingFile(manifest.DirectoryPath, relativePath, "contentFiles");
+            using var file = File.OpenRead(path);
+            using var json = JsonDocument.Parse(file, JsonOptions);
+            if (json.RootElement.ValueKind != JsonValueKind.Object ||
+                !json.RootElement.TryGetProperty("content", out var rows) || rows.ValueKind != JsonValueKind.Array)
+                continue;
+            foreach (var row in rows.EnumerateArray())
+            {
+                if (row.ValueKind != JsonValueKind.Object || !row.TryGetProperty("kind", out var kind) ||
+                    kind.ValueKind != JsonValueKind.String)
+                    continue;
+                var type = kind.GetString()?.Trim().ToLowerInvariant();
+                if (type != "map")
+                {
+                    if (type == "asset") resources.Asset(manifest, row);
+                    counters.Collect(type, row);
+                    fish.Collect(type, row, relativePath);
+                    continue;
+                }
+                string id = RequiredString(row, "id", relativePath);
+                yield return ParseMap(id, OptionalString(row, "displayName") ?? id, row, relativePath);
+            }
+        }
+    }
+
     private static MapContentDefinition ParseMap(
         string id,
         string displayName,
         JsonElement entry,
         string relativePath)
     {
+        var properties = new Dictionary<string, string>(ReadProperties(entry, "properties", relativePath), StringComparer.Ordinal);
+        foreach (var field in MapRegistration.Fields)
+        {
+            var top = OptionalString(entry, field);
+            properties.TryGetValue(field, out var nested);
+            if (top != null && nested != null && MapRegistration.Normalize(top) != MapRegistration.Normalize(nested))
+                throw new InvalidDataException($"Map '{id}' has conflicting '{field}' values in '{relativePath}'.");
+            if ((top ?? nested) is { } value)
+                properties[field] = MapRegistration.Normalize(value);
+        }
+        string Required(string field) => properties.TryGetValue(field, out var key) && key.Length > 0
+            ? key : throw new InvalidDataException($"Map '{id}' requires '{field}' in '{relativePath}'.");
         return new MapContentDefinition(
             id,
-            RequiredString(entry, "mapKey", relativePath),
+            Required("mapKey"),
             displayName,
-            RequiredString(entry, "sceneName", relativePath),
+            Required("sceneName"),
             OptionalString(entry, "assetBundleFile"),
-            OptionalString(entry, "sceneAssetPath"),
+            properties.GetValueOrDefault("sceneAssetPath"),
             OptionalString(entry, "thumbnailAssetId"),
-            OptionalString(entry, "serverLocationKey"),
-            ReadProperties(entry, "properties", relativePath),
+            properties.GetValueOrDefault("serverLocationKey"),
+            properties,
             ReadStringArray(entry, "dependencies"),
             ReadRawObjectJson(entry, "data", relativePath));
     }
@@ -203,7 +245,7 @@ internal static class ContentFileLoader
             OptionalString(entry, "sourceAssetId"));
     }
 
-    private static FishContentDefinition ParseFish(
+    internal static FishContentDefinition ParseFish(
         string id,
         string displayName,
         JsonElement entry,

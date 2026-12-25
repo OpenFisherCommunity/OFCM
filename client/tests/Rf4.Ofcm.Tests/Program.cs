@@ -11,11 +11,14 @@ var tests = new (string Name, Action Run)[]
     ("cycle is rejected", CycleIsRejected),
     ("data-only mod loads", DataOnlyModLoads),
     ("typed content pack loads", TypedContentPackLoads),
+    ("fish models resolve by stable key and record offset", FishModelsResolveByKey),
+    ("fish archive rejects ambiguous and corrupt entries", FishModelsRejectBadRecords),
     ("chat command registration executes", ChatCommandsExecute),
     ("failed content registration rolls back", FailedContentRegistrationRollsBack),
     ("asset override conflicts are rejected", AssetOverrideConflictsAreRejected),
     ("map identity conflicts are rejected", MapIdentityConflictsAreRejected),
     ("item numeric IDs are allocated and persisted by OFCM", ItemNumericIdsAreAllocatedAndPersisted),
+    ("item numbers follow the active catalog across upgrades", ItemNumbersFollowActiveCatalog),
     ("game api defaults unavailable", GameApiDefaultsUnavailable),
     ("host exposes injected game api", HostExposesInjectedGameApi),
     ("reflection scene reader reads scene", ReflectionSceneReaderReadsScene),
@@ -44,6 +47,8 @@ var tests = new (string Name, Action Run)[]
     ("manifest parses native client patch", ManifestParsesNativeClientPatch),
     ("managed scenes are planned without mod-owned build indexes", ManagedScenesArePlannedWithoutModBuildIndexes),
     ("native client patch applies and restores", NativeClientPatchAppliesAndRestores),
+    ("native replacement keeps previous set and upgrades v1 ownership", NativeSwitchPreservesBaseline),
+    ("interrupted native switch recovers without overwriting external edits", NativeCrashRecoveryIsRepeatable),
     ("native qdp patch applies and restores", NativeQdpLiteralPatchAppliesAndRestores),
     ("native client patch rejects conflicting targets", NativeClientPatchRejectsConflictingTargets),
     ("manifest rejects native hook without target", ManifestRejectsNativeHookWithoutTarget),
@@ -307,6 +312,61 @@ static void ItemNumericIdsAreAllocatedAndPersisted()
             new Dictionary<string, int>());
         AssertTrue(collision.ByContentId.Values.Distinct().Count() == items.Length);
         AssertTrue(!collision.ByContentId.Values.Contains(16434));
+    });
+}
+
+static void ItemNumbersFollowActiveCatalog()
+{
+    WithTempRoot(root =>
+    {
+        var mods = Path.Combine(root, "mods");
+        var dir = Path.Combine(mods, ".ofcm", "content");
+        Directory.CreateDirectory(dir);
+        var path = Path.Combine(dir, "item-bindings.json");
+        const string legacy = "{\"schema\":1,\"nextCandidate\":99999,\"items\":[{\"contentId\":\"b\",\"systemId\":\"sys_b\",\"numericId\":12},{\"contentId\":\"d\",\"systemId\":\"sys_d\",\"numericId\":98}]}";
+        File.WriteAllText(path, legacy);
+        ItemContentDefinition Make(string key) => new(key, "sys_" + key, key, 1);
+        ItemNumericIdAllocation Plan(params string[] keys) =>
+            ItemNumericIdAllocator.Allocate(mods, keys.Select(Make).ToArray(), new[] { 10 }, new Dictionary<string, int>());
+        var both = Plan("a", "b", "c");
+        AssertEqual(12, both.BySystemId["sys_b"]);
+        AssertEqual(11, both.BySystemId["sys_a"]);
+        AssertEqual(13, both.BySystemId["sys_c"]);
+        AssertEqual(legacy, File.ReadAllText(path));
+        AssertEqual(2, both.State.Schema);
+        AssertEqual(1, both.State.Inactive.Count);
+        ItemNumericIdAllocator.Commit(mods, both.State);
+        var only = Plan("c");
+        AssertEqual(11, only.ByContentId["c"]);
+        AssertEqual(3, only.State.Inactive.Count);
+        ItemNumericIdAllocator.Commit(mods, only.State);
+        var back = Plan("c", "b", "a");
+        AssertEqual(11, back.ByContentId["c"]);
+        AssertEqual(12, back.ByContentId["b"]);
+        AssertEqual(13, back.ByContentId["a"]);
+        ItemNumericIdAllocator.Commit(mods, Plan().State);
+        var catalog = ItemNumericIdAllocator.Allocate(mods, new[] { Make("c"), Make("a") }, new[] { 10, 10 },
+            new Dictionary<string, int> { ["sys_c"] = 4, ["sys_other"] = 15 });
+        AssertEqual(4, catalog.ByContentId["c"]);
+        AssertEqual(16, catalog.ByContentId["a"]);
+        AssertEqual(17, catalog.State.NextCandidate);
+        var last = File.ReadAllText(path);
+        void Reject(Action attempt)
+        {
+            try { attempt(); }
+            catch (InvalidDataException) { return; }
+            throw new Exception("Invalid allocation was accepted");
+        }
+        Reject(() => Plan("a", "A"));
+        Reject(() => ItemNumericIdAllocator.Allocate(mods, new[] { new ItemContentDefinition("z", "sys_a", "z", 1) },
+            new[] { 10 }, new Dictionary<string, int>()));
+        Reject(() => ItemNumericIdAllocator.Allocate(mods, new[] { new ItemContentDefinition("a", "sys_a", "a", 2) },
+            new[] { 10 }, new Dictionary<string, int>()));
+        Reject(() => ItemNumericIdAllocator.Allocate(mods, new[] { Make("a"), Make("b") },
+            new[] { 10 }, new Dictionary<string, int> { ["sys_a"] = 3, ["sys_b"] = 3 }));
+        Reject(() => ItemNumericIdAllocator.Allocate(mods, new[] { Make("a") },
+            new[] { int.MaxValue }, new Dictionary<string, int>()));
+        AssertEqual(last, File.ReadAllText(path));
     });
 }
 
@@ -2012,6 +2072,106 @@ static void ManagedScenesArePlannedWithoutModBuildIndexes()
     });
 }
 
+static void NativeSwitchPreservesBaseline()
+{
+    WithTempRoot(root =>
+    {
+        var game = Path.Combine(root, "game");
+        var data = Directory.CreateDirectory(Path.Combine(game, "rf4_x64_Data")).FullName;
+        const string key = "rf4_x64_Data/level29";
+        var target = Path.Combine(data, "level29");
+        var candidate = Path.Combine(root, "source");
+        File.WriteAllText(target, "original");
+        var original = Sha256Hex(target);
+        NativeClientPatchPlan MakePlan(string owner, string content)
+        {
+            File.WriteAllText(candidate, content);
+            return new NativeClientPatchPlan
+            {
+                Files = new[] { new NativeClientPatchEntry
+                {
+                    Id = owner + ".level", OwnerModId = owner, SourcePath = candidate,
+                    TargetPath = target, TargetRelativePath = key,
+                    TargetSha256 = Sha256Hex(candidate), BaseSha256 = original
+                }},
+                Resources = new[] { new NativeResourceClaim(key, "", "file", owner, owner + ".level") }
+            };
+        }
+        var first = NativeClientPatchService.Apply(MakePlan("first", "alpha"), game);
+        AssertTrue(first.Ok && first.Changed);
+        var path = first.StatePath!;
+        var before = File.ReadAllText(path);
+        var second = MakePlan("second", "beta");
+        File.WriteAllText(candidate, "changed after planning");
+        AssertTrue(!NativeClientPatchService.Reconcile(second, game).Ok);
+        File.Delete(candidate);
+        AssertTrue(!NativeClientPatchService.Reconcile(second, game).Ok);
+        AssertEqual("alpha", File.ReadAllText(target));
+        AssertEqual(before, File.ReadAllText(path));
+        // A claim that acquired an index during preparation is insufficient by itself.
+        var incomplete = new NativeClientPatchPlan
+        {
+            ManagedScenes = new[] { new NativeManagedSceneClaim
+            {
+                OwnerModId = "second", SceneName = "island", BuildIndex = 29, TargetRelativePath = key
+            }}
+        };
+        AssertTrue(!NativeClientPatchService.Reconcile(incomplete, game).Ok);
+        AssertEqual(before, File.ReadAllText(path));
+        var legacy = System.Text.Json.Nodes.JsonNode.Parse(before)!.AsObject();
+        legacy["schema"] = 1;
+        legacy.Remove("resources");
+        File.WriteAllText(path, legacy.ToJsonString());
+        var takeover = MakePlan("second", "alpha");
+        var changed = NativeClientPatchService.Reconcile(takeover, game);
+        AssertTrue(changed.Ok && changed.Changed);
+        AssertEqual(first.BackupDirectory!, changed.BackupDirectory!);
+        var next = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!;
+        AssertEqual(2, next["schema"]!.GetValue<int>());
+        AssertEqual("second", next["resources"]![0]!["ownerModId"]!.GetValue<string>());
+        AssertEqual("second", next["files"]![0]!["ownerModId"]!.GetValue<string>());
+        var same = NativeClientPatchService.Reconcile(takeover, game);
+        AssertTrue(same.Ok && !same.Changed);
+        AssertTrue(NativeClientPatchService.Restore(game).Ok);
+        AssertEqual("original", File.ReadAllText(target));
+    });
+}
+
+static void NativeCrashRecoveryIsRepeatable()
+{
+    WithTempRoot(root =>
+    {
+        var native = Directory.CreateDirectory(Path.Combine(root, ".ofcm", "native")).FullName;
+        var id = Guid.NewGuid().ToString("N");
+        var scratch = Directory.CreateDirectory(Path.Combine(native, "staging", id)).FullName;
+        var journal = Path.Combine(native, "pending.json");
+        var data = Directory.CreateDirectory(Path.Combine(root, "rf4_x64_Data")).FullName;
+        var target = Path.Combine(data, "level29");
+        var created = Path.Combine(data, "level30");
+        var saved = Path.Combine(scratch, "0.old");
+        File.WriteAllText(saved, "last known set");
+        File.WriteAllText(target, "new set");
+        File.WriteAllText(created, "new scene");
+        var changes = new object[] {
+            new { target = "rf4_x64_Data/level29", before = Sha256Hex(saved), after = Sha256Hex(target) },
+            new { target = "rf4_x64_Data/level30", before = (string?)null, after = Sha256Hex(created) }
+        };
+        File.WriteAllText(journal, JsonSerializer.Serialize(new { id, changes }));
+        AssertTrue(NativeClientPatchService.Verify(root).Single().StartsWith("Recovery pending"));
+        File.WriteAllText(target, "other program");
+        AssertTrue(!NativeClientPatchService.Recover(root).Ok);
+        AssertEqual("other program", File.ReadAllText(target));
+        AssertTrue(File.Exists(journal) && File.Exists(saved) && !File.Exists(created));
+        File.WriteAllText(target, "new set");
+        var recovered = NativeClientPatchService.Recover(root);
+        AssertTrue(recovered.Ok && recovered.Changed);
+        AssertEqual("last known set", File.ReadAllText(target));
+        AssertTrue(!File.Exists(journal) && !Directory.Exists(scratch));
+        var repeated = NativeClientPatchService.Recover(root);
+        AssertTrue(repeated.Ok && !repeated.Changed);
+    });
+}
+
 static void NativeClientPatchAppliesAndRestores()
 {
     WithTempRoot(root =>
@@ -2263,6 +2423,63 @@ static void WriteUvarint(Stream stream, ulong value)
 
 static string Sha256Hex(string path) =>
     Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(path))).ToLowerInvariant();
+
+static byte[] ModelArchive(params string[] ids)
+{
+    using var bytes = new MemoryStream();
+    using var w = new BinaryWriter(bytes);
+    w.Write(0x3646494c);
+    w.Write(ids.Length);
+    foreach (var key in ids)
+    {
+        foreach (var value in new[] { key, "鱼名" + key, "说明" })
+        {
+            var data = System.Text.Encoding.UTF8.GetBytes(value);
+            w.Write(data.Length);
+            w.Write(data);
+        }
+        const int size = 2048;
+        w.Write(size);
+        w.Write(30);
+        w.Write(90);
+        w.Write(size - 16 - 30 * 32 - 90 * 4);
+        w.Write(0);
+        w.Write(new byte[size - 16]);
+    }
+    return bytes.ToArray();
+}
+
+static void FishModelsResolveByKey() => WithTempRoot(root =>
+{
+    string path = Path.Combine(root, "fauna.bin");
+    File.WriteAllBytes(path, ModelArchive("z.white", "reef_7", "b-2"));
+    var index = FishModelArchive.Index(path);
+    AssertEqual(3, index.Count);
+    AssertEqual("鱼名reef_7", index["reef_7"].Name);
+    AssertTrue(index["z.white"].Start < index["b-2"].Start);
+    using var record = index["reef_7"].Open();
+    AssertEqual(index["reef_7"].Start, record.BaseStream.Position);
+    AssertEqual(30, record.ReadInt32());
+    AssertEqual(90, record.ReadInt32());
+});
+
+static void FishModelsRejectBadRecords() => WithTempRoot(root =>
+{
+    var path = Path.Combine(root, "sample.bin");
+    var valid = ModelArchive("fish42");
+    var malformed = (byte[])valid.Clone();
+    BitConverter.GetBytes(int.MaxValue).CopyTo(malformed, malformed.Length - 2048);
+    var excessive = (byte[])valid.Clone();
+    BitConverter.GetBytes(int.MaxValue).CopyTo(excessive, 4);
+    foreach (var bytes in new[] { ModelArchive("a", "A"), ModelArchive("../fish"), valid[..^1],
+        valid.Concat(new byte[] { 1 }).ToArray(), valid[..2], ModelArchive(), malformed, excessive })
+    {
+        File.WriteAllBytes(path, bytes);
+        try { FishModelArchive.Index(path); }
+        catch (Exception error) when (error is InvalidDataException or EndOfStreamException) { continue; }
+        throw new Exception("Bad model archive accepted");
+    }
+});
 
 static void WithTempRoot(Action<string> action)
 {
