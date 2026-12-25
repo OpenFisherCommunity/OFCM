@@ -43,6 +43,33 @@ CC BY 4.0 本身允许商业使用。如果商业服务器或收费分发需要�
 
 将成品 ZIP 解压到离线副本的 `Mods/OFCM/community.example.demo/`。Native 示例位于 `samples/native-basic`，头文件位于 `sdk/native/include`。
 
+## 导出到 RF4 Hub
+
+在上面创建的示例工程中，按项目类型选择一条命令。只有需要兼容旧版 Hub 时才需要加 `--hub-compatible`。普通构建和打包命令依然可用。
+
+```powershell
+# C# 工程
+& $dev build .\Demo .\Demo-hub.zip --hub-compatible --json
+# 声明式内容目录
+& $dev pack .\Catalog .\Catalog-hub.zip --hub-compatible --json
+if ($LASTEXITCODE) { throw '请先处理导出错误' }
+& $dev check .\Catalog-hub.zip --json
+```
+
+导出器只改临时副本。它补齐省略的内容 ID，展开地图键和鱼种引用，并为双端装备补齐物品条目。报告的 `export.expandedIds` 记录新增 ID 数量。双端包请使用同一份成品，按最终内容核对契约摘要。需要签名时，先做兼容导出，再解压签名并用普通 `pack` 重新打包。
+
+1. 退出游戏，在 RF4 Hub 打开「MOD 中心」→「导入本地包」→「选择 ZIP 或 mod.json」。
+2. 选择导出的 ZIP，在「本地储备」核对版本。添加到目标环境并启用，同一 ID 只选一个版本。
+3. 启动离线环境，检查该环境的 `BepInEx/LogOutput.log` 是否出现对应 Mod 的 `loaded` 记录。回退前先退出游戏，再换回原包。
+
+| 现象 | 处理 |
+|---|---|
+| 找不到 SDK 引用 | 解压完整 SDK，保留 `bin`、`build`、`ref` 和 `templates` 目录。 |
+| 提示选择新的 ZIP | 使用已存在的输出目录，指定新的文件名，放在待打包目录外。 |
+| Hub 无法识别内容 | 检查 ZIP 根目录是否直接包含 `mod.json`，把内容列表放入 `client.contentFiles` 或 `server.contentFiles`，再导出。 |
+| 已有签名，导出被拒绝 | 使用未签名的原始目录导出，完成修改后重新签名。 |
+| 已收录但游戏中没有生效 | 确认环境已启用该版本，检查依赖和游戏版本，查看客户端 `doctor --json` 的 `issues`。 |
+
 ## 将已有 C# 工程迁移到 SDK
 
 使用含 `build/Ofcm.Mod.props` 的完整 SDK。移除指向 OFCM 源码的 `ProjectReference` 或手写的 API 引用，将以下内容放入 `net6.0` 工程的 `<Project>` 内。多个 Mod 共用构建配置时，也可以在专用于这些 Mod 的 `Directory.Build.props` 中导入一次。

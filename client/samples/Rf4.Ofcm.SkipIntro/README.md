@@ -13,13 +13,13 @@
 |---|---|
 | 逐帧驱动 | Harmony postfix 补丁 `RF4.Client.Settings.ScreenResolutionController.Update` |
 | 请求加载目标场景 | 取 `GameController.m_levelLoader`，调用游戏自己的 `dbdpnlcfbmb("login_scene", null, null)` |
-| 完成切换 | `SceneManager.GetSceneByName` 确认 `login_scene.isLoaded` 后，`SetActiveScene(login_scene)` + `UnloadSceneAsync("start_scene")` |
+| 完成切换 | 等待游戏激活开场场景，连续两次轮询确认登录场景已就绪后切换，再卸载开场场景。 |
 
 `start_scene` 被卸载后，开场 UI、光敏提示与视频对话框随场景一起消失，游戏自己创建的
 登录界面直接显示；`root_scene`（GameController / 全局资源）始终保留，资源预加载
 逻辑不受影响。
 
-补丁失败或 15 秒内无法请求加载目标场景时自动回退：开场照常播放，但对命中
+请求加载和等待场景就绪分别有 15 秒超时。超时或切换失败时保留开场流程，视频补丁可用时对命中
 `OP_logo` 的播放器 `Play()` 做快进（`VideoPlayer.playbackSpeed` 拉高 / AVPro
 `Seek` 到结尾），不会卡在等视频结束。
 
@@ -63,6 +63,19 @@
 
 ## 安装
 
+1.4.4 面向 RF4 4.0.25034 和 OFCM 0.9.0。退出游戏，在 RF4 Hub 的「MOD 中心」选择「导入本地包」，选择完整 ZIP，再把它添加到目标环境并启用。升级时只保留一个同 ID 的版本。
+
+作者在仓库根目录用本版 SDK 打包，按实际路径设置 `$dev`。
+
+```powershell
+$dev = 'D:\Tools\OFCM-SDK\bin\ofcm-dev.exe'
+& $dev build .\client\samples\Rf4.Ofcm.SkipIntro .\SkipIntro.zip --hub-compatible
+if ($LASTEXITCODE) { throw '请检查构建错误' }
+& $dev check .\SkipIntro.zip --json
+```
+
+### 手动验证
+
 1. 客户端已安装 OFCM（BepInEx 6 IL2CPP 宿主，`BepInEx/plugins/OFCM/`）。
 2. 构建本目录，把输出（`Rf4.Ofcm.SkipIntro.dll` + `mod.json`）拷到
    `Mods/OFCM/community.ofcm.skip-intro/`。
@@ -70,11 +83,13 @@
 
 ```text
 Skip intro 已安装：...；开场加速补丁=1。
-Skip intro: +1152ms 已请求加载 login_scene。
-Skip intro: +1881ms 已切换活动场景为 login_scene 并卸载 start_scene（setActive=True, unload=True）。
+Skip intro +1152ms 已请求加载 login_scene。
+Skip intro +1881ms 已激活 login_scene，已请求卸载 start_scene。
 ```
 
-构建：
+在 `BepInEx/LogOutput.log` 核对 `loaded 1.4.4`。若仍显示片头，确认当前环境与 `skipToLogin` 设置。若场景切换异常，先把 `skipToLogin` 设为 `false`，只使用视频快进，或退出并停用此 Mod。
+
+本地调试构建
 
 ```powershell
 dotnet build .\client\samples\Rf4.Ofcm.SkipIntro\Rf4.Ofcm.SkipIntro.csproj -c Debug
