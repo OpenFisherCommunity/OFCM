@@ -84,6 +84,10 @@ git -C D:\Code\rf4_server_simulator checkout --detach $pin
 .\server\overlay\apply.ps1 -Target ..\rf4_server_simulator -CheckOnly
 ```
 
+## 策略与包扫描缓存
+
+网关的策略、包内容（`LoadContent`）和 RPC 服务端对象包集合在首次请求时一次扫描并缓存，不再每条 RPC 请求重扫与哈希 Mod 文件。管理端安装、卸载、启停或恢复 Mod（`markModsChanged`）会使缓存失效，下一次策略、握手或 RPC 请求使用新结果；主服 sidecar 的重启要求仍由管理端原提示说明。
+
 ## 双端内容包的版本检查
 
 服务端部分启用时，握手策略会识别顶层 `contentFiles` 和已启用的 `client.contentFiles`。省略 `client.enabled` 时按启用处理。两处同时声明时，同一个 Mod 只列一次。

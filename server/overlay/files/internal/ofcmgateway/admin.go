@@ -128,6 +128,7 @@ func (h *Handler) markModsChanged() {
 	h.modChangeMu.Lock()
 	h.modChangePending = true
 	h.modChangeMu.Unlock()
+	h.invalidatePolicyCache()
 }
 
 func (h *Handler) modsChangedPending() bool {
