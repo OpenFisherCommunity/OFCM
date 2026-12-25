@@ -67,6 +67,7 @@ if ($LASTEXITCODE -ne 0) { $report.issues | Format-Table code,path,modId,message
 Enabled = true
 ModsDirectory = Mods\OFCM
 GameVersion = 4.0.25034
+GameAssemblySha256 =
 
 [Diagnostics]
 EnableLegacyGenericAssetLoaders = false
@@ -82,6 +83,8 @@ AllowUntrustedServerCertificate = false
 ```
 
 `HandshakeUrl` 没有默认生产地址。启用协商前必须明确配置自己的模拟器地址。Loopback 调试可使用自签名证书；远程地址应固定证书指纹，除非你明确接受风险。
+
+`GameAssemblySha256` 默认留空，此时仍严格校验内置 `4.0.25034` 原版 `GameAssembly.dll` 哈希且只放行 `GameVersion = 4.0.25034`。私服或测试客户端（例如公钥补丁后的独立测试副本、其他游戏版本）可显式填入该构建 `GameAssembly.dll` 的 64 位十六进制 SHA-256：填入后每次启动仍会严格核对实际文件哈希，不匹配或格式非法都会拒绝加载，不会关闭完整性校验。
 
 资源覆盖默认按需安装非泛型加载入口。没有覆盖或独立小地图时跳过拦截。独立场景、预览和场景挂件可直接从 Mod 包读取。
 仅通过泛型加载器请求的鱼、钓具模型或纸地图可能回退到原版或缺失。旧泛型拦截仅供隔离环境诊断，
