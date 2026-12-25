@@ -24,7 +24,7 @@ internal sealed partial class BepInExContentRuntime
                 var anchor = TransformPath.Resolve(binding.Id, binding.AnchorPath, roots, t => t.name, Children);
                 if (_assetService.LoadAsset(binding.AssetId) is not Il2CppObjectBase value)
                     throw new InvalidDataException($"Missing asset '{binding.AssetId}'.");
-                if (SceneManager.GetActiveScene().handle != scene.handle) return;
+                if (SceneHandleCompat.Get(SceneManager.GetActiveScene()) != SceneHandleCompat.Get(scene)) return;
                 switch (binding.Target)
                 {
                     case "image":
@@ -42,7 +42,7 @@ internal sealed partial class BepInExContentRuntime
                         raw.texture = texture;
                         break;
                     case "audioSource":
-                        BindAudio(Unique<AudioSource>(anchor), Require<AudioClip>(value), binding, scene.handle);
+                        BindAudio(Unique<AudioSource>(anchor), Require<AudioClip>(value), binding, SceneHandleCompat.Get(scene));
                         break;
                 }
             }
@@ -77,7 +77,7 @@ internal sealed partial class BepInExContentRuntime
             source.clip = oldClip;
             if (binding.Loop == source.loop) source.loop = oldLoop;
             if (wasPlaying && oldClip && source.isActiveAndEnabled &&
-                SceneManager.GetActiveScene().handle == handle) source.Play();
+                SceneHandleCompat.Get(SceneManager.GetActiveScene()) == handle) source.Play();
         });
         source.clip = clip;
         if (wasPlaying) source.Stop();
