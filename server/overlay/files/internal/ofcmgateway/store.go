@@ -218,6 +218,28 @@ func (s *Persistence) SaveOfcmBinding(ctx context.Context, binding ofcmcontent.B
 	return s.saveLoginBinding(ctx, binding, ttl, 0, 0)
 }
 
+// RenewOfcmBindingIfNeeded 在绑定仍有效但剩余有效期不足 TTL 一半时原子顺延 expires_at。
+// 只更新 accepted=1 且未过期的行，不改 content_hash / mods_json，已过期绑定不会被复活。
+func (s *Persistence) RenewOfcmBindingIfNeeded(ctx context.Context, userID int64, ttl time.Duration) (bool, error) {
+	if s == nil || s.db == nil || s.db.SQL == nil {
+		return false, fmt.Errorf("OFCM store unavailable")
+	}
+	if ttl <= 0 {
+		ttl = defaultOfcmHandshakeTTL
+	}
+	now := time.Now()
+	nowSec := float64(now.Unix())
+	res, err := s.db.SQL.ExecContext(ctx, `
+		UPDATE gw_ofcm_binding SET expires_at=?, updated_at=?
+		WHERE userid=? AND accepted=1 AND expires_at>=? AND expires_at<?`,
+		float64(now.Add(ttl).Unix()), nowSec, userID, nowSec, float64(now.Add(ttl/2).Unix()))
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
 func (s *Persistence) saveLoginBinding(ctx context.Context, binding ofcmcontent.Binding, ttl time.Duration, epoch int64, expected int) error {
 	if s == nil || s.db == nil || s.db.SQL == nil {
 		return fmt.Errorf("OFCM store unavailable")
