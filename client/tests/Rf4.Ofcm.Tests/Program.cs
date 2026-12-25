@@ -153,7 +153,10 @@ var tests = new (string Name, Action Run)[]
     ("native panel shutdown settles requests even during enqueue", NativePanelShutdownResolvesPendingRequests),
     ("native panel opens matching object", NativePanelOpensMatchingObject),
     ("native cafe uses static action", NativeCafeUsesStaticAction),
-    ("Mod state refresh and CAS update", ModStateRefreshAndCasUpdate)
+    ("Mod state refresh and CAS update", ModStateRefreshAndCasUpdate),
+    ("client game symbols profile mapping", ClientGameSymbolsProfileMapping),
+    ("client token capture method matching", ClientTokenCaptureMethodMatching),
+    ("client symbol profile does not cache negative before assembly load", ClientSymbolProfileNegativeNotCached)
 };
 
 var failures = 0;
@@ -2544,6 +2547,111 @@ static void StaleBindings()
         }
         throw new Exception("Stale binding writer accepted.");
     });
+}
+
+static void ClientGameSymbolsProfileMapping()
+{
+    var expected25696 = new Dictionary<string, string>
+    {
+        ["ggpihadkneh"] = "JIIIIJIJJJJIJIJJJJJIJJIIJIIIJJJIJIJIIIIJJJIJIJI",
+        ["jjpjbijlcgl"] = "IJIJIIIJJJJIJJIJIIIIJJJJIIIIIIIJJJIIIJIJJIIIIJI",
+        ["nnfmkefpbdi"] = "JJIJJIJIJIIIJIIIJJJJJJIIJJJIIJIIJJJJJJIJJJJIIII",
+        ["chjdjiohcbo"] = "IJJJJJJIJJIJJJIJIJIJIIJIIIJJIIIIIJJJIJIJIJIJJII",
+        ["kdnajnloahj"] = "IIJJIJJJJJIIIIIJJJJIIIIJIIIJJJIIIJIJJJIIJJJJIJJ",
+        ["pgohfpicjjd"] = "JIIJIIIIIIIIIIIJJJIIIIJJJJJIIJIJJIIJJIIJIIIJJJJ",
+        ["lcoiijaoppd"] = "IJJIJJJIJIJJJJJJJJJIIJIJIJIIJJIIJIJJJJIIJJIJJIJ",
+        ["jjflnmdjdeh"] = "IJJIJJJJIJIJIJIJIJJIIIJJJJJIJJJJIJJIJIIIIIJIIJI",
+        ["nnpnjehminp"] = "JIIJJJIJJJIJIJIIIJJIIIIJJJJJJIIIJJJIIJIJIIIIJIJ",
+        ["ehjeienekge"] = "JJIIIJIJJJJIJIIIIJIIJIIJJIIIJJIJJJJJJIJIIJIIIJI",
+        ["gegnmcbngjg"] = "JIIJIIIIIJJIJIJJIJJIJJJJIIJIJIIJJIJJIJJJJIJIIIJ",
+        ["dhjnaahddhd"] = "IJJJIIJJJJIJIIJIJIJIIIJJIJIJIIJJIJIJJIIJJJJIIII",
+        ["clllmakjgcg"] = "IJIJIJJJIJJIJIIIIJJJIJIIJIJJIIJIIIJIIJIJJJJJIII",
+        ["khlnaplhjbe"] = "JIJIIIIIJIJJIIJJJIIIJIJJJJIJIIIJIJIIIIJIIIJJJIJ",
+        ["donpgkimldc"] = "IIIJJIJIJJIIIJIIIJIIJJJIJIIIJIIIIJIIIIJIJIJJIII",
+        ["abnpfjldhld"] = "JIJIJJJJIJJIIJJIJIIIIIIIJJJIIIJIIJIJIIIJIIJIIJJ",
+        ["nnfagicdine"] = "IIJJJIIJIJJJJJJIIIJJJJIJJIJJJJIJJIIJIIJIJJJIJJI",
+        ["npjbloigmen"] = "IJJJIJJJJIIJIJJIIJJJIIJIIIJIJJJJJJIJIJIIIJIJIIJ",
+        ["chfafilgifj"] = "JIJIIJIIIIJJIJJJJJJJIIIJJIJIIJJJIIJJIJJIIJIJJIJ",
+        ["iofbjlaadfg"] = "IJIJJIIJIJJIJIJJIJIJIIJJJIJIJJJJJJIJIJJIJJIIIJJ",
+    };
+    foreach (var (canonical, mapped25696) in expected25696)
+    {
+        AssertEqual(canonical, OfcmGameSymbols.MapCore(false, canonical));
+        AssertEqual(mapped25696, OfcmGameSymbols.MapCore(true, canonical));
+    }
+    // Intentionally unmapped on 4.0.25696: legacy generic by-id method is skipped explicitly on that profile.
+    AssertEqual("gccllnckgck", OfcmGameSymbols.MapCore(true, "gccllnckgck"));
+    AssertEqual("systemId", OfcmGameSymbols.MapCore(true, "systemId"));
+    AssertEqual("Value", OfcmGameSymbols.MapCore(true, "Value"));
+
+    // 25696-mapped paths exercised against representative member shapes (reflection lookup by mapped name).
+    var meta = new FakeAssetMeta();
+    var metaName = OfcmGameSymbols.MapCore(true, "mnaoppceedb");
+    var metaProp = meta.GetType().GetProperty(metaName, System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
+    AssertTrue(metaProp is not null);
+    AssertEqual("asset-by-meta-id", metaProp!.GetValue(meta) as string);
+
+    var fishStatic = typeof(FakeFishCollection).GetProperty(OfcmGameSymbols.MapCore(true, "ehjeienekge"), System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
+    AssertTrue(fishStatic is not null);
+    AssertTrue(ReferenceEquals(fishStatic!.GetValue(null), FakeFishCollection.Instance));
+
+    var widget = new FakePreviewWidget();
+    var keyProp = widget.GetType().GetProperty(OfcmGameSymbols.MapCore(true, "gegnmcbngjg"), System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
+    var texProp = widget.GetType().GetProperty(OfcmGameSymbols.MapCore(true, "dhjnaahddhd"), System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
+    AssertTrue(keyProp is not null && texProp is not null);
+    AssertEqual("UI/textures/Maps/preview.png", keyProp!.GetValue(widget) as string);
+
+    // Chat factory lookup mirrors BepInExChatCommandBridge: filter by mapped method name + exact (level, string, time) overload.
+    var lvlType = typeof(FakeChatLevel);
+    var timeType = typeof(FakeChatTime);
+    AssertEqual("2", ((int)Enum.Parse(lvlType, OfcmGameSymbols.MapCore(true, "nnfagicdine"))).ToString());
+    AssertEqual("0", ((int)Enum.Parse(timeType, OfcmGameSymbols.MapCore(true, "npjbloigmen"))).ToString());
+    var factory = typeof(FakeChatMessage).GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)
+        .Where(m => m.Name == OfcmGameSymbols.MapCore(true, "abnpfjldhld"))
+        .Where(m => { var p = m.GetParameters(); return p.Length == 3 && p[0].ParameterType == lvlType && p[1].ParameterType == typeof(string) && p[2].ParameterType == timeType; })
+        .ToArray();
+    AssertEqual(1, factory.Length);
+}
+
+static void ClientTokenCaptureMethodMatching()
+{
+    var rpcType = typeof(FakeTokenRpc);
+    var methods = rpcType.GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
+
+    // 25034 branch: only canonical name "dcekhfpjehi" with >=3 params and param[2] == string.
+    var dce = typeof(FakeTokenRpc25034).GetMethod("dcekhfpjehi")!;
+    AssertTrue(OfcmGameSymbols.IsTokenCaptureMethod(typeof(FakeTokenRpc25034), dce, profile25696Override: false));
+    AssertTrue(!OfcmGameSymbols.IsTokenCaptureMethod(typeof(FakeTokenRpc25034), dce, profile25696Override: true));
+    var nonTarget = methods.First(m => m.Name.StartsWith("IJIIJJJ"));
+    AssertTrue(!OfcmGameSymbols.IsTokenCaptureMethod(rpcType, nonTarget, profile25696Override: false));
+
+    // 25696 branch: exact verified names + signature match exactly the 2 real overloads.
+    var matched25696 = methods.Where(m => OfcmGameSymbols.IsTokenCaptureMethod(rpcType, m, profile25696Override: true)).ToList();
+    AssertEqual(OfcmGameSymbols.TokenCaptureMethodNames25696.Count(), matched25696.Count);
+    AssertEqual(2, matched25696.Count);
+    foreach (var m in matched25696) AssertTrue(m.GetParameters().Length == 6 && m.GetParameters()[2].ParameterType == typeof(string));
+
+    // Non-static and wrong 3rd-parameter methods rejected under both profiles.
+    var instanceMethod = typeof(FakeTokenRpc25034).GetMethod("InstanceHelper")!;
+    AssertTrue(!OfcmGameSymbols.IsTokenCaptureMethod(typeof(FakeTokenRpc25034), instanceMethod, profile25696Override: false));
+}
+
+static void ClientSymbolProfileNegativeNotCached()
+{
+    // Pure resolver: a negative lookup now does not prevent a later positive lookup.
+    var calls = 0;
+    bool Probe() { calls++; return calls > 1; }
+    AssertTrue(!OfcmGameSymbols.ResolveProfile25696(Probe));
+    AssertTrue(OfcmGameSymbols.ResolveProfile25696(Probe));
+    AssertEqual(2, calls);
+
+    // Full property path: initial Is25696Profile==false must not be permanently cached by Lazy<bool>.
+    AssertTrue(!OfcmGameSymbols.Is25696Profile);
+    var asmName = new System.Reflection.AssemblyName("FakeCatalogAssemblyForProfileProbe");
+    var ab = System.Reflection.Emit.AssemblyBuilder.DefineDynamicAssembly(asmName, System.Reflection.Emit.AssemblyBuilderAccess.Run);
+    var mb = ab.DefineDynamicModule("Main");
+    mb.DefineType("JIIIIJIJJJJIJIJJJJJIJJIIJIIIJJJIJIJIIIIJJJIJIJI", System.Reflection.TypeAttributes.Public).CreateType();
+    AssertTrue(OfcmGameSymbols.Is25696Profile);
 }
 
 static void ProtectedBaselines()
@@ -5726,3 +5834,62 @@ internal sealed class FakeStateTransport : IModRpcTransport, IDisposable
         public void Dispose() => _dispose();
     }
 }
+
+sealed class FakeAssetMeta
+{
+    public string? IIIIJJIIJJJIIIJJIJJIJIJIIJIIJIJIIIIJIIIIIIIJJIJ { get; } = "asset-by-meta-id";
+    public string mnaoppceedb { get; } = "25034-id";
+}
+
+sealed class FakeFishCollection
+{
+    public static FakeFishCollection Instance { get; } = new();
+    public static FakeFishCollection JJIIIJIJJJJIJIIIIJIIJIIJJIIIJJIJJJJJJIJIIJIIIJI { get; } = Instance;
+}
+
+sealed class FakePreviewWidget
+{
+    public string? JIIJIIIIIJJIJIJJIJJIJJJJIIJIJIIJJIJJIJJJJIJIIIJ { get; set; } = "UI/textures/Maps/preview.png";
+    public string? IJJJIIJJJJIJIIJIJIJIIIJJIJIJIIJJIJIJJIIJJJJIIII { get; set; }
+}
+
+enum FakeChatLevel
+{
+    JIJJIJJJJIIIJJIIJJJJ = 0,
+    IIJJJIIJIJJJJJJIIIJJJJIJJIJJJJIJJIIJIIJIJJJIJJI = 2
+}
+
+enum FakeChatTime
+{
+    IJJJIJJJJIIJIJJIIJJJIIJIIIJIJJJJJJIJIJIIIJIJIIJ = 0,
+    Other = 1
+}
+
+sealed class FakeChatMessage
+{
+    public static FakeChatMessage JIJIJJJJIJJIIJJIJIIIIIIIJJJIIIJIIJIJIIIJIIJIIJJ(FakeChatLevel level, string text, FakeChatTime time) => new();
+    public static FakeChatMessage JIJIJJJJIJJIIJJIJIIIIIIIJJJIIIJIIJIJIIIJIIJIIJJ(string text, FakeChatTime time) => new();
+    public static FakeChatMessage OtherOverload(FakeChatLevel level, string text, FakeChatTime time) => new();
+}
+
+
+sealed class Il2CppStringArray { }
+
+
+sealed class FakeTokenRpc
+{
+    public static FakeTokenRpc IJIJJIIIJJIJIJIJIJJIIIIJIJIJIIIJIJIJJJIIJIIIIII(Il2CppStringArray a, int b, string c, string d, bool e, FakeTokenRpc f) => new();
+    public static FakeTokenRpc IJIIJJJIIJIJJJIIIJIIJIIJIJJJIJJIJIJJJJIIJJIIJII(Il2CppStringArray a, int b, string c, string d, bool e, FakeTokenRpc f) => new();
+    // Look-alike decoys that must NOT match tightened 25696 criteria:
+    public static FakeTokenRpc IJIJJIIIJJIJIJIJIJJIIIIJIJIJIIIJIJIJJJIIJIIIIII_Decoy(Il2CppStringArray a, int b, string c, string d, bool e) => new();
+    public static FakeTokenRpc IJIIJJJIIJIJJJIIIJIIJIIJIJJJIJJIJIJJJJIIJJIIJII(int a, int b, string c, string d, bool e, FakeTokenRpc f) => new();
+}
+
+
+sealed class FakeTokenRpc25034
+{
+    public static FakeTokenRpc25034 dcekhfpjehi(string[] args, int mode, string token, string extra = "") => new();
+    public FakeTokenRpc25034 InstanceHelper(string[] args, int mode, string token) => new();
+}
+
+

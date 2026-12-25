@@ -11,13 +11,13 @@ namespace Rf4.Ofcm.BepInEx;
 
 internal sealed partial class BepInExContentRuntime : IDisposable
 {
-    private const string ItemCatalogTypeName = "ggpihadkneh";
-    private const string ItemCatalogDictionaryField = "eionfooedch";
-    private const string ItemCatalogRebuildMethod = "nkjkfcopapo";
-    private const string BaseItemConfigType = "jjpjbijlcgl";
-    private const string LocalizationCatalogTypeName = "nnfmkefpbdi";
-    private const string LocalizationCatalogMemberName = "hdnfafhbdnn";
-    private const string LocalizationItemsMemberName = "nbkhfhenbag";
+    private static string ItemCatalogTypeName => OfcmGameSymbols.Map("ggpihadkneh");
+    private static string ItemCatalogDictionaryField => OfcmGameSymbols.Map("eionfooedch");
+    private static string ItemCatalogRebuildMethod => OfcmGameSymbols.Map("nkjkfcopapo");
+    private static string BaseItemConfigType => OfcmGameSymbols.Map("jjpjbijlcgl");
+    private static string LocalizationCatalogTypeName => OfcmGameSymbols.Map("nnfmkefpbdi");
+    private static string LocalizationCatalogMemberName => OfcmGameSymbols.Map("hdnfafhbdnn");
+    private static string LocalizationItemsMemberName => OfcmGameSymbols.Map("nbkhfhenbag");
     private const string ItemDescriptionTypeName = "RF4.Shared.ItemDescription";
     private static readonly object CatalogCaptureGate = new();
     private static object? _capturedCatalogDictionary;
@@ -1085,6 +1085,7 @@ internal sealed partial class BepInExContentRuntime : IDisposable
 
     private static void SetMember(object instance, string name, object? value)
     {
+        name = OfcmGameSymbols.Map(name);
         var type = instance.GetType();
         var field = FindField(type, name);
         if (field is not null)
@@ -1100,9 +1101,12 @@ internal sealed partial class BepInExContentRuntime : IDisposable
         }
     }
 
-    private static Type? GetMemberType(object instance, string name) =>
-        FindField(instance.GetType(), name)?.FieldType ??
-        FindProperty(instance.GetType(), name)?.PropertyType;
+    private static Type? GetMemberType(object instance, string name)
+    {
+        name = OfcmGameSymbols.Map(name);
+        return FindField(instance.GetType(), name)?.FieldType ??
+               FindProperty(instance.GetType(), name)?.PropertyType;
+    }
 
     private static object? ConvertValue(object? value, Type targetType)
     {
@@ -1173,6 +1177,7 @@ internal sealed partial class BepInExContentRuntime : IDisposable
             return null;
         }
 
+        name = OfcmGameSymbols.Map(name);
         return FindField(instance.GetType(), name)?.GetValue(instance) ??
                FindProperty(instance.GetType(), name)?.GetValue(instance);
     }

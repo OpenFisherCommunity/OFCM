@@ -27,6 +27,7 @@
     <Compile Include="..\..\src\Rf4.Ofcm.BepInEx\MapPlaceReply.cs" Link="MapPlaceReply.cs" />
     <Compile Include="..\..\src\Rf4.Ofcm.BepInEx\Native25034\WaterStopLayout.cs" Link="WaterStopLayout.cs" />
     <Compile Include="..\..\src\Rf4.Ofcm.BepInEx\ItemTemplateCopier.cs" Link="ItemTemplateCopier.cs" />
+    <Compile Include="..\..\src\Rf4.Ofcm.BepInEx\OfcmGameSymbols.cs" Link="OfcmGameSymbols.cs" />
   </ItemGroup>
   <!-- Windows keeps managed entry files mapped for the lifetime of the process. -->
   <Target Name="StageContentProviderFixture" AfterTargets="Build">

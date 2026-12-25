@@ -227,8 +227,9 @@ internal static class OfcmAssetOverridePatch
         }
 
         var type = meta.GetType();
+        var memberName = OfcmGameSymbols.Map("mnaoppceedb");
         var property = type.GetProperty(
-            "mnaoppceedb",
+            memberName,
             BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
         if (property is not null)
         {
@@ -236,7 +237,7 @@ internal static class OfcmAssetOverridePatch
         }
 
         var field = type.GetField(
-            "mnaoppceedb",
+            memberName,
             BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
         return field?.GetValue(meta) as string;
     }

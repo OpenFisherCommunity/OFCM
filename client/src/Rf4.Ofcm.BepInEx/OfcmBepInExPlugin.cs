@@ -471,7 +471,7 @@ public sealed class OfcmBepInExPlugin : BasePlugin
     {
         try
         {
-            var rpcType = FindLoadedType("kdnajnloahj");
+            var rpcType = FindLoadedType(OfcmGameSymbols.Map("kdnajnloahj"));
             if (rpcType is null)
             {
                 Log.LogWarning("OFCM token capture: kdnajnloahj type not found.");
@@ -483,27 +483,24 @@ public sealed class OfcmBepInExPlugin : BasePlugin
                 typeof(OfcmTokenCapturePatch).GetMethod(
                     nameof(OfcmTokenCapturePatch.Prefix),
                     System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!);
-            var patched = 0;
+            var matchedNames = new List<string>();
             foreach (var method in rpcType.GetMethods(
                          System.Reflection.BindingFlags.Public |
                          System.Reflection.BindingFlags.NonPublic |
                          System.Reflection.BindingFlags.Static))
             {
-                if (!string.Equals(method.Name, "dcekhfpjehi", StringComparison.Ordinal))
-                {
-                    continue;
-                }
-
-                var parameters = method.GetParameters();
-                if (parameters.Length >= 3 &&
-                    parameters[2].ParameterType == typeof(string))
+                if (OfcmGameSymbols.IsTokenCaptureMethod(rpcType, method))
                 {
                     _tokenCaptureHarmony.Patch(method, prefix: prefix);
-                    patched++;
+                    matchedNames.Add(method.Name);
                 }
             }
 
-            Log.LogInfo($"OFCM token capture installed: target={rpcType.FullName}, patches={patched}.");
+            if (OfcmGameSymbols.Is25696Profile && matchedNames.Count != OfcmGameSymbols.TokenCaptureMethodNames25696.Count())
+            {
+                Log.LogWarning($"OFCM token capture expected {OfcmGameSymbols.TokenCaptureMethodNames25696.Count()} verified method(s) on 4.0.25696 but matched {matchedNames.Count}: {string.Join(", ", matchedNames)}.");
+            }
+            Log.LogInfo($"OFCM token capture installed: target={rpcType.FullName}, patches={matchedNames.Count}, methods=[{string.Join(", ", matchedNames)}].");
         }
         catch (Exception exception)
         {
@@ -517,7 +514,7 @@ public sealed class OfcmBepInExPlugin : BasePlugin
     {
         try
         {
-            var catalogType = FindLoadedType("ggpihadkneh");
+            var catalogType = FindLoadedType(OfcmGameSymbols.Map("ggpihadkneh"));
             if (catalogType is null)
             {
                 Log.LogWarning("OFCM catalog capture: ggpihadkneh type not found.");
@@ -529,7 +526,7 @@ public sealed class OfcmBepInExPlugin : BasePlugin
                     System.Reflection.BindingFlags.NonPublic |
                     System.Reflection.BindingFlags.Static)
                 .FirstOrDefault(candidate =>
-                    candidate.Name == "nkjkfcopapo" &&
+                    candidate.Name == OfcmGameSymbols.Map("nkjkfcopapo") &&
                     candidate.GetParameters().Length == 1);
             if (method is null)
             {
@@ -567,27 +564,35 @@ public sealed class OfcmBepInExPlugin : BasePlugin
             Log.LogWarning("OFCM legacy generic asset loaders enabled. Shared IL2CPP methods can cause native crashes.");
         try
         {
-            var assetLoaderType = FindLoadedType("pgohfpicjjd");
+            var assetLoaderType = FindLoadedType(OfcmGameSymbols.Map("pgohfpicjjd"));
             OfcmAssetOverridePatch.Service = _assetService;
             _assetOverrideHarmony = new Harmony("community.ofcm.assets");
             var patched = 0;
             if (assetLoaderType == null)
-                Log.LogWarning("OFCM asset override: pgohfpicjjd type not found.");
+                Log.LogWarning("OFCM asset override: asset loader type (pgohfpicjjd) not found.");
             else
             {
-                if (plan.Generic)
+                if (plan.Generic && OfcmGameSymbols.Is25696Profile)
                 {
-                    patched += PatchAssetMethod(assetLoaderType, "lcoiijaoppd", true, 2,
+                    // Explicitly documented degradation on 4.0.25696: legacy generic by-id loader symbol
+                    // ("gccllnckgck") is intentionally unmapped, and legacy generic methods share IL2CPP
+                    // implementations (native crash risk). Skip the whole legacy generic group rather than
+                    // patching a partial subset; metadata-based override below remains fully mapped.
+                    Log.LogWarning("OFCM legacy generic asset loaders are not supported on 4.0.25696 (symbol gccllnckgck unmapped; skipping legacy generic routes). Metadata-based asset override remains active.");
+                }
+                else if (plan.Generic)
+                {
+                    patched += PatchAssetMethod(assetLoaderType, OfcmGameSymbols.Map("lcoiijaoppd"), true, 2,
                         nameof(OfcmAssetOverridePatch.SyncPostfix), prefix: false);
-                    patched += PatchAssetMethod(assetLoaderType, "gccllnckgck", true, 2,
+                    patched += PatchAssetMethod(assetLoaderType, OfcmGameSymbols.Map("gccllnckgck"), true, 2,
                         nameof(OfcmAssetOverridePatch.AsyncByIdPrefix), prefix: true);
-                    patched += PatchAssetMethod(assetLoaderType, "jjflnmdjdeh", true, 3,
+                    patched += PatchAssetMethod(assetLoaderType, OfcmGameSymbols.Map("jjflnmdjdeh"), true, 3,
                         nameof(OfcmAssetOverridePatch.AsyncByBundlePrefix), prefix: true);
-                    patched += PatchAssetMethod(assetLoaderType, "nnpnjehminp", true, 2,
+                    patched += PatchAssetMethod(assetLoaderType, OfcmGameSymbols.Map("nnpnjehminp"), true, 2,
                         nameof(OfcmAssetOverridePatch.AsyncByMetaPrefix), prefix: true);
                 }
                 if (plan.Metadata)
-                    patched += PatchAssetMethod(assetLoaderType, "nnpnjehminp", false, 2,
+                    patched += PatchAssetMethod(assetLoaderType, OfcmGameSymbols.Map("nnpnjehminp"), false, 2,
                         nameof(OfcmAssetOverridePatch.AsyncByMetaNonGenericPrefix), prefix: true);
             }
             if (plan.Minimap)
@@ -704,7 +709,7 @@ public sealed class OfcmBepInExPlugin : BasePlugin
 
         try
         {
-            var sceneType = FindLoadedType("chjdjiohcbo");
+            var sceneType = FindLoadedType(OfcmGameSymbols.Map("chjdjiohcbo"));
             if (sceneType is null)
             {
                 Log.LogWarning("OFCM map compatibility: chjdjiohcbo type not found.");
@@ -716,15 +721,15 @@ public sealed class OfcmBepInExPlugin : BasePlugin
             var patched = 0;
             patched += PatchMapMethod(
                 sceneType,
-                "hpkjgmkmkdf",
+                OfcmGameSymbols.Map("hpkjgmkmkdf"),
                 nameof(OfcmMapCompatibilityPatch.ValidScenePostfix));
             patched += PatchMapMethod(
                 sceneType,
-                "aeeldfdmmhb",
+                OfcmGameSymbols.Map("aeeldfdmmhb"),
                 nameof(OfcmMapCompatibilityPatch.SceneListPostfix));
             patched += PatchMapMethod(
                 sceneType,
-                "mfmfphahkne",
+                OfcmGameSymbols.Map("mfmfphahkne"),
                 nameof(OfcmMapCompatibilityPatch.NewOceanPostfix));
             if (patched == 0)
             {

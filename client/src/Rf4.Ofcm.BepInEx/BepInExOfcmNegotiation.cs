@@ -13,7 +13,7 @@ namespace Rf4.Ofcm.BepInEx;
 
 internal sealed class BepInExOfcmTokenSource : IOfcmTokenSource
 {
-    private static readonly string[] CandidateTypeNames = { "nnfmkefpbdi" };
+    private static string[] EffectiveCandidateTypeNames => new[] { "nnfmkefpbdi", OfcmGameSymbols.Map("nnfmkefpbdi") }.Distinct(StringComparer.Ordinal).ToArray();
     // The game can log out and in without unloading BepInEx. Keep only the
     // current session. Older candidates must never win a later negotiation.
     private static OfcmTokenCandidate? _currentLogin;
@@ -151,6 +151,7 @@ internal sealed class BepInExOfcmTokenSource : IOfcmTokenSource
 
     private static IEnumerable<Type> LoadCandidateTypes()
     {
+        var candidateNames = new HashSet<string>(EffectiveCandidateTypeNames, StringComparer.Ordinal);
         foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
         {
             Type[] assemblyTypes;
@@ -169,7 +170,7 @@ internal sealed class BepInExOfcmTokenSource : IOfcmTokenSource
 
             foreach (var type in assemblyTypes)
             {
-                if (CandidateTypeNames.Contains(type.Name, StringComparer.Ordinal))
+                if (candidateNames.Contains(type.Name))
                 {
                     yield return type;
                 }

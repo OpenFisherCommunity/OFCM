@@ -76,7 +76,7 @@ internal sealed partial class BepInExContentRuntime
                         !_host.Content.TryGet(linked.Id, out var child) || child?.OwnerModId != parent.OwnerModId)
                         throw new InvalidOperationException($"Missing local part {item.Id}.{field.Name}.");
                 }
-                var property = FindProperty(config.GetType(), field.Name);
+                var property = FindProperty(config.GetType(), OfcmGameSymbols.Map(field.Name));
                 if (property?.CanWrite != true || property.DeclaringType?.Assembly != config.GetType().Assembly ||
                     !typeof(Il2CppObjectBase).IsAssignableFrom(property.PropertyType))
                     throw new InvalidOperationException($"Invalid part slot {key}.{field.Name}.");
@@ -105,7 +105,7 @@ internal sealed partial class BepInExContentRuntime
         {
             if (pair.Key is "iofbjlaadfg" or "chfafilgifj" or "mgkfaekpnoj")
                 throw new InvalidOperationException($"Reserved identity field: {item.SystemId}.{pair.Key}.");
-            var member = FindProperty(config.GetType(), pair.Key);
+            var member = FindProperty(config.GetType(), OfcmGameSymbols.Map(pair.Key));
             if (member is null || !member.CanWrite || member.DeclaringType?.Assembly != config.GetType().Assembly)
                 throw new InvalidOperationException($"Unknown config field: {item.SystemId}.{pair.Key}.");
             var type = member.PropertyType;
