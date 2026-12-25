@@ -2725,10 +2725,10 @@ index 921d3e90..ee1a8fd7 100644
  	}
  	if legacy > 0 {
 diff --git a/internal/store/repos2.go b/internal/store/repos2.go
-index 21c2e081..509abaef 100644
+index 21c2e08..afd609e 100644
 --- a/internal/store/repos2.go
 +++ b/internal/store/repos2.go
-@@ -434,31 +434,41 @@ func (d *DB) DeleteItems(ctx context.Context, guid []string) error {
+@@ -434,31 +434,43 @@ func (d *DB) DeleteItems(ctx context.Context, guid []string) error {
  func (d *DB) CountItemsByContainers(ctx context.Context, uid int64, containers []string) (int64, error) {
  	var n int64
  	q, args := placeholders(`SELECT COUNT(*) FROM item WHERE uid=? AND container IN (`, containers, ")")
@@ -2777,11 +2777,13 @@ index 21c2e081..509abaef 100644
 -
 -func (d *DB) itemGUIDs(ctx context.Context, q string, args ...any) ([]string, error) {
 -	rows, err := d.SQL.QueryContext(ctx, q, args...)
-+	rows, err := d.SQL.QueryContext(ctx, `SELECT guid FROM item WHERE uid=? AND container=? AND type_id=? ORDER BY slot, created_ts, guid`, uid, container, typeID)
++	q := `SELECT guid FROM item WHERE uid=? AND container=? AND type_id=?`
++	q, args := visibleInventory(ctx, q, []any{uid, container, typeID})
++	rows, err := d.SQL.QueryContext(ctx, q+" ORDER BY slot, created_ts, guid", args...)
  	if err != nil {
  		return nil, err
  	}
-@@ -491,7 +501,7 @@ func scanItemsTolerant(rows *sql.Rows) ([]*Item, error) {
+@@ -491,7 +503,7 @@ func scanItemsTolerant(rows *sql.Rows) ([]*Item, error) {
  // ListSnapshotItems 按 ItemGUIDsByContainers 的顺序返回可读实例和全部 GUID。
  // 即使个别实例损坏，调用方仍可使用部分结果，3/31 需要保留损坏行的 GUID。
  func (d *DB) ListSnapshotItems(ctx context.Context, uid int64, containers []string) ([]*Item, []string, error) {
@@ -2790,7 +2792,7 @@ index 21c2e081..509abaef 100644
  	return readSnapshotItems(ctx, d.SQL, query, args)
  }
  
-@@ -503,6 +513,7 @@ func (d *DB) ItemsByGUIDs(ctx context.Context, uid int64, guids []string) (map[s
+@@ -503,6 +515,7 @@ func (d *DB) ItemsByGUIDs(ctx context.Context, uid int64, guids []string) (map[s
  	// 一元 + 使 SQLite 不用 uid 索引扫描整份库存，改按 GUID 主键查找。uid 列和参数均为整数。
  	for batch := range slices.Chunk(guids, 500) {
  		query, args := placeholders("SELECT "+ItemCols+" FROM item WHERE +uid=? AND guid IN (", batch, ")")
@@ -2798,7 +2800,7 @@ index 21c2e081..509abaef 100644
  		rows, _, err := readSnapshotItems(ctx, d.SQL, query, append([]any{uid}, args...))
  		if err != nil && firstErr == nil {
  			firstErr = err
-@@ -912,16 +923,20 @@ func upsertRodSetting(ctx context.Context, q dbtx, rodGUID, key, value string) (
+@@ -912,16 +925,20 @@ func upsertRodSetting(ctx context.Context, q dbtx, rodGUID, key, value string) (
  
  // ShopPrice 货架价（分）。
  type ShopPrice struct {
