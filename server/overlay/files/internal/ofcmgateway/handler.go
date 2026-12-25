@@ -44,6 +44,12 @@ type Handler struct {
 	contentFiles     map[string]string
 	modChangeMu      sync.Mutex
 	modChangePending bool
+
+	policyCacheMu sync.Mutex
+	policyCached  bool
+	cachedPolicy  ofcmcontent.Policy
+	cachedObjects map[string]ofcmmod.Package
+	scanModsFn    func(string, ofcmmod.ScanOptions) (*ofcmmod.ScanResult, error)
 }
 
 func New(cfg config.OFCM, db *Persistence, tokens TokenStore, log *slog.Logger) (*Handler, error) {
@@ -51,7 +57,7 @@ func New(cfg config.OFCM, db *Persistence, tokens TokenStore, log *slog.Logger) 
 	if err != nil {
 		return nil, fmt.Errorf("index OFCM content files: %w", err)
 	}
-	handler := &Handler{cfg: cfg, db: db, tokens: tokens, log: log, contentFiles: contentFiles}
+	handler := &Handler{cfg: cfg, db: db, tokens: tokens, log: log, contentFiles: contentFiles, scanModsFn: ofcmmod.Scan}
 	handler.rpc = newRPCService(cfg, db, tokens, log)
 	if _, err := ofcmPolicy(cfg); err != nil {
 		return nil, err
@@ -71,28 +77,25 @@ func (h *Handler) HandleHTTP(w http.ResponseWriter, r *http.Request) bool {
 		writeOfcmJSON(w, http.StatusNotFound, map[string]any{"error": "ofcm_disabled"})
 		return true
 	}
-	// The RPC handler must use this request's server package set, never
-	// definitions left behind by an uninstalled pack or a client handshake.
-	var objects map[string]ofcmmod.Package
-	if r.URL.Path == ofcmcontent.RPCPath {
-		objects = make(map[string]ofcmmod.Package)
-	}
-	var policy ofcmcontent.Policy
-	if objects != nil || r.URL.Path == ofcmcontent.HandshakePath || r.URL.Path == ofcmcontent.PolicyPath {
-		var err error
-		policy, err = scanOfcmPolicy(h.cfg, objects)
-		if err != nil {
-			h.log.Error("OFCM 策略配置无效", "err", err)
-			writeOfcmJSON(w, http.StatusInternalServerError, map[string]any{"error": "invalid_server_policy"})
-			return true
-		}
-	}
 	if h.handleAdminHTTP(w, r) {
 		return true
 	}
 	if strings.HasPrefix(r.URL.Path, "/ofcm/v1/content/") {
 		h.handleContentFile(w, r)
 		return true
+	}
+	// 策略（含 LoadContent）与 RPC 服务端包集合共用一份缓存，首次需要时扫描一次，
+	// 管理端 Mod 变更（markModsChanged）时失效。RPC 只使用这里的服务端包集合。
+	var objects map[string]ofcmmod.Package
+	var policy ofcmcontent.Policy
+	if r.URL.Path == ofcmcontent.RPCPath || r.URL.Path == ofcmcontent.HandshakePath || r.URL.Path == ofcmcontent.PolicyPath {
+		var err error
+		policy, objects, err = h.policyAndObjects()
+		if err != nil {
+			h.log.Error("OFCM 策略配置无效", "err", err)
+			writeOfcmJSON(w, http.StatusInternalServerError, map[string]any{"error": "invalid_server_policy"})
+			return true
+		}
 	}
 	switch r.URL.Path {
 	case ofcmcontent.PolicyPath:
@@ -216,33 +219,52 @@ func ofcmPolicy(cfg config.OFCM) (ofcmcontent.Policy, error) {
 	return scanOfcmPolicy(cfg, nil)
 }
 
-func scanOfcmPolicy(cfg config.OFCM, objects map[string]ofcmmod.Package) (ofcmcontent.Policy, error) {
+// policyAndObjects 返回缓存的完整策略与 RPC 对象包集合，仅在未命中时做一次目录扫描。
+func (h *Handler) policyAndObjects() (ofcmcontent.Policy, map[string]ofcmmod.Package, error) {
+	h.policyCacheMu.Lock()
+	defer h.policyCacheMu.Unlock()
+	if h.policyCached {
+		return h.cachedPolicy, h.cachedObjects, nil
+	}
+	policy, objects, err := scanOfcmServerState(h.cfg, h.scanModsFn)
+	if err != nil {
+		return ofcmcontent.Policy{}, nil, err
+	}
+	h.cachedPolicy, h.cachedObjects, h.policyCached = policy, objects, true
+	return policy, objects, nil
+}
+
+func (h *Handler) invalidatePolicyCache() {
+	h.policyCacheMu.Lock()
+	h.policyCached = false
+	h.policyCacheMu.Unlock()
+}
+
+// scanOfcmServerState 一次 Scan 同时产出完整策略与 RPC 服务端对象包集合。
+func scanOfcmServerState(cfg config.OFCM, scanFn func(string, ofcmmod.ScanOptions) (*ofcmmod.ScanResult, error)) (ofcmcontent.Policy, map[string]ofcmmod.Package, error) {
+	if scanFn == nil {
+		scanFn = ofcmmod.Scan
+	}
+	objects := make(map[string]ofcmmod.Package)
 	var requirements []ofcmcontent.ModRequirement
 	if cfg.ModsDirectory != "" {
-		scan, err := ofcmmod.Scan(cfg.ModsDirectory, ofcmmod.ScanOptions{})
+		scan, err := scanFn(cfg.ModsDirectory, ofcmmod.ScanOptions{})
 		if err != nil {
-			return ofcmcontent.Policy{}, fmt.Errorf("scan OFCM server mods: %w", err)
+			return ofcmcontent.Policy{}, nil, fmt.Errorf("scan OFCM server mods: %w", err)
 		}
 		disabled, err := ofcmmod.LoadDisabledModIDs(cfg.ModsDirectory)
 		if err != nil {
-			return ofcmcontent.Policy{}, err
+			return ofcmcontent.Policy{}, nil, err
 		}
 		for _, pkg := range scan.Packages {
-			if disabled[pkg.Manifest.ID] {
+			if disabled[pkg.Manifest.ID] || pkg.Manifest.Server == nil || !pkg.Manifest.Server.Enabled {
 				continue
 			}
-			if pkg.Manifest.Server == nil || !pkg.Manifest.Server.Enabled {
-				continue
-			}
-			if objects != nil {
-				for _, cap := range pkg.Manifest.Server.Capabilities {
-					if cap == objectCapability {
-						objects[pkg.Manifest.ID] = pkg
-						break
-					}
+			for _, cap := range pkg.Manifest.Server.Capabilities {
+				if cap == objectCapability {
+					objects[pkg.Manifest.ID] = pkg
+					break
 				}
-				// RPC needs the live package list, not every water and item descriptor.
-				continue
 			}
 			client := pkg.Manifest.Client
 			hasClientContent := len(pkg.Manifest.ContentFiles) > 0 || (client != nil && client.Enabled && len(client.ContentFiles) > 0)
@@ -251,7 +273,7 @@ func scanOfcmPolicy(cfg config.OFCM, objects map[string]ofcmmod.Package) (ofcmco
 			}
 			payload, err := ofcmmod.LoadContent(pkg.Manifest)
 			if err != nil {
-				return ofcmcontent.Policy{}, fmt.Errorf("OFCM mod %s: %w", pkg.Manifest.ID, err)
+				return ofcmcontent.Policy{}, nil, fmt.Errorf("OFCM mod %s: %w", pkg.Manifest.ID, err)
 			}
 			requirements = append(requirements, ofcmcontent.ModRequirement{
 				RequiresRuntime: payload.RequiresRuntime,
@@ -262,7 +284,28 @@ func scanOfcmPolicy(cfg config.OFCM, objects map[string]ofcmmod.Package) (ofcmco
 			})
 		}
 	}
-	return ofcmcontent.NewPolicyWithMods(cfg.RequiredContentHash, cfg.RequiredCapabilities, requirements)
+	policy, err := ofcmcontent.NewPolicyWithMods(cfg.RequiredContentHash, cfg.RequiredCapabilities, requirements)
+	if err != nil {
+		return ofcmcontent.Policy{}, nil, err
+	}
+	return policy, objects, nil
+}
+
+// scanOfcmPolicy 委托 scanOfcmServerState，避免两份策略构建逻辑漂移；objects 非空时填入同一来源的 RPC 对象包集合。
+func scanOfcmPolicy(cfg config.OFCM, objects map[string]ofcmmod.Package) (ofcmcontent.Policy, error) {
+	policy, rpcObjects, err := scanOfcmServerState(cfg, ofcmmod.Scan)
+	if err != nil {
+		return ofcmcontent.Policy{}, err
+	}
+	if objects != nil {
+		for k := range objects {
+			delete(objects, k)
+		}
+		for k, v := range rpcObjects {
+			objects[k] = v
+		}
+	}
+	return policy, nil
 }
 
 func ofcmHandshakeTTL(cfg config.OFCM) time.Duration {
