@@ -16,7 +16,7 @@ internal sealed partial class BepInExContentRuntime
         var restore = new Stack<Action>();
         _restoreEnvironment = () =>
         {
-            if (SceneHandleCompat.Get(SceneManager.GetActiveScene()) != handle) return;
+            if (SceneManager.GetActiveScene().handle != handle) return;
             while (restore.TryPop(out var undo))
             {
                 try { undo(); }
@@ -25,10 +25,7 @@ internal sealed partial class BepInExContentRuntime
         };
         try
         {
-            // Some Unity 6 player builds expose RenderSettings.fog as get-only; only write when a setter exists.
-            var fogProperty = typeof(RenderSettings).GetProperty("fog");
-            if (fogProperty?.CanWrite == true)
-                Set(settings.Fog, () => RenderSettings.fog, value => fogProperty.SetValue(null, value));
+            Set(settings.Fog, () => RenderSettings.fog, value => RenderSettings.fog = value);
             Set(settings.FogDensity, () => RenderSettings.fogDensity, value => RenderSettings.fogDensity = value);
             Set(settings.AmbientIntensity, () => RenderSettings.ambientIntensity, value => RenderSettings.ambientIntensity = value);
             Set(settings.ReflectionIntensity, () => RenderSettings.reflectionIntensity, value => RenderSettings.reflectionIntensity = value);

@@ -21,17 +21,17 @@ internal sealed partial class BepInExContentRuntime
         try
         {
             var scene = SceneManager.GetActiveScene();
-            if (!scene.IsValid() || !scene.isLoaded || SceneHandleCompat.Get(scene) == _objectSceneHandle) return;
+            if (!scene.IsValid() || !scene.isLoaded || scene.handle == _objectSceneHandle) return;
             // Unity stores RenderSettings per scene. Never write the previous
             // scene's values into the newly active scene.
             _restoreEnvironment = null;
             ClearSceneMedia();
             ClearSceneObjects();
-            _objectSceneHandle = SceneHandleCompat.Get(scene);
+            _objectSceneHandle = scene.handle;
             if (scene.buildIndex >= 0) return;
             var map = CurrentMap(scene);
             if (map == null) return;
-            ApplyEnvironment(SceneHandleCompat.Get(scene), map);
+            ApplyEnvironment(scene.handle, map);
             ApplySceneMedia(scene, map);
             if (MapSceneObject.ForMap(map).Count == 0) return;
             MountSceneObjects(scene, map);
@@ -50,7 +50,7 @@ internal sealed partial class BepInExContentRuntime
         // Prefer the complete scene path. Some versions expose only a short name.
         var map = maps.SingleOrDefault(m => !string.IsNullOrWhiteSpace(m.SceneAssetPath) &&
             SceneManager.GetSceneByName(MapRoutes.Normalize(m.SceneAssetPath)) is var target &&
-            target.IsValid() && SceneHandleCompat.Get(target) == SceneHandleCompat.Get(scene));
+            target.IsValid() && target.handle == scene.handle);
         map ??= MapRoutes.ForScene(maps, new SceneSnapshot(scene.name, "", scene.buildIndex));
         return map;
     }
@@ -74,7 +74,7 @@ internal sealed partial class BepInExContentRuntime
             _sceneInstances.Add(instance);
             instance.name = $"{map.Id}.{row.Id}";
         }
-        _log.LogInfo($"OFCM mounted {mounts.Length} scene objects for '{map.Id}' in scene {SceneHandleCompat.Get(scene)}.");
+        _log.LogInfo($"OFCM mounted {mounts.Length} scene objects for '{map.Id}' in scene {scene.handle}.");
     }
 
     private static IEnumerable<Transform> Children(Transform parent)

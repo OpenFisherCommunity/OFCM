@@ -153,8 +153,7 @@ var tests = new (string Name, Action Run)[]
     ("native panel shutdown settles requests even during enqueue", NativePanelShutdownResolvesPendingRequests),
     ("native panel opens matching object", NativePanelOpensMatchingObject),
     ("native cafe uses static action", NativeCafeUsesStaticAction),
-    ("Mod state refresh and CAS update", ModStateRefreshAndCasUpdate),
-    ("game assembly explicit SHA-256 pin", GameAssemblyShaPin)
+    ("Mod state refresh and CAS update", ModStateRefreshAndCasUpdate)
 };
 
 var failures = 0;
@@ -2544,35 +2543,6 @@ static void StaleBindings()
             return;
         }
         throw new Exception("Stale binding writer accepted.");
-    });
-}
-
-static void GameAssemblyShaPin()
-{
-    WithTempRoot(root =>
-    {
-        var dll = Path.Combine(root, GameBaseline.AssemblyName);
-        var bytes = System.Text.Encoding.UTF8.GetBytes("private test game assembly bytes");
-        File.WriteAllBytes(dll, bytes);
-        var pin = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant();
-
-        foreach (var (version, explicitPin) in new[] { ("4.0.25696", (string?)null), (GameBaseline.Version, new string('0', 64)), ("4.0.25696", "short"), ("4.0.25696", new string('z', 64)) })
-        {
-            var rejected = false;
-            try { using var stream = GameBaseline.OpenVerified(root, version, explicitPin); }
-            catch (InvalidDataException) { rejected = true; }
-            AssertTrue(rejected);
-        }
-
-        using (var accepted = GameBaseline.OpenVerified(root, "4.0.25696", pin.ToUpperInvariant()))
-        {
-            AssertEqual((long)bytes.Length, accepted.Length);
-        }
-        // Default 2-arg call still enforces the built-in 4.0.25034 pin.
-        var defaultRejected = false;
-        try { using var stream = GameBaseline.OpenVerified(root, GameBaseline.Version); }
-        catch (InvalidDataException) { defaultRejected = true; }
-        AssertTrue(defaultRejected);
     });
 }
 

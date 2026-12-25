@@ -101,12 +101,6 @@ public sealed class OfcmBepInExPlugin : BasePlugin
             "4.0.25034",
             "Target RF4 client version used for manifest compatibility checks.");
 
-        var gameAssemblySha256 = Config.Bind(
-            "General",
-            "GameAssemblySha256",
-            "",
-            "Optional explicit SHA-256 pin of GameAssembly.dll for a private or test build (allows non-default GameVersion). Leave empty to enforce the built-in 4.0.25034 baseline.");
-
         var sessionEndpointLabel = Config.Bind(
             "Diagnostics",
             "SessionEndpointLabel",
@@ -183,7 +177,7 @@ public sealed class OfcmBepInExPlugin : BasePlugin
             return;
         }
 
-        try { _assemblyGuard = GameBaseline.OpenVerified(root, gameVersion.Value, gameAssemblySha256.Value); }
+        try { _assemblyGuard = GameBaseline.OpenVerified(root, gameVersion.Value); }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException)
         {
             Log.LogError($"OFCM cannot verify GameAssembly.dll: {error.Message}");
