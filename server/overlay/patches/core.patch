@@ -2725,7 +2725,7 @@ index 921d3e90..ee1a8fd7 100644
  	}
  	if legacy > 0 {
 diff --git a/internal/store/repos2.go b/internal/store/repos2.go
-index a1579e04..a31c1c28 100644
+index a1579e04..0f3f7f04 100644
 --- a/internal/store/repos2.go
 +++ b/internal/store/repos2.go
 @@ -436,31 +436,41 @@ func (d *DB) DeleteItems(ctx context.Context, guid []string) error {
