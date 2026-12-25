@@ -1,5 +1,3 @@
-using System.Linq.Expressions;
-using System.Reflection;
 using Il2CppInterop.Runtime.InteropTypes;
 using Rf4.Ofcm.Api;
 using Rf4.Ofcm.Core;
@@ -26,7 +24,7 @@ internal sealed partial class BepInExContentRuntime
                 var anchor = TransformPath.Resolve(binding.Id, binding.AnchorPath, roots, t => t.name, Children);
                 if (_assetService.LoadAsset(binding.AssetId) is not Il2CppObjectBase value)
                     throw new InvalidDataException($"Missing asset '{binding.AssetId}'.");
-                if (SceneHandleCompat.Get(SceneManager.GetActiveScene()) != SceneHandleCompat.Get(scene)) return;
+                if (SceneManager.GetActiveScene().handle != scene.handle) return;
                 switch (binding.Target)
                 {
                     case "image":
@@ -44,7 +42,7 @@ internal sealed partial class BepInExContentRuntime
                         raw.texture = texture;
                         break;
                     case "audioSource":
-                        BindAudio(Unique<AudioSource>(anchor), Require<AudioClip>(value), binding, SceneHandleCompat.Get(scene));
+                        BindAudio(Unique<AudioSource>(anchor), Require<AudioClip>(value), binding, scene.handle);
                         break;
                 }
             }
@@ -79,7 +77,7 @@ internal sealed partial class BepInExContentRuntime
             source.clip = oldClip;
             if (binding.Loop == source.loop) source.loop = oldLoop;
             if (wasPlaying && oldClip && source.isActiveAndEnabled &&
-                SceneHandleCompat.Get(SceneManager.GetActiveScene()) == handle) source.Play();
+                SceneManager.GetActiveScene().handle == handle) source.Play();
         });
         source.clip = clip;
         if (wasPlaying) source.Stop();
@@ -94,34 +92,5 @@ internal sealed partial class BepInExContentRuntime
             try { _mediaCleanup.Pop()(); }
             catch (Exception ex) { _log.LogWarning($"OFCM media cleanup: {ex.GetBaseException().Message}"); }
         }
-    }
-}
-
-
-/// <summary>
-/// Reads Scene.handle as an int across Unity 2022 (int handle) and Unity 6 (SceneHandle.m_Value.m_Data)
-/// without referencing version-specific handle structs at compile time.
-/// </summary>
-internal static class SceneHandleCompat
-{
-    private static readonly Func<Scene, int> Getter = BuildGetter();
-
-    internal static int Get(Scene scene) => Getter(scene);
-
-    private static Func<Scene, int> BuildGetter()
-    {
-        var property = typeof(Scene).GetProperty("handle", BindingFlags.Public | BindingFlags.Instance)
-            ?? throw new MissingMemberException(typeof(Scene).FullName, "handle");
-        var sceneParam = Expression.Parameter(typeof(Scene), "scene");
-        var handleExpr = Expression.Property(sceneParam, property);
-        if (property.PropertyType == typeof(int))
-            return Expression.Lambda<Func<Scene, int>>(handleExpr, sceneParam).Compile();
-
-        var entityField = property.PropertyType.GetField("m_Value", BindingFlags.Public | BindingFlags.Instance)
-            ?? throw new MissingMemberException(property.PropertyType.FullName, "m_Value");
-        var dataField = entityField.FieldType.GetField("m_Data", BindingFlags.Public | BindingFlags.Instance)
-            ?? throw new MissingMemberException(entityField.FieldType.FullName, "m_Data");
-        return Expression.Lambda<Func<Scene, int>>(
-            Expression.Field(Expression.Field(handleExpr, entityField), dataField), sceneParam).Compile();
     }
 }

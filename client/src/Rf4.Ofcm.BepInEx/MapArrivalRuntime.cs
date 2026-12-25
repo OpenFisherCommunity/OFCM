@@ -51,8 +51,7 @@ internal sealed partial class BepInExContentRuntime
             var present = target.IsValid();
             if (present && target.buildIndex >= 0)
                 throw new InvalidDataException($"Built-in scene conflicts with '{arrival.Path}'.");
-            int? handle = present && target.isLoaded && SceneHandleCompat.Get(target) == SceneHandleCompat.Get(active)
-                ? SceneHandleCompat.Get(active) : null;
+            int? handle = present && target.isLoaded && target.handle == active.handle ? active.handle : null;
             switch (arrival.Advance(now, present, handle))
             {
                 case ArrivalStep.Wait:
@@ -62,7 +61,7 @@ internal sealed partial class BepInExContentRuntime
                         throw new InvalidOperationException("Scene load failed.");
                     return;
                 case ArrivalStep.Place:
-                    if (!TryPlacePlayer(SceneHandleCompat.Get(active), arrival.Spawn!)) return;
+                    if (!TryPlacePlayer(active.handle, arrival.Spawn!)) return;
                     _log.LogInfo($"OFCM map arrival: {arrival.Map.Id} -> {arrival.Spawn!.PoiId}.");
                     break;
                 case ArrivalStep.TimedOut:
@@ -85,7 +84,7 @@ internal sealed partial class BepInExContentRuntime
         var interop = _host.GameInterop;
         var players = interop.FindObjects("RF4.Client.FishingScene.Fisher")
             .Where(player => interop.GetMember(player, "gameObject") is GameObject obj &&
-                obj && SceneHandleCompat.Get(obj.scene) == handle && interop.GetMember(player, "isActiveAndEnabled") is true)
+                obj && obj.scene.handle == handle && interop.GetMember(player, "isActiveAndEnabled") is true)
             .Take(2).ToArray();
         if (players.Length != 1) return false;
         // Use the same placement call as the map sample. A failed invocation is
