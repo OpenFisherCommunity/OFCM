@@ -5,10 +5,14 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>Rf4.Ofcm.SkipIntro</AssemblyName>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
   </PropertyGroup>
+  <Import Project="$(OfcmSdkRoot)\build\Ofcm.Mod.props" Condition="'$(OfcmSdkRoot)' != ''" />
+  <ItemGroup Condition="'$(OfcmSdkRoot)' == ''">
+    <ProjectReference Include="..\..\src\Rf4.Ofcm.Api\Rf4.Ofcm.Api.csproj" Private="false" />
+  </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Lib.Harmony" Version="2.3.3" ExcludeAssets="runtime" />
-    <ProjectReference Include="..\..\src\Rf4.Ofcm.Api\Rf4.Ofcm.Api.csproj" Private="false" />
     <None Update="mod.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
