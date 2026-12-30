@@ -260,6 +260,16 @@ static void IndependentTravel()
     AssertTrue(MapRoutes.IsIndependent(coast) && MapRoutes.UsesServerTravel(coast));
     AssertEqual("level_coast", MapRoutes.TravelKey(coast));
     AssertEqual("port", MapRoutes.LocationKey(coast));
+    AssertEqual("port", WaterRoutes.Location(coast));
+    foreach (var (key, expected) in new (string?, string)[]
+    {
+        (null, "bay"), ("", "bay"), ("  ", "bay"), (" port ", " port ")
+    })
+    {
+        var map = new MapContentDefinition("maps.bay", "bay", "Bay", "scene", serverLocationKey: key);
+        AssertEqual(expected, MapRoutes.LocationKey(map));
+        AssertEqual(expected, WaterRoutes.Location(map));
+    }
     foreach (var bad in new[]
     {
         Map("""{"mode":"independent","templateLevelKey":"lake"}"""),
