@@ -319,28 +319,7 @@ internal sealed class BepInExGameInteropApi : IGameInteropApi
 
         var match = _types.Value.FirstOrDefault(type =>
             string.Equals(type.FullName, fullName, StringComparison.Ordinal));
-        if (match is not null)
-        {
-            return match;
-        }
-
-        foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
-        {
-            try
-            {
-                var type = assembly.GetType(fullName, throwOnError: false, ignoreCase: false);
-                if (type is not null)
-                {
-                    return type;
-                }
-            }
-            catch
-            {
-                // Ignore assemblies that cannot enumerate their types.
-            }
-        }
-
-        return null;
+        return match ?? LoadedTypes.Find(fullName);
     }
 
     private static IReadOnlyList<GameMemberDescriptor> DescribeMembers(Type type)
