@@ -6,9 +6,7 @@ internal sealed class ScopedModRpcService : IModRpcService, IDisposable
 {
     private readonly IModRpcTransport _transport;
     private readonly string _modId;
-    private readonly object _gate = new();
-    private readonly List<IDisposable> _subscriptions = new();
-    private bool _disposed;
+    private readonly SubscriptionScope _scope = new(nameof(ScopedModRpcService));
 
     public ScopedModRpcService(IModRpcTransport transport, string modId)
     {
@@ -25,35 +23,8 @@ internal sealed class ScopedModRpcService : IModRpcService, IDisposable
     public IDisposable Subscribe(string eventName, Action<ModRpcEvent> handler)
     {
         ArgumentNullException.ThrowIfNull(handler);
-        var subscription = _transport.Subscribe(_modId, eventName, handler);
-        lock (_gate)
-        {
-            if (_disposed)
-            {
-                subscription.Dispose();
-                throw new ObjectDisposedException(nameof(ScopedModRpcService));
-            }
-            _subscriptions.Add(subscription);
-        }
-        return subscription;
+        return _scope.Track(_transport.Subscribe(_modId, eventName, handler));
     }
 
-    public void Dispose()
-    {
-        IDisposable[] subscriptions;
-        lock (_gate)
-        {
-            if (_disposed)
-            {
-                return;
-            }
-            _disposed = true;
-            subscriptions = _subscriptions.ToArray();
-            _subscriptions.Clear();
-        }
-        foreach (var subscription in subscriptions)
-        {
-            subscription.Dispose();
-        }
-    }
+    public void Dispose() => _scope.Dispose();
 }
