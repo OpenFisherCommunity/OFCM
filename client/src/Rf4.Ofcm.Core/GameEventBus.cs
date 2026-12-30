@@ -87,9 +87,7 @@ internal sealed class GameEventBus : IGameEventBus
 internal sealed class ScopedEventBus : IGameEventBus, IDisposable
 {
     private readonly GameEventBus _inner;
-    private readonly object _gate = new();
-    private readonly List<IDisposable> _subscriptions = new();
-    private bool _disposed;
+    private readonly SubscriptionScope _scope = new(nameof(ScopedEventBus));
 
     public ScopedEventBus(GameEventBus inner)
     {
@@ -98,19 +96,7 @@ internal sealed class ScopedEventBus : IGameEventBus, IDisposable
 
     public IDisposable Subscribe<TEvent>(Action<TEvent> handler) where TEvent : class
     {
-        var subscription = _inner.Subscribe(handler);
-        lock (_gate)
-        {
-            if (_disposed)
-            {
-                subscription.Dispose();
-                throw new ObjectDisposedException(nameof(ScopedEventBus));
-            }
-
-            _subscriptions.Add(subscription);
-        }
-
-        return subscription;
+        return _scope.Track(_inner.Subscribe(handler));
     }
 
     public void Publish<TEvent>(TEvent gameEvent) where TEvent : class
@@ -120,24 +106,5 @@ internal sealed class ScopedEventBus : IGameEventBus, IDisposable
         _inner.Publish(gameEvent);
     }
 
-    public void Dispose()
-    {
-        IDisposable[] subscriptions;
-        lock (_gate)
-        {
-            if (_disposed)
-            {
-                return;
-            }
-
-            _disposed = true;
-            subscriptions = _subscriptions.ToArray();
-            _subscriptions.Clear();
-        }
-
-        foreach (var subscription in subscriptions)
-        {
-            subscription.Dispose();
-        }
-    }
+    public void Dispose() => _scope.Dispose();
 }

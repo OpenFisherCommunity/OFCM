@@ -190,9 +190,7 @@ internal sealed class ScopedMapRuntimeService : IMapRuntimeService, IDisposable
 {
     private readonly MapRuntimeService _inner;
     private readonly string _ownerModId;
-    private readonly object _gate = new();
-    private readonly List<IDisposable> _subscriptions = new();
-    private bool _disposed;
+    private readonly SubscriptionScope _scope = new(nameof(ScopedMapRuntimeService));
 
     public ScopedMapRuntimeService(MapRuntimeService inner, string ownerModId)
     {
@@ -205,17 +203,7 @@ internal sealed class ScopedMapRuntimeService : IMapRuntimeService, IDisposable
 
     public IDisposable RegisterSceneReadyHandler(string? mapIdOrKey, Action<MapSceneReadyContext> handler)
     {
-        var subscription = _inner.Register(_ownerModId, mapIdOrKey, handler);
-        lock (_gate)
-        {
-            if (_disposed)
-            {
-                subscription.Dispose();
-                throw new ObjectDisposedException(nameof(ScopedMapRuntimeService));
-            }
-            _subscriptions.Add(subscription);
-        }
-        return subscription;
+        return _scope.Track(_inner.Register(_ownerModId, mapIdOrKey, handler));
     }
 
     public Task<ModRpcResult> TeleportAsync(string mapIdOrKey, CancellationToken cancellationToken = default) =>
@@ -230,23 +218,6 @@ internal sealed class ScopedMapRuntimeService : IMapRuntimeService, IDisposable
         CancellationToken cancellationToken = default) =>
         _inner.InteractAsAsync(_ownerModId, mapIdOrKey, pointOfInterestId, cancellationToken);
 
-    public void Dispose()
-    {
-        IDisposable[] subscriptions;
-        lock (_gate)
-        {
-            if (_disposed)
-            {
-                return;
-            }
-            _disposed = true;
-            subscriptions = _subscriptions.ToArray();
-            _subscriptions.Clear();
-        }
-        foreach (var subscription in subscriptions)
-        {
-            subscription.Dispose();
-        }
-    }
+    public void Dispose() => _scope.Dispose();
 }
 

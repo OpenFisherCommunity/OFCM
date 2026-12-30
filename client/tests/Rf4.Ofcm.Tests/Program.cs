@@ -40,6 +40,8 @@ var tests = new (string Name, Action Run)[]
     ("data-only mod loads", DataOnlyModLoads),
     ("typed content pack loads", TypedContentPackLoads),
     ("chat command registration executes", ChatCommandsExecute),
+    ("scoped handlers detach and reject late registrations", SubscriptionTests.ScopedHandlers),
+    ("RPC scope releases in order even when closed during registration", SubscriptionTests.RpcLifetime),
     ("declarative providers isolate scopes and roll back failed packs", ContentProviders),
     ("content provider references require a declarative pack and a direct dependency", ProviderManifestRules),
     ("failed content registration rolls back", FailedContentRegistrationRollsBack),

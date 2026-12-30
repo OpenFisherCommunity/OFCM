@@ -170,8 +170,7 @@ internal sealed class ScopedChatCommandRegistry : IChatCommandRegistry, IDisposa
 {
     private readonly ChatCommandRegistry _inner;
     private readonly string _ownerModId;
-    private readonly List<IDisposable> _registrations = new();
-    private bool _disposed;
+    private readonly SubscriptionScope _scope = new(nameof(ScopedChatCommandRegistry));
 
     public ScopedChatCommandRegistry(ChatCommandRegistry inner, string ownerModId)
     {
@@ -188,19 +187,7 @@ internal sealed class ScopedChatCommandRegistry : IChatCommandRegistry, IDisposa
         IReadOnlyList<string>? aliases = null,
         string? usage = null)
     {
-        var registration = _inner.Register(_ownerModId, name, handler, description, aliases, usage);
-        lock (_registrations)
-        {
-            if (_disposed)
-            {
-                registration.Dispose();
-                throw new ObjectDisposedException(nameof(ScopedChatCommandRegistry));
-            }
-
-            _registrations.Add(registration);
-        }
-
-        return registration;
+        return _scope.Track(_inner.Register(_ownerModId, name, handler, description, aliases, usage));
     }
 
     public bool TryExecute(
@@ -210,26 +197,7 @@ internal sealed class ScopedChatCommandRegistry : IChatCommandRegistry, IDisposa
         out ChatCommandResult? result) =>
         _inner.TryExecute(input, session, out context, out result);
 
-    public void Dispose()
-    {
-        IDisposable[] registrations;
-        lock (_registrations)
-        {
-            if (_disposed)
-            {
-                return;
-            }
-
-            _disposed = true;
-            registrations = _registrations.ToArray();
-            _registrations.Clear();
-        }
-
-        foreach (var registration in registrations)
-        {
-            registration.Dispose();
-        }
-    }
+    public void Dispose() => _scope.Dispose();
 }
 
 internal static class ChatCommandParser
