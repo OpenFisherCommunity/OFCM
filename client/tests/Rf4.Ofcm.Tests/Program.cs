@@ -78,6 +78,7 @@ var tests = new (string Name, Action Run)[]
     ("allocation reserves catalog and inactive IDs", ReserveItemIds),
     ("game api defaults unavailable", GameApiDefaultsUnavailable),
     ("host exposes injected game api", HostExposesInjectedGameApi),
+    ("loaded type lookup is exact and sees assemblies loaded after a miss", LoadedTypeLookup),
     ("reflection scene reader reads scene", ReflectionSceneReaderReadsScene),
     ("reflection player state reader reads state", ReflectionPlayerStateReaderReadsState),
     ("reflection player profile reader reads profile", ReflectionPlayerProfileReaderReadsProfile),
@@ -3043,6 +3044,21 @@ static ModManifest Manifest(
         LoadAfter = loadAfter ?? Array.Empty<string>()
     };
 
+
+static void LoadedTypeLookup()
+{
+    AssertEqual(typeof(MapRoutes), LoadedTypes.Find(typeof(MapRoutes).FullName!));
+    AssertTrue(LoadedTypes.Find(typeof(MapRoutes).FullName!.ToLowerInvariant()) is null);
+    AssertTrue(LoadedTypes.Find(nameof(MapRoutes)) is null);
+
+    var name = "LateTypes" + Guid.NewGuid().ToString("N");
+    var fullName = name + ".Example";
+    AssertTrue(LoadedTypes.Find(fullName) is null);
+    var assembly = System.Reflection.Emit.AssemblyBuilder.DefineDynamicAssembly(
+        new System.Reflection.AssemblyName(name), System.Reflection.Emit.AssemblyBuilderAccess.Run);
+    var type = assembly.DefineDynamicModule(name).DefineType(fullName).CreateType();
+    AssertEqual(type, LoadedTypes.Find(fullName));
+}
 
 static void ReflectionSceneReaderReadsScene()
 {

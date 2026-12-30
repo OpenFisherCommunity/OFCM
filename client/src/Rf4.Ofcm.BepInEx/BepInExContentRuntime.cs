@@ -1177,25 +1177,6 @@ internal sealed partial class BepInExContentRuntime : IDisposable
                FindProperty(instance.GetType(), name)?.GetValue(instance);
     }
 
-    private static Type? FindType(string fullName)
-    {
-        foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
-        {
-            try
-            {
-                var type = assembly.GetType(fullName, throwOnError: false, ignoreCase: false);
-                if (type is not null)
-                {
-                    return type;
-                }
-            }
-            catch
-            {
-                // Ignore dynamic or partially loaded assemblies.
-            }
-        }
-
-        return null;
-    }
+    private static Type? FindType(string fullName) => LoadedTypes.Find(fullName);
 }
 
