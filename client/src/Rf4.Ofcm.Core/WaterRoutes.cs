@@ -12,8 +12,7 @@ public static class WaterRoutes
     public static bool IsIndependent(MapContentDefinition map) =>
         MapRoutes.IsIndependent(map);
 
-    public static string Location(MapContentDefinition map) =>
-        string.IsNullOrWhiteSpace(map.ServerLocationKey) ? map.MapKey : map.ServerLocationKey;
+    public static string Location(MapContentDefinition map) => MapRoutes.LocationKey(map);
 
     // A repair counter has no inventory. 21/3 and 21/4 carry this opaque
     // shop key, so a pending confirmation stays tied to the visited water.
