@@ -48,7 +48,7 @@ index 484e0a16..9a24138c 100644
  	mux.HandleFunc("GET /api/fish/config", s.handleFishConfig) // 匿名只读：不登录也能看
  	mux.HandleFunc("POST /api/fish/config", auth(s.handleFishConfigSave))
 diff --git a/internal/admin/features.go b/internal/admin/features.go
-index a3c82572..6484c7c7 100644
+index a3c82572..ee1f5098 100644
 --- a/internal/admin/features.go
 +++ b/internal/admin/features.go
 @@ -35,6 +35,15 @@ type catalogGroup struct {
@@ -95,21 +95,12 @@ index a3c82572..6484c7c7 100644
  		LEFT JOIN item_catalog c ON c.item_id=d.item_id`+catalogJoins(r)+`
  		WHERE `+strings.Join(conditions, " AND ")+`
  		GROUP BY d.category,c.kind,d.kind`, args...)
-@@ -154,8 +173,8 @@ func (s *Server) handleCatalogItems(w http.ResponseWriter, r *http.Request) {
- 		limit = 80
- 	}
- 	like := "%" + q + "%"
--	conditions := []string{"(d.item_id LIKE ? OR COALESCE(c.name_zh,c.name,'') LIKE ? OR d.item_id IN (SELECT value FROM json_each(?)))"}
--	args := []any{like, like, translatedIDs(requestNames(r).Items, q)}
-+	conditions := []string{"(d.item_id LIKE ? OR COALESCE(c.name_zh,c.name,d.display_name,'') LIKE ? OR COALESCE(d.display_name,'') LIKE ? OR d.item_id IN (SELECT value FROM json_each(?)))"}
-+	args := []any{like, like, like, translatedIDs(requestNames(r).Items, q)}
- 	if r.URL.Query().Get("complete_only") == "1" {
- 		conditions = append(conditions, completeCatalogCondition())
- 	}
-@@ -169,10 +188,11 @@ func (s *Server) handleCatalogItems(w http.ResponseWriter, r *http.Request) {
+@@ -169,10 +188,13 @@ func (s *Server) handleCatalogItems(w http.ResponseWriter, r *http.Request) {
  	}
  	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
  	defer cancel()
++	conditions[0] = ofcmCatalogSearch(conditions[0], q, like)
++	args = append(args, like)
 +	source := s.catalogSource(ctx)
  	query := `
 -		SELECT d.item_id, d.numeric_id, COALESCE(c.name_zh,c.name,''), COALESCE(d.category,0),
@@ -120,7 +111,7 @@ index a3c82572..6484c7c7 100644
  		LEFT JOIN item_catalog c ON c.item_id=d.item_id` + catalogJoins(r) + `
  		WHERE ` + strings.Join(conditions, " AND ") + `
  		GROUP BY d.item_id,d.numeric_id
-@@ -297,6 +317,7 @@ type fishAreaCalibration struct {
+@@ -297,6 +319,7 @@ type fishAreaCalibration struct {
  // map_kind: grid=可拖拽画矩形（有纸地图标定）；sea=海图区号（有图无标定）；
  // none=无图（保留手填兜底）。calibration 为 nil 表示无网格标定。
  type fishAreaRow struct {
@@ -128,7 +119,7 @@ index a3c82572..6484c7c7 100644
  	Loc         string               `json:"loc"`
  	FishCount   int64                `json:"fish_count"`
  	Level       string               `json:"level"`
-@@ -384,7 +405,15 @@ func (s *Server) handleFishAreas(w http.ResponseWriter, r *http.Request) {
+@@ -384,7 +407,15 @@ func (s *Server) handleFishAreas(w http.ResponseWriter, r *http.Request) {
  		httpError(w, 500, err)
  		return
  	}

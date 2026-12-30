@@ -40,6 +40,8 @@ Mod 返回 `publishEvent` 动作后，OFCM 检查 `events.publish`、对应内�
 
 ## 物品扩展接口
 
+后台商品目录保留 RF4SS 的物品编号、目录名称和翻译搜索，并按相同的匹配规则搜索 Mod 展示名。支持字面搜索的 RF4SS 会按原字符匹配 `%`、`_` 和反斜杠。旧版仍沿用其原有的通配符规则。没有 OFCM 物品表时，目录只读取原版物品。
+
 `gameserver.NewServer` 在启动时注入 [OfcmItemCatalog](../server/overlay/files/internal/store/ofcm_item_catalog.go)。接口只在本地 Go 进程内调用，Mod 包不能注册回调或取得数据库连接。原版服务端不注入目录，无需 OFCM 配置或运行表。
 
 | 操作 | RF4SS 负责 | OFCM 负责 |
